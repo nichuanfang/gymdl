@@ -368,7 +368,8 @@ func TestPlaylistDescClearNeedsConfirmationAndCanBeUndone(t *testing.T) {
 	if len(testCtx.edits) != 1 || !strings.Contains(testCtx.edits[0], "清空歌单描述？") {
 		t.Fatalf("confirmation = %#v", testCtx.edits)
 	}
-	testCtx.args = []string{"clear", session.token, "yes"}
+	opened, _ := app.getPlaylistDesc(session.token, 7, 7)
+	testCtx.args = []string{"c_yes", session.token, opened.clear.token}
 	if err = app.HandlePlaylistDescCallback(testCtx); err != nil {
 		t.Fatal(err)
 	}
@@ -379,12 +380,70 @@ func TestPlaylistDescClearNeedsConfirmationAndCanBeUndone(t *testing.T) {
 	if !ok || saved.lastClear == nil || saved.lastClear.desc != "原来的描述" {
 		t.Fatalf("undo state lost: %#v", saved.lastClear)
 	}
-	testCtx.args = []string{"clear_undo", session.token}
+	testCtx.args = []string{"c_undo", session.token, saved.lastClear.token}
 	if err = app.HandlePlaylistDescCallback(testCtx); err != nil {
 		t.Fatal(err)
 	}
 	if desc, err := store.Description(ctx, "zh"); err != nil || desc != "原来的描述" {
 		t.Fatalf("undo desc=%q err=%v", desc, err)
+	}
+}
+
+func TestPlaylistDescRejectsStaleClearAndUndo(t *testing.T) {
+	ctx := t.Context()
+	store, err := playlistcatalog.Open(filepath.Join(t.TempDir(), "gymdl.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	rows := []playlistcatalog.Remote{{ID: "a", Name: "A", Comment: "原描述 A"}, {ID: "b", Name: "B", Comment: "原描述 B"}}
+	if _, err := store.Apply(ctx, rows, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	playlists, err := store.Active(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &BotApp{playlistCatalog: store}
+	chat := &tb.Chat{ID: 7, Type: tb.ChatPrivate}
+	msg := &tb.Message{ID: 9, Chat: chat}
+	session := pendingPlaylistDesc{token: strings.Repeat("a", 32), userID: 7, chatID: 7, message: msg,
+		synced: true, editingID: "a", playlists: playlists, expiresAt: time.Now().Add(time.Minute)}
+	app.savePlaylistDesc(session)
+	callback := &playlistDescCallbackTestContext{sender: &tb.User{ID: 7}, chat: chat, message: msg}
+	click := func(action string, args ...string) {
+		t.Helper()
+		callback.args = append([]string{action, session.token}, args...)
+		if err := app.HandlePlaylistDescCallback(callback); err != nil {
+			t.Fatal(err)
+		}
+	}
+	current := func() pendingPlaylistDesc {
+		t.Helper()
+		saved, ok := app.getPlaylistDesc(session.token, 7, 7)
+		if !ok {
+			t.Fatal("missing session")
+		}
+		return saved
+	}
+	click("clear")
+	first := current().clear.token
+	click("open", "1")
+	click("c_yes", first)
+	click("clear")
+	second := current().clear.token
+	click("c_yes", first)
+	if desc, err := store.Description(ctx, "b"); err != nil || desc != "原描述 B" {
+		t.Fatalf("stale button changed B: %q, %v", desc, err)
+	}
+	click("c_yes", second)
+	undo := current().lastClear.token
+	if err := store.SetDesc(ctx, "b", "新描述"); err != nil {
+		t.Fatal(err)
+	}
+	click("c_undo", undo)
+	if desc, err := store.Description(ctx, "b"); err != nil || desc != "新描述" {
+		t.Fatalf("stale undo changed B: %q, %v", desc, err)
 	}
 }
 

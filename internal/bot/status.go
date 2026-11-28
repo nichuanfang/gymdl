@@ -31,6 +31,7 @@ type serviceStatus struct {
 	DiscoveryQueued         int
 	DiscoveryPendingUpload  int
 	DiscoveryPendingConfirm int
+	DiscoveryNeedsReview    int
 	DiscoveryFailed         int
 }
 
@@ -69,6 +70,7 @@ func (app *BotApp) collectServiceStatus(now time.Time, user int64) serviceStatus
 			status.DiscoveryRunning = counts[discovery.Running]
 			status.DiscoveryQueued = counts[discovery.Queued]
 			status.DiscoveryPendingUpload = counts[discovery.PendingUpload]
+			status.DiscoveryNeedsReview = counts[discovery.NeedsConfirmation]
 			status.DiscoveryFailed = counts[discovery.Failed]
 		}
 	}
@@ -230,7 +232,7 @@ func formatServiceStatus(status serviceStatus) string {
 		fmt.Fprintf(&text, "失败：收藏入库异常 %d 个，发送 /favorites 查看\n", status.DiscoveryFailed)
 	}
 
-	pending := make([]string, 0, 2)
+	pending := make([]string, 0, 3)
 	if status.PendingUnavailable {
 		pending = append(pending, "WebDAV 待上传队列暂不可读")
 		if status.DiscoveryPendingUpload > 0 {
@@ -244,6 +246,9 @@ func formatServiceStatus(status serviceStatus) string {
 	}
 	if status.DiscoveryPendingConfirm > 0 {
 		pending = append(pending, fmt.Sprintf("待曲库确认 %d 个", status.DiscoveryPendingConfirm))
+	}
+	if status.DiscoveryNeedsReview > 0 {
+		pending = append(pending, fmt.Sprintf("待人工确认 %d 个，发送 /favorites 处理", status.DiscoveryNeedsReview))
 	}
 	if len(pending) > 0 {
 		text.WriteString("入库：")

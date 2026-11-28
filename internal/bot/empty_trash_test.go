@@ -61,13 +61,21 @@ func TestEmptyTrashDeletesFilesStateRowsAndVectors(t *testing.T) {
 					t.Errorf("unexpected recycle bin lookup: %#v", request)
 				}
 				stdout = `[{"playlist_name":"回收站","track_ids":["song1","song2"],"file_paths":["album/one.flac","album/two.flac"],"track_count":2}]`
-			case "delete_music_file":
-				if len(request.Arguments) != 1 || request.Arguments[0].Name != "filePath" {
+			case "delete_trash_track":
+				if len(request.Arguments) == 3 && request.Arguments[2] == (oliveTinArgument{Name: "mode", Value: "check"}) {
+					stdout = "present"
+					break
+				}
+				index := len(deletedFiles)
+				if index >= 2 || len(request.Arguments) != 3 ||
+					request.Arguments[0] != (oliveTinArgument{Name: "trackId", Value: fmt.Sprintf("song%d", index+1)}) ||
+					request.Arguments[1].Name != "filePath" ||
+					request.Arguments[2] != (oliveTinArgument{Name: "mode", Value: "delete"}) {
 					t.Errorf("unexpected file delete request: %#v", request)
 				} else {
-					deletedFiles = append(deletedFiles, request.Arguments[0].Value)
+					deletedFiles = append(deletedFiles, request.Arguments[1].Value)
 				}
-				stdout = ""
+				stdout = "deleted"
 			default:
 				t.Errorf("unexpected OliveTin action: %q", request.ActionID)
 				w.WriteHeader(http.StatusBadRequest)
@@ -147,12 +155,15 @@ func TestEmptyTrashReportsFileFailureAfterCleaningIndexes(t *testing.T) {
 			}
 			stdout := `[{"playlist_name":"回收站","track_ids":["song1","song2"],"file_paths":["album/one.flac","album/two.flac"],"track_count":2}]`
 			code := 0
-			if request.ActionID == "delete_music_file" {
+			if request.ActionID == "delete_trash_track" && request.Arguments[2].Value == "check" {
+				stdout = "present"
+			} else if request.ActionID == "delete_trash_track" {
 				deletedFiles++
+				stdout = "deleted"
 				if deletedFiles == 2 {
 					code = 1
+					stdout = "permission denied"
 				}
-				stdout = "permission denied"
 			}
 			writeJSON(t, w, map[string]any{"logEntry": map[string]any{"exitCode": code, "stdout": stdout, "timedOut": false}})
 		case "/describe_index_stats":
@@ -184,6 +195,47 @@ func TestEmptyTrashReportsFileFailureAfterCleaningIndexes(t *testing.T) {
 	}
 	if actualCleanupCalls != 2 {
 		t.Fatalf("retry should repeat the idempotent index cleanup, got %d mutation calls", actualCleanupCalls)
+	}
+}
+
+func TestEmptyTrashStopsWhenNASRejectsANoLongerTrashedSong(t *testing.T) {
+	attempts := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/describe_index_stats", "/vectors/delete":
+			writeJSON(t, w, map[string]any{})
+		case "/api/StartActionAndWait":
+			var request oliveTinActionRequest
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+				t.Errorf("decode OliveTin request: %v", err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			var output string
+			switch request.ActionID {
+			case "playlist_tracks":
+				output = `[{"playlist_name":"回收站","track_ids":["song1","song2"],"file_paths":["album/one.flac","album/two.flac"],"track_count":2}]`
+			case "delete_trash_track":
+				if request.Arguments[2].Value == "check" {
+					output = "present"
+				} else {
+					attempts++
+					output = "changed"
+				}
+			default:
+				t.Errorf("unexpected action: %q", request.ActionID)
+			}
+			writeJSON(t, w, map[string]any{"logEntry": map[string]any{"exitCode": 0, "stdout": output}})
+		default:
+			t.Errorf("unexpected request: %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	result := testEmptyTrashService(t, server).run(t.Context(), nil)
+	if result.FileError == nil || !strings.Contains(result.FileError.Error(), "已移出回收站") || result.FilesDeleted != 0 || attempts != 1 {
+		t.Fatalf("deleted or continued after a stale song: result=%#v, attempts=%d", result, attempts)
 	}
 }
 
@@ -226,7 +278,7 @@ func TestEmptyTrashPreflightStopsBeforeFileDeletionWhenPineconeUnavailable(t *te
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			if request.ActionID == "delete_music_file" {
+			if request.ActionID == "delete_trash_track" {
 				fileDeleteCalls++
 			}
 			stdout := `[{"playlist_name":"回收站","track_ids":["song1"],"file_paths":["album/one.flac"],"track_count":1}]`
@@ -260,7 +312,7 @@ func TestEmptyTrashConfirmationStopsWhenQueueChanges(t *testing.T) {
 			switch request.ActionID {
 			case "playlist_tracks":
 				writeJSON(t, w, map[string]any{"logEntry": map[string]any{"exitCode": 0, "stdout": `[{"playlist_name":"回收站","track_ids":["new-song"],"file_paths":["album/new.flac"],"track_count":1}]`, "timedOut": false}})
-			case "delete_music_file":
+			case "delete_trash_track":
 				fileDeletes++
 				writeJSON(t, w, map[string]any{"logEntry": map[string]any{"exitCode": 0, "stdout": "", "timedOut": false}})
 			default:
@@ -358,7 +410,7 @@ func TestEmptyTrashDoesNotDeleteFilesWhenStateTablePreflightFails(t *testing.T) 
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			if request.ActionID == "delete_music_file" {
+			if request.ActionID == "delete_trash_track" {
 				fileDeleteCalls++
 			}
 			stdout := `[{"playlist_name":"回收站","track_ids":["bad id"],"file_paths":["album/one.flac"],"track_count":1}]`
@@ -392,10 +444,15 @@ func TestEmptyTrashMetadataCleanupFailuresStopBeforeFileDeletion(t *testing.T) {
 						w.WriteHeader(http.StatusBadRequest)
 						return
 					}
-					if request.ActionID == "delete_music_file" {
-						fileDeleteCalls++
-					}
 					stdout := `[{"playlist_name":"回收站","track_ids":["song1"],"file_paths":["album/one.flac"],"track_count":1}]`
+					if request.ActionID == "delete_trash_track" {
+						if request.Arguments[2].Value == "check" {
+							stdout = "present"
+						} else {
+							fileDeleteCalls++
+							stdout = "deleted"
+						}
+					}
 					writeJSON(t, w, map[string]any{"logEntry": map[string]any{"exitCode": 0, "stdout": stdout, "timedOut": false}})
 				case "/describe_index_stats":
 					writeJSON(t, w, map[string]any{"dimension": vectorDimensions})

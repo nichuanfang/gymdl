@@ -139,6 +139,15 @@ func (s *Store) Description(ctx context.Context, id string) (string, error) {
 
 // SetDesc stores a user-written description. An empty description is allowed.
 func (s *Store) SetDesc(ctx context.Context, id, desc string) error {
+	return s.setDesc(ctx, id, desc, nil)
+}
+
+// ReplaceDesc changes the description only if it still matches the displayed value.
+func (s *Store) ReplaceDesc(ctx context.Context, id, previous, desc string) error {
+	return s.setDesc(ctx, id, desc, &previous)
+}
+
+func (s *Store) setDesc(ctx context.Context, id, desc string, previous *string) error {
 	id = strings.TrimSpace(id)
 	if !safePlaylistID(id) {
 		return fmt.Errorf("歌单编号无效")
@@ -155,7 +164,13 @@ func (s *Store) SetDesc(ctx context.Context, id, desc string) error {
 	if err != nil {
 		return err
 	}
-	result, err := s.db.ExecContext(ctx, `UPDATE playlist_catalog SET description=?, updated_at=? WHERE id=? AND active=1`, cleaned, time.Now().Unix(), id)
+	query := `UPDATE playlist_catalog SET description=?, updated_at=? WHERE id=? AND active=1 AND name=?`
+	args := []any{cleaned, time.Now().Unix(), id, name}
+	if previous != nil {
+		query += " AND description=?"
+		args = append(args, *previous)
+	}
+	result, err := s.db.ExecContext(ctx, query, args...)
 	if err != nil {
 		return err
 	}
@@ -164,6 +179,9 @@ func (s *Store) SetDesc(ctx context.Context, id, desc string) error {
 		return err
 	}
 	if changed == 0 {
+		if previous != nil {
+			return fmt.Errorf("歌单或描述已变化，请重新查看")
+		}
 		return fmt.Errorf("这张歌单不在当前列表里")
 	}
 	return nil

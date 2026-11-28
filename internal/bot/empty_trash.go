@@ -171,6 +171,15 @@ func (s *emptyTrashService) execute(ctx context.Context, plan emptyTrashPlan, pr
 	if progress != nil {
 		progress("🤖 清空回收站 · 正在删除 Pinecone 向量…")
 	}
+	if err := s.recheckEmptyTrashPlan(ctx, plan); err != nil {
+		result.PreflightError = err
+		return result
+	}
+	output, err := s.runTrashTrackAction(ctx, "check", plan.ids[0], plan.paths[0])
+	if err != nil || output != "present" {
+		result.PreflightError = errors.New("NAS 无法核验回收站删除动作或曲目已变化，请重新查看")
+		return result
+	}
 	if err := s.deleteVectors(ctx, plan.ids); err != nil {
 		result.VectorError = err
 		return result
@@ -179,6 +188,10 @@ func (s *emptyTrashService) execute(ctx context.Context, plan emptyTrashPlan, pr
 
 	if progress != nil {
 		progress("🤖 清空回收站 · 正在清理 MusicRAG 状态记录…")
+	}
+	if err := s.recheckEmptyTrashPlan(ctx, plan); err != nil {
+		result.StateError = err
+		return result
 	}
 	if err := s.stateTable.deleteRows(ctx, plan.ids, false); err != nil {
 		result.StateError = err
@@ -194,17 +207,41 @@ func (s *emptyTrashService) execute(ctx context.Context, plan emptyTrashPlan, pr
 		if progress != nil && (i == 0 || (i+1)%10 == 0 || i+1 == len(plan.paths)) {
 			progress(fmt.Sprintf("🤖 清空回收站 · 正在删除歌曲文件 %d/%d…", i+1, len(plan.paths)))
 		}
-		_, err := s.organizer.runOliveTinAction(ctx, oliveTinActionRequest{
-			ActionID:  "delete_music_file",
-			Arguments: []oliveTinArgument{{Name: "filePath", Value: filePath}},
-		})
+		output, err := s.runTrashTrackAction(ctx, "delete", plan.ids[i], filePath)
 		if err != nil {
 			result.FileError = fmt.Errorf("删除回收站文件失败，已删除 %d/%d 个文件: %w", result.FilesDeleted, len(plan.paths), err)
+			return result
+		}
+		if output != "deleted" {
+			result.FileError = fmt.Errorf("待删除歌曲已移出回收站、路径已变化或无法核验，已删除 %d/%d 个文件，剩余删除已停止", result.FilesDeleted, len(plan.paths))
 			return result
 		}
 		result.FilesDeleted++
 	}
 	return result
+}
+
+func (s *emptyTrashService) runTrashTrackAction(ctx context.Context, mode, id, path string) (string, error) {
+	output, err := s.organizer.runOliveTinAction(ctx, oliveTinActionRequest{
+		ActionID: "delete_trash_track",
+		Arguments: []oliveTinArgument{
+			{Name: "trackId", Value: id},
+			{Name: "filePath", Value: path},
+			{Name: "mode", Value: mode},
+		},
+	})
+	return strings.TrimSpace(output), err
+}
+
+func (s *emptyTrashService) recheckEmptyTrashPlan(ctx context.Context, approved emptyTrashPlan) error {
+	current, err := s.readPlan(ctx)
+	if err != nil {
+		return err
+	}
+	if !sameEmptyTrashPlan(approved, current) {
+		return errors.New("回收站内容发生变化，请重新查看")
+	}
+	return nil
 }
 
 func (s *emptyTrashService) checkPinecone(ctx context.Context) error {
@@ -366,7 +403,7 @@ func formatEmptyTrashResult(result emptyTrashResult) string {
 		return "❌ Pinecone 向量删除失败（可能已部分完成）；MusicRAG 状态和歌曲文件尚未清理。重新发送 /empty_trash 可安全重试：" + formatEmptyTrashError(result.VectorError)
 	}
 	if result.StateError != nil {
-		return "⚠️ Pinecone 向量已清理，但 MusicRAG 状态表清理失败，歌曲文件未删除。重新发送 /empty_trash 可安全重试：" + formatEmptyTrashError(result.StateError)
+		return "⚠️ Pinecone 向量已清理，MusicRAG 或歌曲文件清理未完成。重新发送 /empty_trash 查看当前回收站：" + formatEmptyTrashError(result.StateError)
 	}
 	if result.FileError != nil {
 		return fmt.Sprintf("⚠️ MusicRAG 状态和 Pinecone 已清理；%s\n重新发送 /empty_trash 可安全重试剩余步骤。", formatEmptyTrashError(result.FileError))

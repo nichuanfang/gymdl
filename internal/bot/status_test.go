@@ -109,3 +109,26 @@ func TestPendingNeedsConfirmationDoesNotDoubleCountOutbox(t *testing.T) {
 		t.Fatalf("pending without WebDAV = %d, want 2", got)
 	}
 }
+
+func TestStatusReportsManualConfirmationWithoutPendingUploads(t *testing.T) {
+	store, err := discovery.Open(filepath.Join(t.TempDir(), "discovery.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := t.Context()
+	track := discovery.Track{Platform: "qq", ID: "song", Title: "Song", Artist: "Artist"}
+	id, err := store.Enqueue(ctx, 7, 7, track)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Finish(ctx, discovery.Job{ID: id, Track: track}, discovery.NeedsConfirmation, "", "", 0); err != nil {
+		t.Fatal(err)
+	}
+	app := &BotApp{discovery: &discovery.Service{Store: store}}
+	status := app.collectServiceStatus(time.Now(), 7)
+	if status.DiscoveryPendingUpload != 0 || status.DiscoveryNeedsReview != 1 ||
+		!strings.Contains(formatServiceStatus(status), "待人工确认 1 个，发送 /favorites 处理") {
+		t.Fatalf("status = %+v", status)
+	}
+}

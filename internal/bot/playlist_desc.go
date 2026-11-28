@@ -39,14 +39,16 @@ type pendingPlaylistDesc struct {
 	synced    bool
 	page      int
 	editingID string
-	lastClear *playlistDescUndo
+	clear     *playlistDescChange
+	lastClear *playlistDescChange
 	syncing   bool
 	expiresAt time.Time
 }
 
-type playlistDescUndo struct {
-	id   string
-	desc string
+type playlistDescChange struct {
+	token string
+	id    string
+	desc  string
 }
 
 func (app *BotApp) initPlaylistCatalog() {
@@ -191,6 +193,7 @@ func (app *BotApp) HandlePlaylistDescCallback(c tb.Context) error {
 		}
 		session.page = page
 		session.editingID = ""
+		session.clear = nil
 		app.savePlaylistDesc(session)
 		if err := c.Respond(&tb.CallbackResponse{Text: "已换页"}); err != nil {
 			return err
@@ -206,6 +209,7 @@ func (app *BotApp) HandlePlaylistDescCallback(c tb.Context) error {
 			return c.Respond(&tb.CallbackResponse{Text: "这张歌单不在当前列表里", ShowAlert: true})
 		}
 		session.editingID = session.playlists[index].ID
+		session.clear = nil
 		app.savePlaylistDesc(session)
 		if err := c.Respond(&tb.CallbackResponse{Text: "直接发送新描述"}); err != nil {
 			return err
@@ -214,6 +218,7 @@ func (app *BotApp) HandlePlaylistDescCallback(c tb.Context) error {
 		return c.Edit(text, tb.ModeHTML, markup)
 	case "back":
 		session.editingID = ""
+		session.clear = nil
 		app.savePlaylistDesc(session)
 		if err := c.Respond(); err != nil {
 			return err
@@ -221,76 +226,88 @@ func (app *BotApp) HandlePlaylistDescCallback(c tb.Context) error {
 		text, markup := formatPlaylistDesc(session, "")
 		return c.Edit(text, tb.ModeHTML, markup)
 	case "clear":
-		if session.editingID == "" {
+		if len(args) != 2 || session.editingID == "" || !sameMusicActionMessage(session.message, c.Message()) {
 			return c.Respond(&tb.CallbackResponse{Text: "请先选择一张歌单", ShowAlert: true})
 		}
-		if len(args) != 3 || args[2] != "yes" {
-			current := playlistByID(session.playlists, session.editingID)
-			if err := c.Respond(&tb.CallbackResponse{Text: "请确认清空"}); err != nil {
-				return err
-			}
-			text, markup := formatPlaylistDescClearConfirm(session, current)
-			return c.Edit(text, tb.ModeHTML, markup)
-		}
-		clearedID := session.editingID
-		previous, err := app.playlistCatalog.Description(context.Background(), clearedID)
-		if err != nil {
-			utils.WarnWithFormat("[Playlist] 读取待清空歌单描述失败 id=%s: %v", clearedID, err)
-			return c.Respond(&tb.CallbackResponse{Text: discoveryPublicError(err), ShowAlert: true})
-		}
-		if err = app.playlistCatalog.SetDesc(context.Background(), clearedID, ""); err != nil {
-			utils.WarnWithFormat("[Playlist] 清空歌单描述失败 id=%s: %v", clearedID, err)
-			return c.Respond(&tb.CallbackResponse{Text: discoveryPublicError(err), ShowAlert: true})
-		}
-		utils.InfoWithFormat("[Playlist] 已清空歌单描述 id=%s", clearedID)
-		session.editingID = ""
-		session.lastClear = &playlistDescUndo{id: clearedID, desc: previous}
-		if err = app.reloadPlaylistDesc(&session); err != nil {
-			app.deletePlaylistDesc(session.token)
-			if respondErr := c.Respond(&tb.CallbackResponse{Text: "描述已清空，但列表刷新失败"}); respondErr != nil {
-				return respondErr
-			}
-			return editPlaylistDescCard(c, "✅ 描述已清空，但列表刷新失败。重新发送 /playlist_desc 查看最新状态。", nil, false)
-		}
+		current := playlistByID(session.playlists, session.editingID)
+		session.clear = &playlistDescChange{token: strings.ReplaceAll(uuid.NewString(), "-", "")[:16], id: current.ID, desc: current.Desc}
 		app.savePlaylistDesc(session)
-		if err := c.Respond(&tb.CallbackResponse{Text: "已清空"}); err != nil {
+		if err := c.Respond(&tb.CallbackResponse{Text: "请确认清空"}); err != nil {
 			return err
 		}
-		text, markup := formatPlaylistDesc(session, "✅ 描述已清空；可点“撤销清空”恢复上一版。")
+		text, markup := formatPlaylistDescClearConfirm(session, current)
 		return c.Edit(text, tb.ModeHTML, markup)
-	case "clear_cancel":
-		if session.editingID == "" {
-			return c.Respond(&tb.CallbackResponse{Text: "请先选择一张歌单", ShowAlert: true})
+	case "c_yes", "c_back", "c_undo":
+		if len(args) != 3 {
+			return c.Respond(&tb.CallbackResponse{Text: "请使用当前卡片上的按钮", ShowAlert: true})
+		}
+		session, err := app.applyPlaylistDescChange(session.token, args[0], args[2], c.Message())
+		if err != nil {
+			return c.Respond(&tb.CallbackResponse{Text: discoveryPublicError(err), ShowAlert: true})
+		}
+		var notice string
+		switch args[0] {
+		case "c_yes":
+			notice = "✅ 描述已清空；可点“撤销清空”恢复上一版。"
+		case "c_undo":
+			notice = "✅ 已恢复清空前的描述。"
+		}
+		if notice != "" {
+			if err := app.reloadPlaylistDesc(&session); err != nil {
+				app.deletePlaylistDesc(session.token)
+				_ = c.Respond()
+				return editPlaylistDescCard(c, "描述已更新，列表刷新失败。重新发送 /playlist_desc 查看最新状态。", nil, false)
+			}
+			app.savePlaylistDesc(session)
 		}
 		if err := c.Respond(); err != nil {
 			return err
 		}
-		text, markup := formatPlaylistDesc(session, "")
-		return c.Edit(text, tb.ModeHTML, markup)
-	case "clear_undo":
-		if session.lastClear == nil || session.lastClear.id == "" {
-			return c.Respond(&tb.CallbackResponse{Text: "没有可撤销的清空操作", ShowAlert: true})
-		}
-		undo := *session.lastClear
-		if err := app.playlistCatalog.SetDesc(context.Background(), undo.id, undo.desc); err != nil {
-			utils.WarnWithFormat("[Playlist] 撤销清空歌单描述失败 id=%s: %v", undo.id, err)
-			return c.Respond(&tb.CallbackResponse{Text: discoveryPublicError(err), ShowAlert: true})
-		}
-		session.lastClear = nil
-		if err := app.reloadPlaylistDesc(&session); err != nil {
-			return c.Respond(&tb.CallbackResponse{Text: "描述已恢复，但列表刷新失败", ShowAlert: true})
-		}
-		app.savePlaylistDesc(session)
-		if err := c.Respond(&tb.CallbackResponse{Text: "已恢复描述"}); err != nil {
-			return err
-		}
-		text, markup := formatPlaylistDesc(session, "✅ 已恢复清空前的描述。")
+		text, markup := formatPlaylistDesc(session, notice)
 		return c.Edit(text, tb.ModeHTML, markup)
 	case "sync":
 		return app.syncPlaylistDesc(c, session)
 	default:
 		return c.Respond(&tb.CallbackResponse{Text: "按钮无效", ShowAlert: true})
 	}
+}
+
+func (app *BotApp) applyPlaylistDescChange(token, action, revision string, message *tb.Message) (pendingPlaylistDesc, error) {
+	app.playlistDescMu.Lock()
+	defer app.playlistDescMu.Unlock()
+	app.ensurePlaylistDescLocked(time.Now())
+	session, ok := app.playlistDescSessions[token]
+	if !ok || session.syncing || !sameMusicActionMessage(session.message, message) {
+		return session, fmt.Errorf("请使用当前卡片上的按钮")
+	}
+	change := session.clear
+	if action == "c_undo" {
+		change = session.lastClear
+	}
+	if change == nil || change.token != revision || (action != "c_undo" && session.editingID != change.id) {
+		return session, fmt.Errorf("操作已过期，请重新选择歌单")
+	}
+	if action != "c_back" {
+		previous, next := change.desc, ""
+		if action == "c_undo" {
+			previous, next = next, previous
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := app.playlistCatalog.ReplaceDesc(ctx, change.id, previous, next); err != nil {
+			return session, err
+		}
+	}
+	switch action {
+	case "c_yes":
+		session.lastClear = change
+		session.editingID = ""
+	case "c_undo":
+		session.lastClear = nil
+	}
+	session.clear = nil
+	app.playlistDescSessions[token] = session
+	return session, nil
 }
 
 func (app *BotApp) handlePlaylistDescText(c tb.Context) (bool, error) {
@@ -305,6 +322,7 @@ func (app *BotApp) handlePlaylistDescText(c tb.Context) (bool, error) {
 	// and lets HandleText continue with the normal download path.
 	if link, _ := linkparser.ParseLink(c.Text()); link != "" {
 		session.editingID = ""
+		session.clear = nil
 		app.savePlaylistDesc(session)
 		if err := app.updatePlaylistDescCard(c, session, "已退出描述编辑；这条链接会继续按下载处理。", false); err != nil {
 			return true, err
@@ -312,6 +330,7 @@ func (app *BotApp) handlePlaylistDescText(c tb.Context) (bool, error) {
 		return false, nil
 	}
 	savedID := session.editingID
+	session.clear = nil
 	if session.lastClear != nil && session.lastClear.id == savedID {
 		session.lastClear = nil
 	}
@@ -321,6 +340,7 @@ func (app *BotApp) handlePlaylistDescText(c tb.Context) (bool, error) {
 	}
 	utils.InfoWithFormat("[Playlist] 已保存歌单描述 id=%s", savedID)
 	session.editingID = ""
+	app.savePlaylistDesc(session)
 	if err := app.reloadPlaylistDesc(&session); err != nil {
 		app.deletePlaylistDesc(session.token)
 		return true, app.updatePlaylistDescCard(c, session, "✅ 描述已保存，但列表刷新失败。重新发送 /playlist_desc 查看最新状态。", true)
@@ -398,6 +418,7 @@ func (app *BotApp) syncPlaylistDesc(c tb.Context, session pendingPlaylistDesc) e
 		return err
 	}
 	session.editingID = ""
+	session.clear = nil
 	session.syncing = true
 	app.savePlaylistDesc(session)
 	organizer := app.cfg.PlaylistOrganizer
@@ -555,7 +576,7 @@ func formatPlaylistDesc(session pendingPlaylistDesc, notice string) (string, *tb
 	}
 	rows = append(rows, playlistDescActionRows(markup, session, end < len(session.playlists))...)
 	if session.lastClear != nil && session.lastClear.id != "" {
-		rows = append(rows, markup.Row(markup.Data("↶ 撤销清空", playlistDescCallbackUnique, "clear_undo", session.token)))
+		rows = append(rows, markup.Row(markup.Data("↶ 撤销清空", playlistDescCallbackUnique, "c_undo", session.token, session.lastClear.token)))
 	}
 	markup.Inline(rows...)
 	return text.String(), markup
@@ -566,8 +587,8 @@ func formatPlaylistDescClearConfirm(session pendingPlaylistDesc, current playlis
 	markup := &tb.ReplyMarkup{}
 	markup.Inline(
 		markup.Row(
-			markup.Data("确认清空", playlistDescCallbackUnique, "clear", session.token, "yes"),
-			markup.Data("返回", playlistDescCallbackUnique, "clear_cancel", session.token),
+			markup.Data("确认清空", playlistDescCallbackUnique, "c_yes", session.token, session.clear.token),
+			markup.Data("返回", playlistDescCallbackUnique, "c_back", session.token, session.clear.token),
 		),
 	)
 	return text, markup
@@ -680,11 +701,6 @@ func (app *BotApp) savePlaylistDesc(session pendingPlaylistDesc) {
 	app.playlistDescMu.Lock()
 	defer app.playlistDescMu.Unlock()
 	app.ensurePlaylistDescLocked(time.Now())
-	// Callers often pass an older copy of the session after reloading. Keep
-	// undo state from the stored session so it is not silently dropped.
-	if stored, ok := app.playlistDescSessions[session.token]; ok && session.lastClear == nil {
-		session.lastClear = stored.lastClear
-	}
 	if previous, ok := app.playlistDescByChat[session.chatID]; ok && previous != session.token {
 		delete(app.playlistDescSessions, previous)
 	}
