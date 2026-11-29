@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/nichuanfang/gymdl/config"
-	"github.com/nichuanfang/gymdl/internal/aichat"
 	"github.com/nichuanfang/gymdl/internal/discovery"
 	"github.com/nichuanfang/gymdl/utils"
 	tb "gopkg.in/telebot.v4"
@@ -104,7 +103,7 @@ func (app *BotApp) handleTasteCallback(c tb.Context, token string, args []string
 			return app.editDiscoveryCard(c, card, 0, text, markup, true)
 		}
 		text, _ := app.renderDiscoveryCard(card, 0)
-		text, markup := tasteSettingsCard(card, text)
+		markup := tasteSettingsMarkup(card.Token)
 		return app.editDiscoveryCard(c, card, 0, text, markup, true)
 	}
 	app.rediscoverMu.Unlock()
@@ -142,20 +141,6 @@ func chooseUnspecifiedTastePlatform(request discovery.TasteRequest) discovery.Ta
 		request.Platform = "netease"
 	}
 	return request
-}
-
-func tasteSettingsCard(card discovery.Card, text string) (string, *tb.ReplyMarkup) {
-	request := card.Taste.Request
-	platform := aichat.PlatformLabel(request.Platform)
-	if request.AutoPlatform || request.Platform == "" || request.Platform == discovery.TasteBoth {
-		platform = "自动选择（网易云 / QQ）"
-	}
-	scene := request.Filter.Scene
-	if scene == "" {
-		scene = "按口味"
-	}
-	text += "\n\n<b>更多设置</b>\n选择推荐场景或来源。\n当前平台：" + utils.EscapeHTML(platform) + "\n当前场景：" + utils.EscapeHTML(scene)
-	return text, tasteSettingsMarkup(card.Token)
 }
 
 // nextTasteRequest advances a card to the next song. An automatic card draws a

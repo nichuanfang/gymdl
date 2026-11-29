@@ -80,7 +80,7 @@ func HandleMusicPreview(c *gin.Context) {
 	}
 	for key, values := range query {
 		switch key {
-		case "platform", "id", "mid", "cover", "title", "artist", "album", "duration":
+		case "platform", "id", "mid", "cover", "title", "artist", "album", "duration", "compact":
 			if len(values) == 1 {
 				continue
 			}
@@ -131,12 +131,15 @@ func HandleMusicPreview(c *gin.Context) {
 		duration = musicPreviewDuration(seconds)
 	}
 
-	description := "歌手：" + artist
-	if album != "" {
-		description += " · 专辑：" + album
-	}
-	if duration != "" {
-		description += " · 时长：" + duration
+	description := ""
+	if query.Get("compact") != "1" {
+		description = "歌手：" + artist
+		if album != "" {
+			description += " · 专辑：" + album
+		}
+		if duration != "" {
+			description += " · 时长：" + duration
+		}
 	}
 	var body bytes.Buffer
 	data.Title, data.Artist, data.Album = title, artist, album

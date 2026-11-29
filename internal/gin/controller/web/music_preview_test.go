@@ -17,7 +17,7 @@ func TestHandleQQMusicPreviewRendersTelegramMetadataAndSafeAppLink(t *testing.T)
 
 	router := gin.New()
 	router.GET("/api/discovery/music-preview", HandleMusicPreview)
-	request := httptest.NewRequest(http.MethodGet, "/api/discovery/music-preview?mid=001kG0Ys4JRmMa&cover=002ef2VB0Qfb30_2&title=Get+Up&artist=%E9%98%BF%E8%82%86&album=%E9%A2%84%E8%B0%8B%E9%82%82%E9%80%85&duration=200", nil)
+	request := httptest.NewRequest(http.MethodGet, "/api/discovery/music-preview?mid=001kG0Ys4JRmMa&cover=002ef2VB0Qfb30_2&title=Get+Up&artist=%E9%98%BF%E8%82%86&album=%E9%A2%84%E8%B0%8B%E9%82%82%E9%80%85&duration=200&compact=1", nil)
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
 
@@ -30,7 +30,7 @@ func TestHandleQQMusicPreviewRendersTelegramMetadataAndSafeAppLink(t *testing.T)
 	body := response.Body.String()
 	for _, want := range []string{
 		`<meta property="og:title" content="Get Up">`,
-		`<meta property="og:description" content="歌手：阿肆 · 专辑：预谋邂逅 · 时长：3:20">`,
+		`<meta property="og:description" content="">`,
 		`https://y.gtimg.cn/music/photo_new/T002R500x500M000002ef2VB0Qfb30_2.jpg`,
 		`<meta property="og:image:width" content="500">`,
 		`<meta property="og:image:height" content="500">`,
@@ -70,7 +70,7 @@ func TestHandleNeteaseMusicPreview(t *testing.T) {
 	const cover = "https://p2.music.126.net/ZGffiDQZrGj5s_hnR1CNbg==/109951165566379710.jpg"
 	query := url.Values{
 		"platform": {"netease"}, "id": {"186016"}, "cover": {cover},
-		"title": {"Song"}, "artist": {"Artist"},
+		"title": {"Song"}, "artist": {"Artist"}, "compact": {"1"},
 	}
 	router := gin.New()
 	router.GET("/api/discovery/music-preview", HandleMusicPreview)
@@ -81,6 +81,7 @@ func TestHandleNeteaseMusicPreview(t *testing.T) {
 	}
 	for _, want := range []string{
 		`<meta property="og:site_name" content="网易云音乐">`,
+		`<meta property="og:description" content="">`,
 		cover + "?param=500y500",
 		`<meta property="og:image:width" content="500">`,
 		`<meta property="og:image:height" content="500">`,

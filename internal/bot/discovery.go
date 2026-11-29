@@ -461,17 +461,6 @@ func discoveryRecommendationCard(card discovery.Card, page int) (string, *tb.Rep
 	if notice := rediscoverLibrarySnapshotNotice(card.LibraryStale, card.LibrarySnapshotAt); notice != "" {
 		fmt.Fprintf(&text, "%s\n", utils.EscapeHTML(notice))
 	}
-	if card.Kind == discovery.FavoriteBatchKind {
-		waiting := 0
-		for _, entry := range card.Tracks {
-			if entry.CardAction == discovery.NeedsConfirmation {
-				waiting++
-			}
-		}
-		fmt.Fprintf(&text, "第 %d / %d 首 · %d 待确认\n", page+1, len(card.Tracks), waiting)
-	} else if len(card.Tracks) > 1 {
-		fmt.Fprintf(&text, "本批 %d 首 · 第 %d 首\n", len(card.Tracks), page+1)
-	}
 	fmt.Fprintf(&text, "歌曲: %s\n", discoveryListenTitle(track.Title, track.URL))
 	if artist := strings.TrimSpace(track.Artist); artist != "" {
 		fmt.Fprintf(&text, "艺人: %s\n", utils.EscapeHTML(utils.TruncateString(artist, 32)))
@@ -573,7 +562,6 @@ func (app *BotApp) showRediscoverSettings(c tb.Context, token string) error {
 		return app.paintSongCard(context.Background(), c.Bot(), card)
 	}
 	text, _ := app.renderDiscoveryCard(card, card.Page)
-	text += "\n\n<b>更多设置</b>\n选择遗珠来源。当前为 " + utils.EscapeHTML(aichat.PlatformLabel(rediscoverCardPlatform(card.Tracks)))
 	return app.editDiscoveryCard(c, card, card.Page, text, rediscoverSettingsMarkup(card), true)
 }
 
@@ -685,19 +673,11 @@ func rediscoverDecision(track discovery.Track) string {
 	case discovery.Owned:
 		return "✅ 曲库已有"
 	case discovery.NeedsConfirmation:
-		note := strings.Join(strings.Fields(track.IngestNote), " ")
-		if note == "" {
-			return "⚠️ 待确认"
-		}
-		return "⚠️ 待确认\n原因: " + utils.EscapeHTML(utils.TruncateString(note, 120))
+		return "⚠️ 待确认"
 	case discovery.Ignored:
 		return "已跳过"
 	case discovery.Failed:
-		note := strings.Join(strings.Fields(track.IngestNote), " ")
-		if note == "" {
-			return "⚠️ 入库失败"
-		}
-		return "⚠️ 入库失败 · " + utils.EscapeHTML(utils.TruncateString(note, 50))
+		return "⚠️ 入库失败"
 	default:
 		return ""
 	}
@@ -712,8 +692,25 @@ func rediscoverTrackFields(track discovery.Track) string {
 	if album := strings.TrimSpace(track.Album); album != "" {
 		fmt.Fprintf(&text, "专辑: %s\n", utils.EscapeHTML(utils.TruncateString(album, 32)))
 	}
+	if duration := rediscoverDuration(track.Duration); duration != "" {
+		fmt.Fprintf(&text, "时长: %s\n", duration)
+	}
+	return text.String()
+}
+
+func discoveryJobCardHeading(label string, track discovery.Track) string {
+	heading := label
 	if platform := strings.TrimSpace(track.Platform); platform != "" {
-		fmt.Fprintf(&text, "平台: %s\n", utils.EscapeHTML(aichat.PlatformLabel(platform)))
+		heading += " · " + aichat.PlatformLabel(platform)
+	}
+	return fmt.Sprintf("🎵 <b>%s</b>\n──────────────────\n", utils.EscapeHTML(heading))
+}
+
+func discoveryJobCardStatus(status, note string, noteLimit int) string {
+	var text strings.Builder
+	fmt.Fprintf(&text, "\n\n%s", status)
+	if note = strings.TrimSpace(note); note != "" {
+		fmt.Fprintf(&text, "\n原因: %s", utils.EscapeHTML(utils.TruncateString(note, noteLimit)))
 	}
 	return text.String()
 }
@@ -934,10 +931,10 @@ func discoveryCardPreviewURL(card discovery.Card, page int, webAppURL string) st
 	if len(card.Tracks) == 0 {
 		return ""
 	}
-	return discoveryTrackPreviewURL(card.Tracks[page], webAppURL)
+	return discoveryTrackPreviewURL(card.Tracks[page], webAppURL, true)
 }
 
-func discoveryTrackPreviewURL(track discovery.Track, webAppURL string) string {
+func discoveryTrackPreviewURL(track discovery.Track, webAppURL string, compact bool) string {
 	if watchURL := youtubePreviewURL(track); watchURL != "" {
 		return watchURL
 	}
@@ -972,6 +969,9 @@ func discoveryTrackPreviewURL(track discovery.Track, webAppURL string) string {
 	query.Set("album", discoveryPreviewQueryText(track.Album, 240))
 	if track.Duration > 0 && track.Duration <= 24*60*60 {
 		query.Set("duration", strconv.Itoa(track.Duration))
+	}
+	if compact {
+		query.Set("compact", "1")
 	}
 	if query.Get("title") == "" || query.Get("artist") == "" {
 		return ""
@@ -2201,15 +2201,9 @@ func (app *BotApp) showDiscoveryPending(c tb.Context, page int) error {
 
 func discoveryPendingCard(job discovery.Job, index, total int) (string, *tb.ReplyMarkup) {
 	var text strings.Builder
-	text.WriteString("⚠️ <b>待确认</b>")
-	if total > 1 {
-		fmt.Fprintf(&text, " · %d/%d", index+1, total)
-	}
-	text.WriteString("\n──────────────────\n")
+	text.WriteString(discoveryJobCardHeading("需要确认", job.Track))
 	text.WriteString(rediscoverTrackFields(job.Track))
-	if note := strings.TrimSpace(job.Error); note != "" {
-		fmt.Fprintf(&text, "\n原因: %s", utils.EscapeHTML(utils.TruncateString(note, 120)))
-	}
+	text.WriteString(discoveryJobCardStatus("⚠️ 待确认", job.Error, 120))
 	markup := &tb.ReplyMarkup{}
 	appendDiscoveryRows(markup, markup.Row(
 		markup.Data("确认入库", discoveryCallbackUnique, "accept", job.ID, strconv.Itoa(index)),
@@ -2249,16 +2243,9 @@ func (app *BotApp) showDiscoveryPendingUpload(c tb.Context, page int) error {
 
 func discoveryPendingUploadCard(job discovery.Job, index, total int) (string, *tb.ReplyMarkup) {
 	var text strings.Builder
-	text.WriteString("☁️ <b>待上传</b>")
-	if total > 1 {
-		fmt.Fprintf(&text, " · %d/%d", index+1, total)
-	}
-	text.WriteString("\n──────────────────\n")
+	text.WriteString(discoveryJobCardHeading("待上传", job.Track))
 	text.WriteString(rediscoverTrackFields(job.Track))
-	text.WriteString("\n等待曲库确认；不会再次下载。")
-	if note := strings.TrimSpace(job.Error); note != "" {
-		fmt.Fprintf(&text, "\n原因: %s", utils.EscapeHTML(utils.TruncateString(note, 120)))
-	}
+	text.WriteString(discoveryJobCardStatus("☁️ 等待曲库确认", job.Error, 120))
 	markup := &tb.ReplyMarkup{}
 	appendDiscoveryRows(markup, markup.Row(
 		markup.Data("检查上传", discoveryCallbackUnique, "status", "menu"),
@@ -2343,17 +2330,13 @@ func (app *BotApp) openFailedDiscoverySong(c tb.Context, id string) error {
 
 func discoveryFailedCard(job discovery.Job, index, total int) (string, *tb.ReplyMarkup) {
 	var text strings.Builder
-	text.WriteString("⚠️ <b>入库异常</b>")
-	if total > 1 {
-		fmt.Fprintf(&text, " · %d/%d", index+1, total)
-	}
-	text.WriteString("\n──────────────────\n")
+	text.WriteString(discoveryJobCardHeading("入库异常", job.Track))
 	text.WriteString(rediscoverTrackFields(job.Track))
-	if note := strings.TrimSpace(job.Error); note != "" {
-		fmt.Fprintf(&text, "\n原因: %s", utils.EscapeHTML(utils.TruncateString(note, 160)))
-	} else {
-		text.WriteString("\n原因: 未记录")
+	note := job.Error
+	if strings.TrimSpace(note) == "" {
+		note = "未记录"
 	}
+	text.WriteString(discoveryJobCardStatus("⚠️ 入库失败", note, 160))
 	markup := &tb.ReplyMarkup{}
 	appendDiscoveryRows(markup,
 		markup.Row(

@@ -353,7 +353,10 @@ func TestRediscoverConfirmationButtonsThroughTelebot(t *testing.T) {
 			t.Fatal(err)
 		}
 		app.refreshRediscoverMessage(card.Token, card.User, card.Chat, message)
-		pending := nextEdit("版本 &lt;待核对&gt;")
+		pending := nextEdit("⚠️ 待确认")
+		if strings.Contains(pending.Text, "版本 &lt;待核对&gt;") {
+			t.Fatalf("reason leaked into the main card: %s", pending.Text)
+		}
 		if accept && !strings.Contains(pending.Text, discoveryListenURL(job.Track.URL)) {
 			t.Fatalf("confirmation card did not show the actual alternate: %s", pending.Text)
 		}
@@ -452,7 +455,7 @@ func TestDiscoveryPendingCardShowsOneSong(t *testing.T) {
 		Error: "对不上唯一版本 <原版>",
 	}
 	text, markup := discoveryPendingCard(job, 0, 3)
-	for _, want := range []string{"⚠️ <b>待确认</b> · 1/3", fmt.Sprintf("歌曲: <a href=\"%s\">至少还有你</a>", discoveryListenURL(job.Track.URL)), "艺人: 林忆莲", "原因: 对不上唯一版本 &lt;原版&gt;"} {
+	for _, want := range []string{"🎵 <b>需要确认</b>", fmt.Sprintf("歌曲: <a href=\"%s\">至少还有你</a>", discoveryListenURL(job.Track.URL)), "艺人: 林忆莲", "⚠️ 待确认", "原因: 对不上唯一版本 &lt;原版&gt;"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("missing %q: %s", want, text)
 		}
@@ -464,7 +467,7 @@ func TestDiscoveryPendingCardShowsOneSong(t *testing.T) {
 		t.Fatalf("pending callbacks = %s / %s", markup.InlineKeyboard[0][0].Data, markup.InlineKeyboard[0][1].Data)
 	}
 	last, lastMarkup := discoveryPendingCard(job, 2, 3)
-	if !strings.Contains(last, "3/3") || buttonTexts(lastMarkup)["下一首"] || !buttonTexts(lastMarkup)["上一首"] {
+	if strings.Contains(last, "3/3") || buttonTexts(lastMarkup)["下一首"] || !buttonTexts(lastMarkup)["上一首"] {
 		t.Fatalf("last pending card = %s %#v", last, buttonTexts(lastMarkup))
 	}
 	only, onlyMarkup := discoveryPendingCard(job, 0, 1)
@@ -481,7 +484,7 @@ func TestDiscoveryCardShowsOneSongAtATime(t *testing.T) {
 		{Platform: "qq", ID: "4", Title: "第四首", Artist: "丁", URL: "https://y.qq.com/n/ryqq/songDetail/4"},
 	}
 	text, markup := discoveryRecommendationCard(discovery.Card{Token: "card", Tracks: tracks}, 0)
-	if strings.Contains(text, "第二首") || strings.Contains(text, "第四首") || !strings.Contains(text, "第一首") || !strings.Contains(text, "本批 4 首 · 第 1 首") || strings.Contains(text, "已避开") || strings.Contains(text, "点歌名") || strings.Contains(text, "\n1. ") {
+	if strings.Contains(text, "第二首") || strings.Contains(text, "第四首") || !strings.Contains(text, "第一首") || strings.Contains(text, "本批") || strings.Contains(text, "已避开") || strings.Contains(text, "点歌名") || strings.Contains(text, "\n1. ") {
 		t.Fatalf("first song was not alone: %s", text)
 	}
 	if !strings.Contains(text, "🎵 <b>遗珠</b>\n──────────────────\n") {
@@ -506,7 +509,7 @@ func TestDiscoveryCardShowsOneSongAtATime(t *testing.T) {
 		t.Fatalf("unexpected callbacks: %#v", markup.InlineKeyboard)
 	}
 	second, secondMarkup := discoveryRecommendationCard(discovery.Card{Token: "card", Tracks: tracks}, 1)
-	if strings.Contains(second, "第一首") || !strings.Contains(second, "第二首") || !strings.Contains(second, "本批 4 首 · 第 2 首") {
+	if strings.Contains(second, "第一首") || !strings.Contains(second, "第二首") || strings.Contains(second, "本批") {
 		t.Fatalf("second song did not stay on the saved card: %s", second)
 	}
 	if got := buttonRowTexts(secondMarkup); len(got) != 2 || got[0][0] != "入库" || got[0][1] != "不再推荐" || got[1][0] != "换一首" || got[1][1] != "更多设置" || got[1][2] != "取消" {
@@ -834,7 +837,7 @@ func TestRediscoverPagerMovesAcrossTheSavedCard(t *testing.T) {
 		{Platform: "netease", ID: "3", Title: "第三首", Artist: "丙", Verified: true},
 	}
 	text, markup := discoveryRecommendationCard(discovery.Card{Token: "card", Tracks: tracks}, 1)
-	if !strings.Contains(text, "第二首") || !strings.Contains(text, "本批 3 首 · 第 2 首") {
+	if !strings.Contains(text, "第二首") || strings.Contains(text, "本批") || strings.Contains(text, "第 2 首") {
 		t.Fatalf("middle card = %s", text)
 	}
 	if got := buttonRowTexts(markup); len(got) != 2 || got[0][0] != "入库" || got[0][1] != "不再推荐" || got[1][0] != "换一首" || got[1][1] != "更多设置" || got[1][2] != "取消" {
@@ -1027,7 +1030,7 @@ func TestDiscoveryPendingUploadAndFailedCardsUseTrackFields(t *testing.T) {
 		Platform: "netease", Title: "待上传歌", Artist: "甲", Album: "专辑", URL: "https://music.163.com/song?id=pending-1",
 	}, Error: "WebDAV 423 <锁定>"}
 	upload, uploadMarkup := discoveryPendingUploadCard(job, 0, 2)
-	for _, want := range []string{"☁️ <b>待上传</b> · 1/2", "歌曲: <a href=\"https://music.163.com/song?id=pending-1\">待上传歌</a>", "艺人: 甲", "专辑: 专辑", "平台: 网易云", "等待曲库确认", "原因: WebDAV 423 &lt;锁定&gt;"} {
+	for _, want := range []string{"🎵 <b>待上传 · 网易云</b>", "歌曲: <a href=\"https://music.163.com/song?id=pending-1\">待上传歌</a>", "艺人: 甲", "专辑: 专辑", "☁️ 等待曲库确认", "原因: WebDAV 423 &lt;锁定&gt;"} {
 		if !strings.Contains(upload, want) {
 			t.Fatalf("upload card missing %q: %s", want, upload)
 		}
@@ -1036,7 +1039,7 @@ func TestDiscoveryPendingUploadAndFailedCardsUseTrackFields(t *testing.T) {
 		t.Fatalf("upload buttons = %#v", got)
 	}
 	failed, failedMarkup := discoveryFailedCard(discovery.Job{Track: job.Track, Error: "下载失败"}, 1, 2)
-	for _, want := range []string{"⚠️ <b>入库异常</b> · 2/2", "歌曲: <a href=", "原因: 下载失败"} {
+	for _, want := range []string{"🎵 <b>入库异常 · 网易云</b>", "歌曲: <a href=", "⚠️ 入库失败", "原因: 下载失败"} {
 		if !strings.Contains(failed, want) {
 			t.Fatalf("failed card missing %q: %s", want, failed)
 		}
@@ -1446,7 +1449,7 @@ func TestRediscoverCardMoreSwitchAndReturn(t *testing.T) {
 		return ctx
 	}
 	settings := click("rediscover_settings", "")
-	if !strings.Contains(settings.edited, "更多设置") || !strings.Contains(settings.edited, "当前为 QQ 音乐") {
+	if strings.Contains(settings.edited, "更多设置") || strings.Contains(settings.edited, "当前来源") || strings.Contains(settings.edited, "当前为 QQ 音乐") {
 		t.Fatalf("settings card = %q", settings.edited)
 	}
 	if settings.responses != 1 {
@@ -1571,7 +1574,7 @@ func TestRediscoverProgressFollowsTheDownload(t *testing.T) {
 	}
 	updated.Tracks[0].CardAction = discovery.Running
 	failed, changed, pending, err := syncRediscoverProgress(context.Background(), store, updated)
-	if err != nil || !changed || pending || !strings.Contains(rediscoverDecision(failed.Tracks[0]), "失败") || !strings.Contains(rediscoverDecision(failed.Tracks[0]), "暂时失败") {
+	if err != nil || !changed || pending || !strings.Contains(rediscoverDecision(failed.Tracks[0]), "入库失败") || strings.Contains(rediscoverDecision(failed.Tracks[0]), "暂时失败") {
 		t.Fatalf("failure = %#v changed=%t pending=%t err=%v", failed.Tracks, changed, pending, err)
 	}
 }

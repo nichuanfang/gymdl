@@ -2204,7 +2204,7 @@ func playlistAssignmentPreviewURL(song unplaylistSong, webAppURL string) string 
 		return discoveryTrackPreviewURL(discovery.Track{
 			Platform: platform, ID: id, CoverURL: cover,
 			Title: song.Title, Artist: song.Artist, Album: song.Album,
-		}, webAppURL)
+		}, webAppURL, false)
 	}
 	if source, platform := audioCheckSource(song.Comment); platform == "youtube" {
 		return source

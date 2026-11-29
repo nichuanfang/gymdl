@@ -88,7 +88,7 @@ func TestDiscoveryCardPreviewUsesNeteasePreviewPage(t *testing.T) {
 	parsed, err := url.Parse(preview)
 	if err != nil || parsed.Host != "webapp.example.com" || parsed.Path != "/api/discovery/music-preview" ||
 		parsed.Query().Get("platform") != "netease" || parsed.Query().Get("id") != "186016" ||
-		parsed.Query().Get("cover") != cover+"?param=500y500" {
+		parsed.Query().Get("cover") != cover+"?param=500y500" || parsed.Query().Get("compact") != "1" {
 		t.Fatalf("NetEase preview = %q", preview)
 	}
 	card.Tracks[0].ID = "186016 "

@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nichuanfang/gymdl/internal/aichat"
 	"github.com/nichuanfang/gymdl/internal/discovery"
 	"github.com/nichuanfang/gymdl/utils"
 	tb "gopkg.in/telebot.v4"
@@ -116,25 +115,15 @@ func (app *BotApp) managedSongCardText(ctx context.Context, card discovery.Card)
 	preview := app.discoveryCardPreviewURL(card, page)
 	if card.View == "settings" {
 		if card.Taste != nil {
-			text, markup = tasteSettingsCard(card, text)
+			markup = tasteSettingsMarkup(card.Token)
 		} else {
-			platform := card.FindPlatform
-			if card.AutoPlatform {
-				platform = "随机选择 QQ / 网易云"
-			} else {
-				if platform == "" {
-					platform = rediscoverCardPlatform(card.Tracks)
-				}
-				platform = aichat.PlatformLabel(platform)
-			}
-			text += "\n\n<b>更多设置</b>\n当前来源 · " + utils.EscapeHTML(platform)
 			markup = rediscoverSettingsMarkup(card)
 		}
 	}
 	if card.View == "detail" && page >= 0 && page < len(card.Tracks) {
 		track := card.Tracks[page]
-		if track.IngestNote != "" {
-			text += "\n\n" + utils.EscapeHTML(utils.TruncateString(track.IngestNote, 160))
+		if note := strings.TrimSpace(track.IngestNote); note != "" {
+			text += "\n原因: " + utils.EscapeHTML(utils.TruncateString(note, 160))
 		}
 		if track.CardAction == discovery.Completed && track.IngestID != "" {
 			job, err := app.discovery.Store.Job(ctx, track.IngestID)

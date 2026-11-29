@@ -167,8 +167,8 @@ func TestFavoriteBatchKeepsOneSilentMessageAcrossRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := take("sendMessage", "第一首")
-	if string(first.data["disable_notification"]) != "true" || !strings.Contains(string(first.data["text"]), "1 / 2") {
-		t.Fatal("expected one silent batch with a page count")
+	if string(first.data["disable_notification"]) != "true" || strings.Contains(string(first.data["text"]), "第 1 / 2 首") {
+		t.Fatal("expected one silent batch without a page count")
 	}
 	hold := button(first, "先别下载")
 	click(hold, 2, 42)
