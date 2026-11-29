@@ -9,7 +9,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nichuanfang/gymdl/config"
-	"github.com/nichuanfang/gymdl/core/linkparser"
 	"github.com/nichuanfang/gymdl/internal/playlistcatalog"
 	"github.com/nichuanfang/gymdl/internal/storage"
 	"github.com/nichuanfang/gymdl/utils"
@@ -319,7 +318,7 @@ func (app *BotApp) applyPlaylistDescChange(token, action, revision string, messa
 	return session, nil
 }
 
-func (app *BotApp) handlePlaylistDescText(c tb.Context) (bool, error) {
+func (app *BotApp) handlePlaylistDescText(c tb.Context, downloadLink bool) (bool, error) {
 	if c.Chat() == nil || c.Sender() == nil || app.playlistCatalog == nil {
 		return false, nil
 	}
@@ -331,12 +330,12 @@ func (app *BotApp) handlePlaylistDescText(c tb.Context) (bool, error) {
 	}
 	// A link always downloads. Leaving edit mode keeps the description unchanged
 	// and lets HandleText continue with the normal download path.
-	if link, _ := linkparser.ParseLink(c.Text()); link != "" {
+	if downloadLink {
 		session.editingID = ""
 		session.clear = nil
 		app.savePlaylistDesc(session)
 		if err := app.updatePlaylistDescCard(c, session, "已退出描述编辑；这条链接会继续按下载处理。", false); err != nil {
-			return true, err
+			utils.WarnWithFormat("[Playlist] 无法更新描述卡片的退出状态")
 		}
 		return false, nil
 	}

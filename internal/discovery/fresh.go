@@ -11,6 +11,17 @@ import (
 )
 
 func (s *Service) notifyFresh(items []FreshFavorite) {
+	if s != nil && s.NotifyFavoriteBatch != nil {
+		for _, batch := range freshFavoriteBatches(items) {
+			if s.Authorized != nil && !s.Authorized(batch[0].User, batch[0].Chat) {
+				continue
+			}
+			if err := s.NotifyFavoriteBatch(batch); err != nil {
+				utils.WarnWithFormat("[Discovery] 新收藏批次发送失败: %v", err)
+			}
+		}
+		return
+	}
 	if s == nil || len(items) == 0 || (s.Notify == nil && s.NotifySong == nil) {
 		return
 	}
@@ -40,6 +51,23 @@ func (s *Service) notifyFresh(items []FreshFavorite) {
 			}
 		}
 	}
+}
+
+func freshFavoriteBatches(items []FreshFavorite) [][]FreshFavorite {
+	type recipient struct{ user, chat int64 }
+	index := make(map[recipient]int)
+	var batches [][]FreshFavorite
+	for _, item := range items {
+		key := recipient{item.User, item.Chat}
+		i, ok := index[key]
+		if !ok {
+			i = len(batches)
+			index[key] = i
+			batches = append(batches, nil)
+		}
+		batches[i] = append(batches[i], item)
+	}
+	return batches
 }
 
 type freshNotice struct {

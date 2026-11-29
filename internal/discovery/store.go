@@ -196,13 +196,18 @@ func (s *Store) Apply(ctx context.Context, user, chat int64, snap Snapshot, bind
 			return 0, nil, err
 		}
 		if !bind && !known[t.ID] {
-			res, e := enqueueTx(ctx, tx, user, chat, t, now, snap.Account, true)
+			queued := t
+			queued.InlineResult = true
+			raw, e := json.Marshal(queued)
 			if e != nil {
 				return 0, nil, e
 			}
-			n, _ := res.RowsAffected()
-			count += int(n)
-			if n > 0 {
+			e = enqueueFavoriteTx(ctx, tx, user, chat, queued, raw, now, snap.Account).Scan(&t.IngestID)
+			if e != nil && !errors.Is(e, sql.ErrNoRows) {
+				return 0, nil, e
+			}
+			if e == nil {
+				count++
 				fresh = append(fresh, t)
 			}
 		}
@@ -217,17 +222,17 @@ func (s *Store) Apply(ctx context.Context, user, chat int64, snap Snapshot, bind
 	return count, fresh, nil
 }
 
-func enqueueTx(ctx context.Context, tx *sql.Tx, user, chat int64, t Track, now int64, account string, requeueCompleted bool) (sql.Result, error) {
+func enqueueFavoriteTx(ctx context.Context, tx *sql.Tx, user, chat int64, t Track, data []byte, now int64, account string) *sql.Row {
+	// A song that already finished can be liked again. Other jobs stay as they are.
+	return tx.QueryRowContext(ctx, `INSERT INTO discovery_jobs(id,user_id,chat_id,identity,track_json,state,updated,source_platform,source_account) VALUES(?,?,?,?,?,'queued',?,?,?) ON CONFLICT(user_id,identity) DO UPDATE SET chat_id=excluded.chat_id,track_json=excluded.track_json,state='queued',attempts=0,next_run=0,last_error='',updated=excluded.updated,result='',source_platform=excluded.source_platform,source_account=excluded.source_account,notified=0,stored_file_json='null' WHERE discovery_jobs.state='completed' RETURNING id`, token(), user, chat, Identity(t), string(data), now, t.Platform, account)
+}
+
+func enqueueTx(ctx context.Context, tx *sql.Tx, user, chat int64, t Track, now int64) (sql.Result, error) {
 	data, err := json.Marshal(t)
 	if err != nil {
 		return nil, err
 	}
-	if !requeueCompleted {
-		return tx.ExecContext(ctx, `INSERT INTO discovery_jobs(id,user_id,chat_id,identity,track_json,state,updated,source_platform,source_account) VALUES(?,?,?,?,?,'queued',?,?,?) ON CONFLICT(user_id,identity) DO NOTHING`, token(), user, chat, Identity(t), string(data), now, t.Platform, account)
-	}
-	// A song that already finished can be liked again. Queued, running, failed,
-	// ignored, and owned rows stay as they are, and a bind never reaches here.
-	return tx.ExecContext(ctx, `INSERT INTO discovery_jobs(id,user_id,chat_id,identity,track_json,state,updated,source_platform,source_account) VALUES(?,?,?,?,?,'queued',?,?,?) ON CONFLICT(user_id,identity) DO UPDATE SET chat_id=excluded.chat_id,track_json=excluded.track_json,state='queued',attempts=0,next_run=0,last_error='',updated=excluded.updated,result='',source_platform=excluded.source_platform,source_account=excluded.source_account,notified=0,stored_file_json='null' WHERE discovery_jobs.state='completed'`, token(), user, chat, Identity(t), string(data), now, t.Platform, account)
+	return tx.ExecContext(ctx, `INSERT INTO discovery_jobs(id,user_id,chat_id,identity,track_json,state,updated,source_platform) VALUES(?,?,?,?,?,'queued',?,?) ON CONFLICT(user_id,identity) DO NOTHING`, token(), user, chat, Identity(t), string(data), now, t.Platform)
 }
 
 func (s *Store) Enqueue(ctx context.Context, user, chat int64, t Track) (string, error) {
@@ -236,7 +241,7 @@ func (s *Store) Enqueue(ctx context.Context, user, chat int64, t Track) (string,
 		return "", err
 	}
 	defer tx.Rollback()
-	if _, err = enqueueTx(ctx, tx, user, chat, t, time.Now().Unix(), "", false); err != nil {
+	if _, err = enqueueTx(ctx, tx, user, chat, t, time.Now().Unix()); err != nil {
 		return "", err
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE discovery_jobs SET source_account='',state=CASE WHEN state IN ('failed','ignored') THEN 'queued' ELSE state END,next_run=0 WHERE user_id=? AND identity=?`, user, Identity(t)); err != nil {
@@ -439,6 +444,9 @@ func (s *Store) JobCounts(ctx context.Context, user int64) (map[string]int, erro
 func (s *Store) SaveCard(ctx context.Context, c Card) (Card, error) {
 	c.Token = token()
 	c.Expires = time.Now().Add(30 * time.Minute).Unix()
+	if c.Managed {
+		c.Expires = time.Now().Add(7 * 24 * time.Hour).Unix()
+	}
 	raw, err := json.Marshal(c)
 	if err != nil {
 		return c, err
@@ -481,6 +489,20 @@ func (s *Store) Card(ctx context.Context, tok string, user, chat int64) (Card, e
 	return c, err
 }
 
+func (s *Store) FavoriteBatchOverview(ctx context.Context, user, chat int64, messageID int) (Card, error) {
+	var payload string
+	err := s.db.QueryRowContext(ctx, `SELECT payload FROM discovery_cards
+		WHERE user_id=? AND chat_id=? AND expires>? AND json_extract(payload,'$.message_id')=?
+		AND json_extract(payload,'$.view')='overview' AND json_extract(payload,'$.Kind')=?
+		ORDER BY rowid DESC LIMIT 1`, user, chat, time.Now().Unix(), messageID, FavoriteBatchKind).Scan(&payload)
+	if err != nil {
+		return Card{}, err
+	}
+	var card Card
+	err = json.Unmarshal([]byte(payload), &card)
+	return card, err
+}
+
 func scanJob(row interface{ Scan(...any) error }) (Job, error) {
 	var j Job
 	var raw, stored string
@@ -498,6 +520,46 @@ const jobColumns = `id,user_id,chat_id,track_json,state,attempts,next_run,last_e
 
 func (s *Store) Job(ctx context.Context, id string) (Job, error) {
 	return scanJob(s.db.QueryRowContext(ctx, `SELECT `+jobColumns+` FROM discovery_jobs WHERE id=?`, id))
+}
+
+// ChangedSongCards finds persisted cards that need to be repainted, including
+// after a restart. Closed views never compete with their replacement message.
+func (s *Store) ChangedSongCards(ctx context.Context) ([]Card, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT payload FROM discovery_cards AS c
+		WHERE expires>? AND json_extract(payload,'$.managed')=1
+		AND json_extract(payload,'$.message_id')>0
+		AND COALESCE(json_extract(payload,'$.view'),'') NOT IN ('closed','overview')
+		AND (json_extract(payload,'$.dirty')=1 OR EXISTS (
+			SELECT 1 FROM json_each(c.payload,'$.Tracks') AS t
+			LEFT JOIN discovery_jobs AS j ON j.id=json_extract(t.value,'$.ingest_id') AND j.user_id=c.user_id AND j.chat_id=c.chat_id
+			WHERE json_extract(t.value,'$.ingest_id') IS NOT NULL
+			AND (j.id IS NULL OR j.state!=COALESCE(json_extract(t.value,'$.card_action'),'') OR j.updated!=COALESCE(json_extract(t.value,'$.ingest_updated'),0))
+		))`, time.Now().Unix())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var cards []Card
+	for rows.Next() {
+		var payload string
+		var card Card
+		if err := rows.Scan(&payload); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(payload), &card); err != nil {
+			return nil, err
+		}
+		cards = append(cards, card)
+	}
+	return cards, rows.Err()
+}
+
+func (s *Store) RecoverSongCardSearches(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE discovery_cards
+		SET payload=json_set(payload,'$.searching',json('false'),'$.dirty',json('true'),'$.notice',?)
+		WHERE expires>? AND json_extract(payload,'$.searching')=1`,
+		"上次找歌已中断，可以再试一次。", time.Now().Unix())
+	return err
 }
 
 func (s *Store) Jobs(ctx context.Context, user int64, unnotified bool) ([]Job, error) {
@@ -618,6 +680,7 @@ func (s *Store) RetryJobWithSource(ctx context.Context, job Job, alternate Track
 	}
 	alternate.SourceCard = job.Track.SourceCard
 	alternate.TasteRecommended = job.Track.TasteRecommended
+	alternate.InlineResult = job.Track.InlineResult
 	payload, err := json.Marshal(alternate)
 	if err != nil {
 		return false, err

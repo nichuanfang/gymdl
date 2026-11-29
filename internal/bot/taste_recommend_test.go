@@ -226,21 +226,46 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 	oldNext := button(first, "换一首")
 	click(2, oldNext)
 	next("answerCallbackQuery", "text", "卡片已过期")
+	downloadFirst := button(first, "入库")
+	click(1, downloadFirst)
+	next("editMessageText", "text", "排队中")
 	click(1, oldNext)
+	searching := next("editMessageText", "text", "找适合你的歌")
+	if previewMID(searching) != firstMID {
+		t.Fatal("search replaced the current preview")
+	}
 	second := next("editMessageText", "text", "个性化推荐 · QQ 音乐")
 	if secondMID := previewMID(second); firstMID != "1" || secondMID == "" || secondMID == firstMID {
 		t.Fatalf("switching songs should replace the preview: first=%q second=%q", firstMID, secondMID)
 	}
 	waitReady()
+	firstJobs, err := store.Jobs(ctx, 1, false)
+	if err != nil || len(firstJobs) != 1 {
+		t.Fatalf("expected one queued song, got %v, %v", firstJobs, err)
+	}
+	if err := store.Finish(ctx, firstJobs[0], discovery.Completed, "", "", 0); err != nil {
+		t.Fatal(err)
+	}
+	app.refreshSongCards(ctx)
+	stillSecond := next("editMessageText", "text", "个性化推荐 · QQ 音乐")
+	if previewMID(stillSecond) != previewMID(second) {
+		t.Fatal("finishing the first song moved the listener away from the second")
+	}
+	click(1, downloadFirst)
+	next("answerCallbackQuery", "text", "卡片已更新")
+	click(1, button(second, "上一首"))
+	finishedFirst := next("editMessageText", "text", "已入库")
+	if previewMID(finishedFirst) != firstMID {
+		t.Fatal("previous song did not show the first song's outcome")
+	}
+	click(1, button(finishedFirst, "下一首"))
+	second = next("editMessageText", "text", "个性化推荐 · QQ 音乐")
 	searched.Lock()
 	nextSearches := platformsSeen["qq"]
 	searched.Unlock()
 	if nextSearches != firstSearches {
 		t.Fatalf("next searched QQ again: initial=%d after next=%d", firstSearches, nextSearches)
 	}
-	click(1, oldNext)
-	next("answerCallbackQuery", "text", "卡片已过期")
-
 	click(1, button(second, "更多设置"))
 	settings := next("editMessageText", "text", "选择推荐场景或来源")
 	if previewMID(settings) != previewMID(second) {
@@ -258,12 +283,13 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 	if previewMID(returned) != previewMID(second) {
 		t.Fatal("returning from settings changed the current song preview")
 	}
-	if got, want := buttonRows(returned), [][]string{{"入库", "不再推荐"}, {"换一首", "更多设置"}}; fmt.Sprint(got) != fmt.Sprint(want) {
+	if got, want := buttonRows(returned), [][]string{{"入库", "不再推荐"}, {"上一首"}, {"换一首", "更多设置"}}; fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("returned recommendation buttons = %v, want %v", got, want)
 	}
 	click(1, button(returned, "更多设置"))
 	settings = next("editMessageText", "text", "选择推荐场景或来源")
 	click(1, button(settings, "放松"))
+	next("editMessageText", "text", "找适合你的歌")
 	third := next("editMessageText", "text", "个性化推荐 ·")
 	waitReady()
 	click(1, button(third, "更多设置"))
@@ -273,6 +299,7 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 	}
 
 	click(1, button(settings, "自动选择（网易云 / QQ）"))
+	next("editMessageText", "text", "找适合你的歌")
 	fourth := next("editMessageText", "text", "个性化推荐 ·")
 	if strings.Contains(fourth["text"], "放松 · 粤语 · 爵士") {
 		t.Fatalf("automatic platform selection reintroduced the explanation: %v", fourth)
@@ -281,6 +308,7 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 	click(1, button(fourth, "更多设置"))
 	settings = next("editMessageText", "text", "选择推荐场景或来源")
 	click(1, button(settings, "QQ 音乐"))
+	next("editMessageText", "text", "找适合你的歌")
 	fifth := next("editMessageText", "text", "个性化推荐 · QQ 音乐")
 	if strings.Contains(fifth["text"], "放松 · 粤语 · 爵士") {
 		t.Fatalf("platform switch reintroduced the explanation: %v", fifth)
@@ -290,23 +318,38 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 	click(1, download)
 	next("editMessageText", "text", "排队中")
 	click(1, download)
+	next("editMessageText", "text", "排队中")
 	jobs, err := store.Jobs(ctx, 1, false)
-	if err != nil || len(jobs) != 1 || !jobs[0].Track.TasteRecommended || jobs[0].Track.Platform != "qq" {
+	if err != nil || len(jobs) != 2 {
 		t.Fatalf("expected one QQ recommendation job: %v, %v", jobs, err)
 	}
-	if err := store.Finish(ctx, jobs[0], discovery.NeedsConfirmation, "同版时长存疑", "", 0); err != nil {
+	job := jobs[0]
+	if job.ID == firstJobs[0].ID {
+		job = jobs[1]
+	}
+	if !job.Track.TasteRecommended || job.Track.Platform != "qq" || job.State != discovery.Queued {
+		t.Fatalf("unexpected QQ recommendation job: %+v", job)
+	}
+	if err := store.Finish(ctx, job, discovery.NeedsConfirmation, "同版时长存疑", "", 0); err != nil {
 		t.Fatal(err)
 	}
-	confirm := next("editMessageText", "text", "同版时长存疑")
+	app.refreshSongCards(ctx)
+	confirm := next("editMessageText", "text", "待确认")
+	if strings.Contains(confirm["text"], "同版时长存疑") {
+		t.Fatal("confirmation details should be collapsed")
+	}
+	click(1, button(confirm, "查看详情"))
+	confirm = next("editMessageText", "text", "同版时长存疑")
 	click(1, button(confirm, "确认入库"))
 	next("editMessageText", "text", "排队中")
-	job, err := store.Job(ctx, jobs[0].ID)
+	job, err = store.Job(ctx, job.ID)
 	if err != nil || !job.Track.Approved {
 		t.Fatalf("confirmation missed the job: %+v, %v", job, err)
 	}
 	if err = store.Finish(ctx, job, discovery.Completed, "", "", 0); err != nil {
 		t.Fatal(err)
 	}
+	app.refreshSongCards(ctx)
 	done := next("editMessageText", "text", "已入库")
 	if !strings.Contains(done["text"], "个性化推荐") {
 		t.Fatalf("progress changed the card type: %v", done)

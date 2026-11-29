@@ -24,20 +24,17 @@ import (
 // HandleText 精简版交互逻辑
 func (app *BotApp) HandleText(c tb.Context) error {
 	text := c.Text()
-	if handled, err := app.handlePlaylistDescText(c); handled {
-		return err
-	}
-	if handled, err := app.handleAIPlaylistText(c); handled {
-		return err
-	}
-	user := c.Sender()
-	b := c.Bot()
-
 	// Use a per-message config snapshot so safe WebUI hot-reload fields apply only
 	// to new tasks and never change a task while it is running.
 	taskConfig := config.WithLiveTaskOverrides(app.cfg)
 	link, executor := linkparser.ParseLinkWithConfig(taskConfig, text)
 	if link == "" {
+		if handled, err := app.handlePlaylistDescText(c, false); handled {
+			return err
+		}
+		if handled, err := app.handleAIPlaylistText(c); handled {
+			return err
+		}
 		// No link: this is a conversation, not a download. AI mode takes plain
 		// text; normal mode keeps the original "unsupported" behaviour.
 		if app.aiEnabled(c) {
@@ -45,6 +42,9 @@ func (app *BotApp) HandleText(c tb.Context) error {
 		}
 		return c.Send("这不是歌曲链接。\n\n发链接会直接下载。想聊天或查曲库，用 /ai <内容>，或 /mode 切换到 AI 模式。按口味推荐一首用 /recommend。")
 	}
+	app.handlePlaylistDescText(c, true)
+	user := c.Sender()
+	b := c.Bot()
 	// Links always take priority over AI mode so sharing a track never starts a
 	// chat turn and never needs the user to leave the conversation first.
 	if c.Chat() == nil {

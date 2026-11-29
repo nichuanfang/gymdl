@@ -298,7 +298,7 @@ func TestPlaylistDescEditLetsADownloadLinkThrough(t *testing.T) {
 		sender: &tb.User{ID: 7},
 		chat:   &tb.Chat{ID: 7, Type: tb.ChatPrivate},
 	}
-	handled, err := app.handlePlaylistDescText(ctx)
+	handled, err := app.handlePlaylistDescText(ctx, true)
 	if err != nil || handled {
 		t.Fatalf("link handled=%v err=%v, want the download path", handled, err)
 	}

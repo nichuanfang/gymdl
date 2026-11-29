@@ -33,6 +33,8 @@ type Track struct {
 	// SourceCard is the recommendation card that queued this download.
 	// Empty for favorites sync and manual downloads. It is not shown to the user.
 	SourceCard string `json:"source_card,omitempty"`
+	// InlineResult keeps completion on song cards even when their view has expired.
+	InlineResult bool `json:"inline_result,omitempty"`
 	// CardAction is only for a saved recommendation card.
 	// Empty means undecided. "dismissed" is permanent. Other values mirror job
 	// states such as queued, running, and completed. Clear it before enqueueing.
@@ -40,7 +42,8 @@ type Track struct {
 	// IngestID ties a recommendation row to its download job. Clear it before enqueueing.
 	IngestID string `json:"ingest_id,omitempty"`
 	// IngestNote is a short failure reason shown on the recommendation card.
-	IngestNote string `json:"ingest_note,omitempty"`
+	IngestNote    string `json:"ingest_note,omitempty"`
+	IngestUpdated int64  `json:"ingest_updated,omitempty"`
 }
 
 func Normalize(s string) string {
@@ -152,9 +155,19 @@ type Card struct {
 	// Page is the group currently shown on the Telegram message.
 	Page  int        `json:"page,omitempty"`
 	Taste *TasteCard `json:"taste,omitempty"`
+	// Managed marks cards using durable in-place updates.
+	Managed bool `json:"managed,omitempty"`
+	// Dirty keeps a pending Telegram edit recoverable across restarts.
+	Dirty        bool   `json:"dirty,omitempty"`
+	View         string `json:"view,omitempty"`
+	Notice       string `json:"notice,omitempty"`
+	FindPlatform string `json:"find_platform,omitempty"`
+	SearchPage   int    `json:"search_page,omitempty"`
+	Searching    bool   `json:"searching,omitempty"`
 }
 
 const TasteCardKind = "taste_recommend"
+const FavoriteBatchKind = "favorite_batch"
 
 type TasteCard struct {
 	Request TasteRequest `json:"request"`
@@ -163,7 +176,7 @@ type TasteCard struct {
 }
 
 func (c Card) IsSongCard() bool {
-	return c.Kind == "recommend" || c.Kind == TasteCardKind
+	return c.Kind == "recommend" || c.Kind == TasteCardKind || c.Kind == FavoriteBatchKind
 }
 
 const (

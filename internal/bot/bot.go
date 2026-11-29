@@ -218,9 +218,16 @@ func (app *BotApp) Start() {
 		app.discoveryDone = make(chan struct{})
 		go func() {
 			defer close(app.discoveryDone)
+			refreshDone := make(chan struct{})
+			go func() {
+				defer close(refreshDone)
+				app.runSongCardRefresh(ctx)
+			}()
 			if err := app.discovery.Run(ctx); err != nil {
 				utils.WarnWithFormat("[Discovery] 后台任务退出: %v", err)
 			}
+			cancel()
+			<-refreshDone
 		}()
 	}
 	// In webhook mode telebot registers the webhook as part of Poll; removing it

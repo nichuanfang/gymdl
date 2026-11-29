@@ -1717,7 +1717,7 @@ func TestViewIngestedSongSendsTheActionCard(t *testing.T) {
 	}
 }
 
-func TestRediscoverStartsNextSearchOnAnotherMessageWhileIngesting(t *testing.T) {
+func TestRediscoverStartsNextSearchOnOriginalMessageWhileIngesting(t *testing.T) {
 	store, err := discovery.Open(filepath.Join(t.TempDir(), "bot.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -1761,11 +1761,11 @@ func TestRediscoverStartsNextSearchOnAnotherMessageWhileIngesting(t *testing.T) 
 		Message: &tb.Message{ID: 42, Chat: &tb.Chat{ID: 1, Type: tb.ChatPrivate}}}})
 	select {
 	case id := <-edits:
-		if id != `"43"` {
-			t.Fatalf("updated the old card: message %s", id)
+		if id != `"42"` {
+			t.Fatalf("updated a different card: message %s", id)
 		}
 	case <-time.After(3 * time.Second):
-		t.Fatal("next search did not update its new message")
+		t.Fatal("next search did not update its original message")
 	}
 	if _, err := store.Card(t.Context(), card.Token, 1, 1); err != nil {
 		t.Fatalf("original card no longer available: %v", err)

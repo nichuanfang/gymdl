@@ -76,18 +76,15 @@ func (app *BotApp) initDiscovery() {
 			_, err := app.bot.Send(tb.ChatID(chat), text, tb.ModeHTML)
 			return err
 		},
-		NotifySong: func(chat int64, text string, track discovery.Track, jobID string) error {
-			preview := ""
-			if app.cfg != nil && app.cfg.PlaylistOrganizer != nil {
-				preview = discoveryCardPreviewURL(discovery.Card{Tracks: []discovery.Track{track}}, 0, app.cfg.PlaylistOrganizer.WebAppURL)
-			}
-			return sendDiscoveryHTML(app.bot, chat, text, preview, freshHoldMarkup(jobID))
-		},
-		NotifyIngested: app.sendDiscoveryIngested,
+		NotifyIngested:      app.sendDiscoveryIngested,
+		NotifyFavoriteBatch: app.sendFavoriteBatch,
 	}
 }
 
 func (app *BotApp) sendDiscoveryIngested(job discovery.Job) error {
+	if job.Track.InlineResult {
+		return nil
+	}
 	if app.updateIngestedSongCard(job) {
 		return nil
 	}
@@ -147,6 +144,9 @@ func (app *BotApp) updateIngestedSongCard(job discovery.Job) bool {
 	app.rediscoverMu.Lock()
 	defer app.rediscoverMu.Unlock()
 	card, err := app.discovery.Store.Card(ctx, job.Track.SourceCard, job.User, job.Chat)
+	if err == nil && card.Managed {
+		return true
+	}
 	if err != nil || !card.IsSongCard() || card.MessageID <= 0 || card.Page < 0 || card.Page >= len(card.Tracks) ||
 		card.Tracks[card.Page].IngestID != job.ID {
 		return false
@@ -320,6 +320,7 @@ func (app *BotApp) startRediscover(c tb.Context, platform string, args []string,
 	progress := fmt.Sprintf("⌛ 正在从%s帮你找歌…", aichat.PlatformLabel(platform))
 	user, chat := c.Sender().ID, c.Chat().ID
 	api, message := contextBot(c), c.Message()
+	previousToken := ""
 	sameMessage := c.Callback() != nil
 	if c.Callback() == nil {
 		if api == nil {
@@ -335,23 +336,13 @@ func (app *BotApp) startRediscover(c tb.Context, platform string, args []string,
 	} else if len(args) == 4 {
 		app.rediscoverMu.Lock()
 		previous, loadErr := app.discovery.Store.Card(context.Background(), args[3], user, chat)
-		if loadErr != nil || previous.Kind != "recommend" || (previous.MessageID != 0 && previous.MessageID != message.ID) {
+		if loadErr != nil || previous.Kind != "recommend" || previous.View == "closed" || (previous.MessageID != 0 && previous.MessageID != message.ID) {
 			app.rediscoverMu.Unlock()
 			app.rediscoverCommandMu.Unlock()
-			return c.Send("原遗珠卡片已过期，请重新发送 /rediscover。")
+			return nil
 		}
-		for _, track := range previous.Tracks {
-			if track.IngestID != "" {
-				sameMessage = false
-				break
-			}
-		}
-		if sameMessage {
-			err = editDiscoveryMessage(c, progress, nil, false)
-			if err == nil {
-				_, err = app.discovery.Store.TakeCard(context.Background(), previous.Token, user, chat)
-			}
-		}
+		previousToken = previous.Token
+		err = app.showSongSearch(context.Background(), api, previous, message.ID, progress)
 		app.rediscoverMu.Unlock()
 	} else if args[0] == "find" && api != nil {
 		// Legacy result buttons carry no card token. Leave their message
@@ -385,7 +376,11 @@ func (app *BotApp) startRediscover(c tb.Context, platform string, args []string,
 		batch, findErr := app.discovery.RediscoverBuffered(ctx, user, platform, limit)
 		if findErr != nil {
 			utils.WarnWithFormat("[Discovery] 找回遗珠失败 平台=%s 耗时=%s: %s", aichat.PlatformLabel(platform), time.Since(started).Round(time.Millisecond), discoveryPublicError(findErr))
-			_ = edit("这次没找成："+utils.EscapeHTML(discoveryPublicError(findErr))+"\n可以再试一次，或者换个平台。", rediscoverResultRecoveryMarkup(platform, limit, autoPlatform), "")
+			if previousToken != "" {
+				_ = app.finishSongSearch(api, previousToken, user, chat, discovery.Card{}, "这次没找成，可以再试一次或换个平台。")
+			} else {
+				_ = edit("这次没找成："+utils.EscapeHTML(discoveryPublicError(findErr))+"\n可以再试一次，或者换个平台。", rediscoverResultRecoveryMarkup(platform, limit, autoPlatform), "")
+			}
 			return
 		}
 		if len(batch.Tracks) == 0 {
@@ -393,25 +388,24 @@ func (app *BotApp) startRediscover(c tb.Context, platform string, args []string,
 				aichat.PlatformLabel(platform), batch.SkippedOwned, batch.SkippedPending+batch.SkippedQueued, batch.SkippedShown,
 				batch.SkippedDismissed+batch.SkippedOther, batch.Unconfirmed+batch.Unavailable, batch.Unavailable,
 				time.Since(started).Round(time.Millisecond))
-			_ = edit(utils.EscapeHTML(rediscoverEmptyCopy(platform, batch)), rediscoverResultRecoveryMarkup(platform, limit, autoPlatform), "")
+			if previousToken != "" {
+				_ = app.finishSongSearch(api, previousToken, user, chat, discovery.Card{}, rediscoverEmptyCopy(platform, batch))
+			} else {
+				_ = edit(utils.EscapeHTML(rediscoverEmptyCopy(platform, batch)), rediscoverResultRecoveryMarkup(platform, limit, autoPlatform), "")
+			}
 			return
 		}
-		card, saveErr := app.discovery.Store.SaveCard(ctx, discovery.Card{
+		card := discovery.Card{
 			User: user, Chat: chat, Kind: "recommend", Tracks: batch.Tracks, MessageID: message.ID,
 			SkippedOwned: batch.SkippedOwned, Unconfirmed: batch.Unconfirmed,
 			SkippedShown: batch.SkippedShown, SkippedPending: batch.SkippedPending,
 			SkippedDismissed: batch.SkippedDismissed, SkippedQueued: batch.SkippedQueued,
 			SkippedArtistCap: batch.SkippedArtistCap, SkippedDuplicate: batch.SkippedDuplicate,
 			SkippedOther: batch.SkippedOther, Unavailable: batch.Unavailable, Requested: limit,
-			AutoPlatform: autoPlatform,
+			AutoPlatform: autoPlatform, FindPlatform: platform, Managed: true,
 			LibraryStale: batch.LibraryStale, LibrarySnapshotAt: batch.LibrarySnapshotUnix(),
-		})
-		if saveErr != nil {
-			_ = edit("结果没保存好，再试一次吧。", rediscoverResultRecoveryMarkup(platform, limit, autoPlatform), "")
-			return
 		}
-		text, markup := app.renderDiscoveryCard(card, 0)
-		if err := edit(text, markup, app.discoveryCardPreviewURL(card, 0)); err != nil {
+		if err := app.finishSongSearch(api, previousToken, user, chat, card, ""); err != nil {
 			utils.WarnWithFormat("[Discovery] 展示遗珠失败: %v", err)
 			return
 		}
@@ -453,6 +447,12 @@ func discoveryRecommendationCard(card discovery.Card, page int) (string, *tb.Rep
 	track := card.Tracks[page]
 	var text strings.Builder
 	heading := rediscoverHeading(card.Tracks)
+	if card.Managed && card.Kind == "recommend" {
+		heading = "遗珠 · " + aichat.PlatformLabel(track.Platform)
+	}
+	if card.Kind == discovery.FavoriteBatchKind {
+		heading = "收藏同步 · " + aichat.PlatformLabel(track.Platform)
+	}
 	if card.Taste != nil {
 		heading = "个性化推荐 · " + aichat.PlatformLabel(track.Platform)
 	}
@@ -461,7 +461,15 @@ func discoveryRecommendationCard(card discovery.Card, page int) (string, *tb.Rep
 	if notice := rediscoverLibrarySnapshotNotice(card.LibraryStale, card.LibrarySnapshotAt); notice != "" {
 		fmt.Fprintf(&text, "%s\n", utils.EscapeHTML(notice))
 	}
-	if len(card.Tracks) > 1 {
+	if card.Kind == discovery.FavoriteBatchKind {
+		waiting := 0
+		for _, entry := range card.Tracks {
+			if entry.CardAction == discovery.NeedsConfirmation {
+				waiting++
+			}
+		}
+		fmt.Fprintf(&text, "第 %d / %d 首 · %d 待确认\n", page+1, len(card.Tracks), waiting)
+	} else if len(card.Tracks) > 1 {
 		fmt.Fprintf(&text, "本批 %d 首 · 第 %d 首\n", len(card.Tracks), page+1)
 	}
 	fmt.Fprintf(&text, "歌曲: %s\n", discoveryListenTitle(track.Title, track.URL))
@@ -477,11 +485,25 @@ func discoveryRecommendationCard(card discovery.Card, page int) (string, *tb.Rep
 	if track.Plays > 0 {
 		fmt.Fprintf(&text, "次数: %d次\n", track.Plays)
 	}
-	if status := rediscoverDecision(track); status != "" {
+	statusTrack := track
+	if card.Managed {
+		statusTrack.IngestNote = ""
+	}
+	if status := rediscoverDecision(statusTrack); status != "" {
+		if card.Managed && track.CardAction == discovery.PendingUpload {
+			status = "☁️ 待上传或曲库确认"
+		}
 		text.WriteByte('\n')
 		fmt.Fprintf(&text, "%s\n", status)
 	}
-	discoverySongButtons(markup, card, page)
+	if card.Managed {
+		if card.Notice != "" {
+			fmt.Fprintf(&text, "\n%s\n", utils.EscapeHTML(utils.TruncateString(strings.Join(strings.Fields(card.Notice), " "), 150)))
+		}
+		songCardButtons(markup, card, page)
+	} else {
+		discoverySongButtons(markup, card, page)
+	}
 	return strings.TrimRight(text.String(), "\n"), markup
 }
 
@@ -540,11 +562,15 @@ func (app *BotApp) showRediscoverSettings(c tb.Context, token string) error {
 	app.rediscoverMu.Lock()
 	defer app.rediscoverMu.Unlock()
 	card, err := app.discovery.Store.Card(context.Background(), token, c.Sender().ID, c.Chat().ID)
-	if err != nil || card.Kind != "recommend" || (card.MessageID != 0 && card.MessageID != c.Message().ID) {
+	if err != nil || card.Kind != "recommend" || card.View == "closed" || (card.MessageID != 0 && card.MessageID != c.Message().ID) {
 		return c.Respond(&tb.CallbackResponse{Text: "这张卡片已过期", ShowAlert: true})
 	}
 	if err := c.Respond(); err != nil {
 		return err
+	}
+	if card.Managed {
+		card.View = "settings"
+		return app.paintSongCard(context.Background(), c.Bot(), card)
 	}
 	text, _ := app.renderDiscoveryCard(card, card.Page)
 	text += "\n\n<b>更多设置</b>\n选择遗珠来源。当前为 " + utils.EscapeHTML(aichat.PlatformLabel(rediscoverCardPlatform(card.Tracks)))
@@ -572,11 +598,16 @@ func (app *BotApp) showRediscoverCard(c tb.Context, token string) error {
 	app.rediscoverMu.Lock()
 	defer app.rediscoverMu.Unlock()
 	card, err := app.discovery.Store.Card(context.Background(), token, c.Sender().ID, c.Chat().ID)
-	if err != nil || card.Kind != "recommend" || (card.MessageID != 0 && card.MessageID != c.Message().ID) {
+	if err != nil || card.Kind != "recommend" || card.View == "closed" || (card.MessageID != 0 && card.MessageID != c.Message().ID) {
 		return c.Respond(&tb.CallbackResponse{Text: "这张卡片已过期", ShowAlert: true})
 	}
 	if err := c.Respond(); err != nil {
 		return err
+	}
+	if card.Managed {
+		card.View = ""
+		_, _ = app.syncSongCard(context.Background(), &card)
+		return app.paintSongCard(context.Background(), c.Bot(), card)
 	}
 	text, markup := app.renderDiscoveryCard(card, card.Page)
 	return app.editDiscoveryCard(c, card, card.Page, text, markup, true)
@@ -859,6 +890,7 @@ func (app *BotApp) presentFavorites(c tb.Context, notice string) error {
 	if notice != "" {
 		text = utils.EscapeHTML(notice) + "\n\n" + text
 	}
+	app.addFavoriteBatchShortcut(c, markup)
 	return answerOnCard(c, text, markup, true)
 }
 
@@ -1009,27 +1041,6 @@ func freshHoldMarkup(jobID string) *tb.ReplyMarkup {
 	markup := &tb.ReplyMarkup{}
 	markup.Inline(markup.Row(markup.Data("先别下载", discoveryCallbackUnique, "holdoff", jobID)))
 	return markup
-}
-
-func sendDiscoveryHTML(bot tb.API, chat int64, text, previewURL string, markup *tb.ReplyMarkup) error {
-	if bot == nil {
-		return fmt.Errorf("无法发送歌曲卡片")
-	}
-	params := map[string]any{
-		"chat_id":              chat,
-		"text":                 text,
-		"parse_mode":           string(tb.ModeHTML),
-		"link_preview_options": discoveryLinkPreview(previewURL),
-	}
-	if markup != nil {
-		encoded, err := telegramReplyMarkup(markup)
-		if err != nil {
-			return err
-		}
-		params["reply_markup"] = encoded
-	}
-	_, err := bot.Raw("sendMessage", params)
-	return err
 }
 
 func discoveryLinkPreview(previewURL string) map[string]any {
@@ -1529,6 +1540,8 @@ func (app *BotApp) HandleDiscoveryCallback(c tb.Context) error {
 		callbackNotice = "正在打开失败记录…"
 	}
 	switch action {
+	case "song":
+		return app.handleManagedSongAction(c, key, args[2:])
 	case "taste":
 		return app.handleTasteCallback(c, key, args[2:])
 	case "view":
@@ -1665,23 +1678,28 @@ func (app *BotApp) HandleDiscoveryCallback(c tb.Context) error {
 				started := time.Now()
 				syncCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 				defer cancel()
+				var fresh []discovery.FreshFavorite
 				var results []discovery.FavoriteSyncResult
 				var syncErr error
 				if key == "menu" {
-					_, results, syncErr = app.discovery.SyncWithResults(syncCtx, user)
+					fresh, results, syncErr = app.discovery.SyncWithResults(syncCtx, user)
 				} else {
-					_, results, syncErr = app.discovery.SyncPlatformWithResults(syncCtx, user, key)
+					fresh, results, syncErr = app.discovery.SyncPlatformWithResults(syncCtx, user, key)
 				}
 				logFavoriteSyncResults(platformLabel, results, syncErr, time.Since(started))
 				notice := favoritesSyncResultNotice(results, syncErr)
+				app.saveManualFavoriteBatch(c, fresh)
 				text, markup, renderErr := app.renderFavorites(context.Background(), user)
 				if renderErr != nil {
-					_ = editDiscoveryMessage(c, utils.EscapeHTML(notice)+"\n\n无法刷新收藏卡片。", discoveryFavoritesShortcut(), true)
+					markup = discoveryFavoritesShortcut()
+					app.addFavoriteBatchShortcut(c, markup)
+					_ = editDiscoveryMessage(c, utils.EscapeHTML(notice)+"\n\n无法刷新收藏卡片。", markup, true)
 					return
 				}
 				if notice != "" {
 					text = utils.EscapeHTML(notice) + "\n\n" + text
 				}
+				app.addFavoriteBatchShortcut(c, markup)
 				_ = editDiscoveryMessage(c, text, markup, true)
 			})
 			return nil
@@ -1775,6 +1793,9 @@ func (app *BotApp) HandleDiscoveryCallback(c tb.Context) error {
 	}
 	if !card.IsSongCard() {
 		return c.Respond(&tb.CallbackResponse{Text: "这个按钮失效了，重新发 /rediscover 吧", ShowAlert: true})
+	}
+	if card.Managed {
+		return c.Respond(&tb.CallbackResponse{Text: "卡片已更新，请使用当前按钮"})
 	}
 	if action == "next" {
 		if err = c.Respond(&tb.CallbackResponse{Text: "正在寻找下一批…"}); err != nil {
@@ -2077,7 +2098,7 @@ func (app *BotApp) refreshRediscoverMessage(token string, user, chat int64, mess
 	defer cancel()
 	app.rediscoverMu.Lock()
 	card, err := app.discovery.Store.Card(ctx, token, user, chat)
-	if err != nil {
+	if err != nil || card.Managed {
 		app.rediscoverMu.Unlock()
 		return false
 	}
