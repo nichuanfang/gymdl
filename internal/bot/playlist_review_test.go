@@ -100,14 +100,14 @@ func TestPlaylistReviewApply(t *testing.T) {
 				tracks[0], tracks[1] = tracks[1], tracks[0]
 				mu.Unlock()
 			}
-			status, err := service.applyPlaylistReview(t.Context(), target, change)
+			verified, status, err := service.applyPlaylistReview(t.Context(), target, change)
 			if status != tc.want {
 				t.Fatalf("apply status %v, want %v: %v", status, tc.want, err)
 			}
 			mu.Lock()
 			defer mu.Unlock()
 			if tc.want == playlistReviewApplied {
-				if writes != 1 || !slices.Equal(tracks, []string{"keep", "another", "new"}) {
+				if writes != 1 || !slices.Equal(tracks, []string{"keep", "another", "new"}) || !slices.Equal(verified.trackIDs(), tracks) {
 					t.Fatalf("writes %d, final tracks %v", writes, tracks)
 				}
 			} else if writes != 0 {
@@ -159,7 +159,7 @@ func TestPlaylistReviewEvidenceAndAnalysisFailure(t *testing.T) {
 	}
 }
 
-func TestPlaylistReviewTelegramSelection(t *testing.T) {
+func TestPlaylistReviewTelegramAdvancesOneSongAtATime(t *testing.T) {
 	api, calls := maintTestBot(t)
 	app := maintTestApp(t, api)
 	api.Handle(&aiPlaylistCallbackEndpoint, app.HandleAIPlaylistCallback)
@@ -167,14 +167,15 @@ func TestPlaylistReviewTelegramSelection(t *testing.T) {
 	token := strings.Repeat("a", 32)
 	review := &playlistReviewSession{
 		stage: playlistReviewResults, target: playlistcatalog.Playlist{ID: "set", Name: "Rock & <Soul>"},
-		selected: map[string]bool{},
+		snapshot: playlistReviewSnapshot{managed: true},
 	}
-	for i := 0; i < playlistReviewPageSize+1; i++ {
+	for i := 0; i < 2; i++ {
 		review.report.remove = append(review.report.remove, playlistReviewSuggestion{
 			playlistReviewTrack: playlistReviewTrack{ID: fmt.Sprintf("song%d", i), Title: fmt.Sprintf("Track %d", i)},
 			reason:              "偏离主题",
 		})
 	}
+	review.report.add = []playlistReviewSuggestion{{playlistReviewTrack: playlistReviewTrack{ID: "add", Title: "Soft"}}}
 	if !app.registerAIPlaylistSession(pendingAIPlaylistSession{
 		token: token, userID: 7, chatID: 7, message: message, review: review, expiresAt: time.Now().Add(time.Minute),
 	}) {
@@ -195,48 +196,44 @@ func TestPlaylistReviewTelegramSelection(t *testing.T) {
 		assertTelegramButtons(t, markup)
 		return session
 	}
-	click(8, "r_toggle|"+token+"|0|0")
-	if len(current().review.selected) != 0 {
-		t.Fatal("another user changed the selection")
+	click(8, "r_skip|"+token+"|0")
+	click(7, "r_apply|"+token+"|0")
+	if current().review.removeNext != 0 || current().reviewRevision != 0 {
+		t.Fatal("an unauthorized callback advanced the review")
 	}
-	click(7, "r_toggle|"+token+"|0|0")
+	click(7, "r_skip|"+token+"|0")
 	card := maintWait(t, calls, "editMessageText", nil)
 	if card.parseMode != "HTML" || !strings.Contains(card.text, "<b>Rock &amp; &lt;Soul&gt;</b>") ||
-		!strings.Contains(card.text, "1. <b>Track 0</b> ✓") || strings.Contains(card.markup, "Track 0") {
+		!strings.Contains(card.text, "建议移出 · 2/2\n<b>Track 1</b>") || strings.Contains(card.text, "Track 0") ||
+		strings.Contains(card.markup, "移出歌单") || !strings.Contains(card.markup, "继续") {
 		t.Fatalf("unexpected rendered review: %+v", card)
 	}
-	var keyboard tb.ReplyMarkup
-	if err := json.Unmarshal([]byte(card.markup), &keyboard); err != nil {
-		t.Fatal(err)
+	click(7, "r_skip|"+token+"|0")
+	if current().review.removeNext != 1 {
+		t.Fatal("stale callback advanced the review")
 	}
-	if len(keyboard.InlineKeyboard) == 0 || len(keyboard.InlineKeyboard[0]) != playlistReviewPageSize ||
-		keyboard.InlineKeyboard[0][0].Text != "✓ 1" || keyboard.InlineKeyboard[0][1].Text != "○ 2" {
-		t.Fatalf("unexpected selection row: %+v", keyboard.InlineKeyboard)
-	}
-	click(7, "r_toggle|"+token+"|0|0")
-	if !current().review.selected["song0"] {
-		t.Fatal("stale callback changed the selection")
-	}
-	click(7, "r_page|"+token+"|1|1")
-	click(7, "r_toggle|"+token+"|2|5")
-	click(7, "r_check|"+token+"|3")
+	click(7, "r_add|"+token+"|1")
+	click(7, "r_remove|"+token+"|2")
 	session := current()
-	if session.review.stage != playlistReviewConfirm || len(session.review.selected) != 2 {
-		t.Fatalf("selection did not survive paging: %+v", session.review)
-	}
-	if card := maintWait(t, calls, "editMessageText", func(call maintCall) bool {
-		return strings.Contains(call.text, "确认歌单更改")
-	}); card.parseMode != "HTML" {
-		t.Fatalf("confirmation card parse mode = %q", card.parseMode)
+	if session.review.addTab || session.review.removeNext != 1 {
+		t.Fatalf("switching lists lost progress: %+v", session.review)
 	}
 	if err := app.takeoverAIPlaylistCard(maintContext(api, 7), session); err != nil {
 		t.Fatal(err)
 	}
-	if card := maintWait(t, calls, "sendMessage", nil); card.parseMode != "HTML" || !strings.Contains(card.markup, "确认应用") {
+	if card := maintWait(t, calls, "sendMessage", nil); card.parseMode != "HTML" || !strings.Contains(card.text, "Track 1") {
 		t.Fatalf("unexpected reopened review: %+v", card)
 	}
 	message = current().message
-	click(7, "r_cancel|"+token+"|4")
+	click(7, "r_skip|"+token+"|3")
+	if !current().review.addTab {
+		t.Fatal("the last removal did not advance to the additions")
+	}
+	click(7, "r_skip|"+token+"|4")
+	if current().review.stage != playlistReviewDone {
+		t.Fatal("the last suggestion did not finish the review")
+	}
+	click(7, "r_cancel|"+token+"|5")
 	if _, ok := app.getAIPlaylistSession(token); ok {
 		t.Fatal("cancel kept the review active")
 	}
@@ -274,6 +271,7 @@ func TestPlaylistReviewTelegramPreview(t *testing.T) {
 	vector := make([]float64, vectorDimensions)
 	vector[0] = 1
 	var inferenceCalls atomic.Int32
+	var writes atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/auth/login":
@@ -284,9 +282,22 @@ func TestPlaylistReviewTelegramPreview(t *testing.T) {
 			if id == "empty" {
 				count = 0
 			}
+			if id == "saved" && writes.Load() == 1 {
+				count = 0
+			}
 			writeJSON(t, w, map[string]any{"id": id, "name": map[string]string{"saved": "夜间", "infer": "傍晚", "empty": "待整理"}[id], "songCount": count})
 		case "/api/playlist/saved/tracks", "/api/playlist/infer/tracks":
 			id := strings.Split(r.URL.Path, "/")[3]
+			if id == "saved" {
+				switch writes.Load() {
+				case 1:
+					writeJSON(t, w, []any{})
+					return
+				case 2:
+					writeJSON(t, w, []map[string]string{{"id": "1", "mediaFileId": "valid", "playlistId": id, "title": "Soft"}})
+					return
+				}
+			}
 			writeJSON(t, w, []map[string]string{{"id": "1", "mediaFileId": "in-list", "playlistId": id, "title": "Heavy"}})
 		case "/api/playlist/empty/tracks":
 			writeJSON(t, w, []any{})
@@ -306,7 +317,28 @@ func TestPlaylistReviewTelegramPreview(t *testing.T) {
 			if action.ActionID != "check_missing_tracks" || len(action.Arguments) != 1 || strings.Contains(action.Arguments[0].Value, "in-list") {
 				t.Errorf("unexpected read during preview: %+v", action)
 			}
-			writeJSON(t, w, map[string]any{"logEntry": map[string]any{"exitCode": 0, "stdout": `[{"id":"missing"}]`}})
+			output := "[]"
+			if len(action.Arguments) == 1 && strings.Contains(action.Arguments[0].Value, "missing") {
+				output = `[{"id":"missing"}]`
+			}
+			writeJSON(t, w, map[string]any{"logEntry": map[string]any{"exitCode": 0, "stdout": output}})
+		case "/rest/updatePlaylist.view":
+			if err := r.ParseForm(); err != nil {
+				t.Errorf("parse playlist write: %v", err)
+			}
+			switch writes.Add(1) {
+			case 1:
+				if r.Form.Get("songIndexToRemove") != "0" || len(r.Form["songIdToAdd"]) != 0 {
+					t.Error("the first write must only remove the displayed track")
+				}
+			case 2:
+				if r.Form.Get("songIdToAdd") != "valid" || len(r.Form["songIndexToRemove"]) != 0 {
+					t.Error("the second write must only add the displayed track")
+				}
+			default:
+				t.Error("unexpected playlist write")
+			}
+			writeJSON(t, w, map[string]any{"subsonic-response": map[string]string{"status": "ok"}})
 		case "/chat/completions":
 			var request struct {
 				Messages []struct{ Content string }
@@ -403,10 +435,17 @@ func TestPlaylistReviewTelegramPreview(t *testing.T) {
 	if card := wait("重金属编曲偏离安静主题"); card.parseMode != "HTML" {
 		t.Fatalf("preview card parse mode = %q", card.parseMode)
 	}
-	click("r_add")
-	wait("听感安静")
+	if writes.Load() != 0 {
+		t.Fatal("preview wrote to the playlist")
+	}
+	click("r_apply")
+	if card := wait("听感安静"); !strings.Contains(card.text, "已移出上一首") || !strings.Contains(card.markup, "加入歌单") {
+		t.Fatalf("unexpected post-removal card: %+v", card)
+	}
+	click("r_apply")
+	wait("已移出 1 首 · 已加入 1 首")
 	session, _ = app.getAIPlaylistSession(token)
-	if len(session.review.selected) != 0 || len(session.review.report.add) != 1 || session.review.report.add[0].ID != "valid" {
-		t.Fatalf("unexpected preview: %+v", session.review)
+	if writes.Load() != 2 || session.review.stage != playlistReviewDone || !slices.Equal(session.review.snapshot.trackIDs(), []string{"valid"}) {
+		t.Fatalf("unexpected result: %+v", session.review)
 	}
 }

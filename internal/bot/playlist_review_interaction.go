@@ -3,7 +3,6 @@ package bot
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,28 +19,27 @@ const (
 	playlistReviewList playlistReviewStage = iota
 	playlistReviewTheme
 	playlistReviewResults
-	playlistReviewConfirm
 	playlistReviewDone
 )
 
 type playlistReviewSession struct {
-	stage     playlistReviewStage
-	playlists []playlistcatalog.Playlist
-	target    playlistcatalog.Playlist
-	snapshot  playlistReviewSnapshot
-	theme     string
-	editing   bool
-	page      int
-	addTab    bool
-	report    playlistReviewReport
-	selected  map[string]bool
-	notice    string
+	stage      playlistReviewStage
+	playlists  []playlistcatalog.Playlist
+	target     playlistcatalog.Playlist
+	snapshot   playlistReviewSnapshot
+	theme      string
+	editing    bool
+	page       int
+	addTab     bool
+	report     playlistReviewReport
+	removeNext int
+	addNext    int
+	removed    int
+	added      int
+	notice     string
 }
 
-const (
-	playlistReviewListPageSize = 8
-	playlistReviewPageSize     = 5
-)
+const playlistReviewListPageSize = 8
 
 func (app *BotApp) handlePlaylistReviewCallback(c tb.Context, session pendingAIPlaylistSession, args []string) error {
 	review := session.review
@@ -99,42 +97,26 @@ func (app *BotApp) handlePlaylistReviewCallback(c tb.Context, session pendingAIP
 		}
 	case "r_remove", "r_add":
 		if len(args) == 3 && review.stage == playlistReviewResults {
-			review.addTab = args[0] == "r_add"
-			review.page = 0
-			return app.showPlaylistReview(c, session, review)
+			addTab := args[0] == "r_add"
+			if addTab && review.addNext < len(review.report.add) || !addTab && review.removeNext < len(review.report.remove) {
+				review.addTab = addTab
+				review.notice = ""
+				return app.showPlaylistReview(c, session, review)
+			}
 		}
 	case "r_page":
-		if len(args) == 4 && index < review.pages() {
+		if len(args) == 4 && review.stage == playlistReviewList && index < review.listPages() {
 			review.page = index
 			return app.showPlaylistReview(c, session, review)
 		}
-	case "r_toggle":
-		options := review.options()
-		if len(args) == 4 && review.stage == playlistReviewResults && !review.snapshot.readOnly() && index < len(options) && index/playlistReviewPageSize == review.page {
-			id := options[index].ID
-			if review.selected[id] {
-				delete(review.selected, id)
-			} else {
-				review.selected[id] = true
-			}
-			return app.showPlaylistReview(c, session, review)
-		}
-	case "r_check":
-		if len(args) == 3 && review.stage == playlistReviewResults && !review.snapshot.readOnly() && len(review.selected) > 0 {
-			review.stage = playlistReviewConfirm
-			review.page = 0
-			return app.showPlaylistReview(c, session, review)
-		}
-	case "r_back":
-		if len(args) == 3 && review.stage == playlistReviewConfirm {
-			review.stage = playlistReviewResults
-			review.notice = ""
-			review.page = 0
+	case "r_skip":
+		if _, ok := review.currentSuggestion(); len(args) == 3 && review.stage == playlistReviewResults && ok {
+			review.advance()
 			return app.showPlaylistReview(c, session, review)
 		}
 	case "r_apply":
-		if len(args) == 3 && review.stage == playlistReviewConfirm && !review.snapshot.readOnly() && len(review.selected) > 0 {
-			return app.runPlaylistReviewCallback(c, session, review, "正在应用并核对歌单更改…", app.commitPlaylistReview)
+		if _, ok := review.currentSuggestion(); len(args) == 3 && review.stage == playlistReviewResults && !review.snapshot.readOnly() && ok {
+			return app.runPlaylistReviewCallback(c, session, review, "正在更新歌单…", app.commitPlaylistReview)
 		}
 	}
 	return c.Respond(&tb.CallbackResponse{Text: "当前步骤无法执行此操作。"})
@@ -334,16 +316,18 @@ func (app *BotApp) generatePlaylistReview(ctx context.Context, review *playlistR
 	report.add, report.addFailed = add.songs, add.err != nil
 	review.stage = playlistReviewResults
 	review.report = report
-	review.selected = make(map[string]bool)
 	review.addTab = len(report.remove) == 0
-	review.page = 0
 	review.notice = ""
 }
 
 func (app *BotApp) commitPlaylistReview(ctx context.Context, review *playlistReviewSession) {
+	song, ok := review.currentSuggestion()
+	if !ok {
+		return
+	}
 	target, exists, err := app.currentPlaylistReviewTarget(ctx, review.target.ID)
 	if err != nil {
-		review.notice = "读取歌单描述失败，请稍后再确认。"
+		review.notice = "读取歌单描述失败，请稍后重试。"
 		return
 	}
 	if !exists || target.Name != review.target.Name || target.Desc != review.target.Desc {
@@ -353,52 +337,79 @@ func (app *BotApp) commitPlaylistReview(ctx context.Context, review *playlistRev
 	}
 	organizer, err := newPlaylistOrganizerService(app.cfg.PlaylistOrganizer)
 	if err != nil {
-		review.notice = "Navidrome 暂不可用，请稍后再确认。"
+		review.notice = "Navidrome 暂不可用，请稍后重试。"
 		return
 	}
-	remove, add := review.selection()
+	var remove, add []playlistReviewSuggestion
+	if review.addTab {
+		add = []playlistReviewSuggestion{song}
+	} else {
+		remove = []playlistReviewSuggestion{song}
+	}
 	change := buildPlaylistReviewChange(review.snapshot, remove, add)
-	status, err := organizer.applyPlaylistReview(ctx, target, change)
+	verified, status, err := organizer.applyPlaylistReview(ctx, target, change)
 	if err != nil && logger != nil {
 		logger.Warn("Apply playlist review", zap.String("playlist_id", target.ID), zap.Int("status", int(status)))
 	}
 	switch status {
 	case playlistReviewApplied:
-		review.stage = playlistReviewDone
-		review.notice = fmt.Sprintf("已加入 %d 首，移出 %d 个曲目位置。", len(change.add), len(change.removePositions))
+		review.snapshot = verified
+		applied := "✓ 已加入上一首"
+		if review.addTab {
+			review.added++
+		} else {
+			review.removed++
+			applied = "✓ 已移出上一首"
+		}
+		review.advance()
+		if review.stage == playlistReviewResults {
+			review.notice = applied
+		}
 	case playlistReviewChanged:
 		review.stage = playlistReviewDone
 		review.notice = err.Error() + "。"
 	case playlistReviewRetry:
-		review.notice = "暂时无法核对当前歌单或待加入曲目，请稍后再确认。"
+		review.notice = "暂时无法核对歌单或曲目，请稍后重试。"
 	case playlistReviewUnverified:
 		review.stage = playlistReviewDone
 		review.notice = "暂时无法确认写入结果。请重新预览当前歌单后再决定是否调整。"
 	}
 }
 
-func (review *playlistReviewSession) options() []playlistReviewSuggestion {
+func (review *playlistReviewSession) suggestions() ([]playlistReviewSuggestion, int) {
 	if review.addTab {
-		return review.report.add
+		return review.report.add, review.addNext
 	}
-	return review.report.remove
+	return review.report.remove, review.removeNext
 }
 
-func (review *playlistReviewSession) selection() (remove, add []playlistReviewSuggestion) {
-	return slices.DeleteFunc(slices.Clone(review.report.remove), func(song playlistReviewSuggestion) bool { return !review.selected[song.ID] }),
-		slices.DeleteFunc(slices.Clone(review.report.add), func(song playlistReviewSuggestion) bool { return !review.selected[song.ID] })
+func (review *playlistReviewSession) currentSuggestion() (playlistReviewSuggestion, bool) {
+	songs, next := review.suggestions()
+	if next >= len(songs) {
+		return playlistReviewSuggestion{}, false
+	}
+	return songs[next], true
 }
 
-func (review *playlistReviewSession) pages() int {
-	switch review.stage {
-	case playlistReviewList:
-		return (len(review.playlists) + playlistReviewListPageSize - 1) / playlistReviewListPageSize
-	case playlistReviewResults:
-		return (len(review.options()) + playlistReviewPageSize - 1) / playlistReviewPageSize
-	case playlistReviewConfirm:
-		return (len(review.selected) + playlistReviewPageSize - 1) / playlistReviewPageSize
+func (review *playlistReviewSession) advance() {
+	if review.addTab {
+		review.addNext++
+	} else {
+		review.removeNext++
 	}
-	return 0
+	review.notice = ""
+	if _, ok := review.currentSuggestion(); ok {
+		return
+	}
+	review.addTab = !review.addTab
+	if _, ok := review.currentSuggestion(); !ok {
+		review.stage = playlistReviewDone
+		review.notice = "建议已全部处理。"
+	}
+}
+
+func (review *playlistReviewSession) listPages() int {
+	return (len(review.playlists) + playlistReviewListPageSize - 1) / playlistReviewListPageSize
 }
 
 func formatPlaylistReview(session pendingAIPlaylistSession) (string, *tb.ReplyMarkup) {
@@ -422,16 +433,11 @@ func formatPlaylistReview(session pendingAIPlaylistSession) (string, *tb.ReplyMa
 		}
 	case playlistReviewTheme:
 		fmt.Fprintf(&text, "\n检查主题 · %d 首", len(review.snapshot.Tracks))
-	case playlistReviewResults:
-		report := review.report
-		fmt.Fprintf(&text, "\n已检查 %d / %d 首", report.checked, len(review.snapshot.Tracks))
-		if report.insufficient > 0 {
-			fmt.Fprintf(&text, " · 资料不足 %d 首", report.insufficient)
-		}
-	case playlistReviewConfirm:
-		text.WriteString("\n确认歌单更改")
 	case playlistReviewDone:
 		text.WriteString("\n歌单检查结果")
+	}
+	if review.stage == playlistReviewDone && review.removeNext+review.addNext > 0 {
+		fmt.Fprintf(&text, "\n已移出 %d 首 · 已加入 %d 首", review.removed, review.added)
 	}
 	if review.notice != "" {
 		fmt.Fprintf(&text, "\n\n%s", utils.EscapeHTML(review.notice))
@@ -475,66 +481,44 @@ func formatPlaylistReview(session pendingAIPlaylistSession) (string, *tb.ReplyMa
 		}
 	case playlistReviewResults:
 		report := review.report
-		if report.checkFailed {
-			fmt.Fprintf(&text, "\n%d 首暂未完成检查", report.unreviewed)
-		}
-		if report.addFailed {
-			text.WriteString("\n补歌检索暂不可用。")
-		}
-		label, removeTab, addTab := "建议移出", "● 建议移出", "建议加入"
-		if review.addTab {
-			label, removeTab, addTab = "建议加入", "建议移出", "● 建议加入"
-		}
-		options := review.options()
-		fmt.Fprintf(&text, "\n\n<b>%s</b> · %d 首", label, len(options))
-		if pages := review.pages(); pages > 1 {
-			fmt.Fprintf(&text, "  ·  %d/%d 页", review.page+1, pages)
-		}
-		if len(options) == 0 && !(review.addTab && report.addFailed) {
-			text.WriteString("\n这次没有建议。")
-		}
-		start := review.page * playlistReviewPageSize
-		var selections tb.Row
-		for i := start; i < min(start+playlistReviewPageSize, len(options)); i++ {
-			song := options[i]
-			mark, selected := "○", ""
-			if review.selected[song.ID] {
-				mark, selected = "✓", " ✓"
+		if song, ok := review.currentSuggestion(); ok {
+			songs, next := review.suggestions()
+			label, apply, skip := "建议移出", "移出歌单", "保留"
+			if review.addTab {
+				label, apply, skip = "建议加入", "加入歌单", "跳过"
 			}
-			fmt.Fprintf(&text, "\n\n%d. %s%s\n%s", i+1, playlistReviewTrackLabel(song), selected, utils.EscapeHTML(song.reason))
-			if !review.snapshot.readOnly() {
-				selections = append(selections, button(fmt.Sprintf("%s %d", mark, i+1), "r_toggle", strconv.Itoa(i)))
+			fmt.Fprintf(&text, "\n\n%s · %d/%d\n%s\n<blockquote>%s</blockquote>", label, next+1, len(songs), playlistReviewTrackLabel(song), utils.EscapeHTML(song.reason))
+			if review.snapshot.readOnly() {
+				rows = append(rows, markup.Row(button("继续 →", "r_skip")))
+			} else {
+				rows = append(rows, markup.Row(button(apply, "r_apply"), button(skip, "r_skip")))
 			}
-		}
-		if len(selections) > 0 {
-			text.WriteString("\n\n<i>点编号勾选曲目</i>")
-			rows = append(rows, selections)
-		}
-		rows = append(rows, markup.Row(
-			button(fmt.Sprintf("%s %d", removeTab, len(report.remove)), "r_remove"),
-			button(fmt.Sprintf("%s %d", addTab, len(report.add)), "r_add"),
-		))
-	case playlistReviewConfirm:
-		remove, add := review.selection()
-		change := buildPlaylistReviewChange(review.snapshot, remove, add)
-		fmt.Fprintf(&text, "\n\n<b>加入 %d 首 · 移出 %d 个曲目位置</b>", len(change.add), len(change.removePositions))
-		if len(remove) > 0 {
-			text.WriteString("\n移出仅影响当前歌单。同一首出现多次时，会移出它在这张歌单里的所有位置。")
-		}
-		selected := append(slices.Clone(remove), add...)
-		start := review.page * playlistReviewPageSize
-		for i := start; i < min(start+playlistReviewPageSize, len(selected)); i++ {
-			verb := "加入"
-			if i < len(remove) {
-				verb = "移出"
+			if remaining := len(report.add) - review.addNext; !review.addTab && remaining > 0 {
+				rows = append(rows, markup.Row(button(fmt.Sprintf("查看待加入 · %d", remaining), "r_add")))
 			}
-			fmt.Fprintf(&text, "\n%s · %s", verb, playlistReviewTrackLabel(selected[i]))
+			if remaining := len(report.remove) - review.removeNext; review.addTab && remaining > 0 {
+				rows = append(rows, markup.Row(button(fmt.Sprintf("查看待移出 · %d", remaining), "r_remove")))
+			}
+		} else {
+			fmt.Fprintf(&text, "\n\n已检查 %d / %d 首\n这次没有建议。", report.checked, len(review.snapshot.Tracks))
 		}
 	}
-	if pages := review.pages(); pages > 1 {
-		if review.stage != playlistReviewResults {
-			fmt.Fprintf(&text, "\n\n第 %d / %d 页", review.page+1, pages)
+	if review.stage == playlistReviewResults || review.stage == playlistReviewDone {
+		if report := review.report; report.checkFailed || report.addFailed || report.insufficient > 0 {
+			text.WriteByte('\n')
+			if report.checkFailed {
+				fmt.Fprintf(&text, "\n%d 首暂未完成检查", report.unreviewed)
+			}
+			if report.insufficient > 0 {
+				fmt.Fprintf(&text, "\n%d 首资料不足", report.insufficient)
+			}
+			if report.addFailed {
+				text.WriteString("\n补歌检索暂不可用。")
+			}
 		}
+	}
+	if pages := review.listPages(); review.stage == playlistReviewList && pages > 1 {
+		fmt.Fprintf(&text, "\n\n第 %d / %d 页", review.page+1, pages)
 		var row tb.Row
 		if review.page > 0 {
 			row = append(row, button("← 上一页", "r_page", strconv.Itoa(review.page-1)))
@@ -547,13 +531,7 @@ func formatPlaylistReview(session pendingAIPlaylistSession) (string, *tb.ReplyMa
 	switch review.stage {
 	case playlistReviewList:
 		rows = append(rows, markup.Row(button("返回 AI 歌单", "r_home"), button("取消", "r_cancel")))
-	case playlistReviewConfirm:
-		rows = append(rows, markup.Row(button("确认应用", "r_apply"), button("返回勾选", "r_back")))
-		rows = append(rows, markup.Row(button("取消", "r_cancel")))
 	default:
-		if review.stage == playlistReviewResults && len(review.selected) > 0 {
-			rows = append(rows, markup.Row(button(fmt.Sprintf("查看更改 · 已选 %d 首", len(review.selected)), "r_check")))
-		}
 		row := markup.Row(button("‹ 歌单列表", "r_ls"))
 		if review.stage == playlistReviewResults || review.stage == playlistReviewDone {
 			row = append(row, button("↻ 重新检查", "r_redo"))

@@ -396,22 +396,22 @@ const (
 	playlistReviewUnverified
 )
 
-func (s *playlistOrganizerService) applyPlaylistReview(ctx context.Context, target playlistcatalog.Playlist, change playlistReviewChange) (playlistReviewApplyStatus, error) {
+func (s *playlistOrganizerService) applyPlaylistReview(ctx context.Context, target playlistcatalog.Playlist, change playlistReviewChange) (playlistReviewSnapshot, playlistReviewApplyStatus, error) {
 	if len(change.add) > 0 {
 		missing, err := s.missingSongIDs(ctx, change.add)
 		if err != nil {
-			return playlistReviewRetry, err
+			return playlistReviewSnapshot{}, playlistReviewRetry, err
 		}
 		if len(missing) > 0 {
-			return playlistReviewChanged, errors.New("部分待加入歌曲已不在曲库，请重新预览")
+			return playlistReviewSnapshot{}, playlistReviewChanged, errors.New("这首歌曲已不在曲库，请重新检查")
 		}
 	}
 	current, err := s.readPlaylistReviewSnapshot(ctx, target)
 	if err != nil {
-		return playlistReviewRetry, err
+		return playlistReviewSnapshot{}, playlistReviewRetry, err
 	}
 	if current.readOnly() || !slices.Equal(current.trackIDs(), change.original) {
-		return playlistReviewChanged, errors.New("歌单在预览后发生变化，请重新预览")
+		return playlistReviewSnapshot{}, playlistReviewChanged, errors.New("歌单在预览后发生变化，请重新检查")
 	}
 	values := url.Values{"playlistId": {target.ID}, "songIdToAdd": change.add}
 	for _, position := range change.removePositions {
@@ -425,10 +425,10 @@ func (s *playlistOrganizerService) applyPlaylistReview(ctx context.Context, targ
 	defer cancel()
 	verified, err := s.readPlaylistReviewSnapshot(verifyCtx, target)
 	if err == nil && !verified.readOnly() && slices.Equal(verified.trackIDs(), change.expected) {
-		return playlistReviewApplied, nil
+		return verified, playlistReviewApplied, nil
 	}
 	if writeErr != nil {
-		return playlistReviewUnverified, writeErr
+		return playlistReviewSnapshot{}, playlistReviewUnverified, writeErr
 	}
-	return playlistReviewUnverified, errors.New("Navidrome 曲目与预期更新结果不一致，或暂时无法核对")
+	return playlistReviewSnapshot{}, playlistReviewUnverified, errors.New("Navidrome 曲目与预期更新结果不一致，或暂时无法核对")
 }

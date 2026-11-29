@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"strconv"
 	"strings"
 	"time"
@@ -1465,7 +1464,6 @@ func cloneAIPlaylistSession(session pendingAIPlaylistSession) pendingAIPlaylistS
 	}
 	if session.review != nil {
 		review := *session.review
-		review.selected = maps.Clone(review.selected)
 		session.review = &review
 	}
 	return session
