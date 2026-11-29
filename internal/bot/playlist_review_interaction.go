@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nichuanfang/gymdl/internal/playlistcatalog"
+	"github.com/nichuanfang/gymdl/utils"
 	"go.uber.org/zap"
 	tb "gopkg.in/telebot.v4"
 )
@@ -180,7 +181,8 @@ func (app *BotApp) showPlaylistReview(c tb.Context, session pendingAIPlaylistSes
 }
 
 func (app *BotApp) renderPlaylistReview(c tb.Context, session pendingAIPlaylistSession) error {
-	err := c.Edit(formatAIPlaylistSession(session), aiPlaylistSessionMarkup(session))
+	text, options := aiPlaylistSessionCard(session)
+	err := c.Edit(text, options...)
 	if err != nil && !telegramMessageUnchanged(err) {
 		return c.Send("卡片暂时无法更新，重新发送 /ai_playlist 可继续。")
 	}
@@ -202,7 +204,7 @@ func (app *BotApp) handlePlaylistReviewText(c tb.Context, session pendingAIPlayl
 	if !ok {
 		return c.Send("卡片已更新，请使用当前歌单检查卡片。")
 	}
-	if !app.editAIPlaylistSessionMessage(updated, formatAIPlaylistSession(updated), aiPlaylistSessionMarkup(updated)) {
+	if !app.editAIPlaylistSessionCard(updated) {
 		return c.Send("卡片暂时无法更新，重新发送 /ai_playlist 可继续。")
 	}
 	return nil
@@ -233,7 +235,7 @@ func (app *BotApp) runPlaylistReviewCallback(c tb.Context, session pendingAIPlay
 		cancel()
 		app.finishAIPlaylistRun(claimed.chatID)
 		updated, ok := app.updatePlaylistReview(claimed, review, false)
-		if ok && !app.editAIPlaylistSessionMessage(updated, formatAIPlaylistSession(updated), aiPlaylistSessionMarkup(updated)) {
+		if ok && !app.editAIPlaylistSessionCard(updated) {
 			note := "卡片暂时无法更新，重新发送 /ai_playlist 可继续。"
 			if updated.review.stage == playlistReviewDone {
 				note = updated.review.notice + "\n" + note
@@ -408,17 +410,38 @@ func formatPlaylistReview(session pendingAIPlaylistSession) (string, *tb.ReplyMa
 	}
 	var text strings.Builder
 	var rows []tb.Row
-	text.WriteString("检查普通歌单")
+	heading := "检查普通歌单"
 	if review.target.ID != "" {
-		fmt.Fprintf(&text, " · %s", aiPlaylistDisplayValue(review.target.Name, 65))
+		heading = aiPlaylistDisplayValue(review.target.Name, 65)
+	}
+	fmt.Fprintf(&text, "🎵 <b>%s</b>", utils.EscapeHTML(heading))
+	switch review.stage {
+	case playlistReviewList:
+		if len(review.playlists) > 0 {
+			fmt.Fprintf(&text, "\n选择要检查的歌单 · 共 %d 张", len(review.playlists))
+		}
+	case playlistReviewTheme:
+		fmt.Fprintf(&text, "\n检查主题 · %d 首", len(review.snapshot.Tracks))
+	case playlistReviewResults:
+		report := review.report
+		fmt.Fprintf(&text, "\n已检查 %d / %d 首", report.checked, len(review.snapshot.Tracks))
+		if report.insufficient > 0 {
+			fmt.Fprintf(&text, " · 资料不足 %d 首", report.insufficient)
+		}
+	case playlistReviewConfirm:
+		text.WriteString("\n确认歌单更改")
+	case playlistReviewDone:
+		text.WriteString("\n歌单检查结果")
 	}
 	if review.notice != "" {
-		fmt.Fprintf(&text, "\n\n%s", review.notice)
+		fmt.Fprintf(&text, "\n\n%s", utils.EscapeHTML(review.notice))
 	}
-	if review.snapshot.managed && review.stage != playlistReviewDone {
-		text.WriteString("\n\n这张歌单由 Navidrome 管理，仅供查看建议。")
-	} else if review.snapshot.incomplete && review.stage != playlistReviewDone {
-		text.WriteString("\n\nNavidrome 返回的曲目不完整，仅供查看建议。")
+	if review.stage != playlistReviewDone {
+		if review.snapshot.managed {
+			text.WriteString("\n🔒 Navidrome 管理 · 仅供预览")
+		} else if review.snapshot.incomplete {
+			text.WriteString("\n🔒 曲目读取不完整 · 仅供预览")
+		}
 	}
 	switch review.stage {
 	case playlistReviewList:
@@ -435,7 +458,7 @@ func formatPlaylistReview(session pendingAIPlaylistSession) (string, *tb.ReplyMa
 			if review.target.Desc != "" {
 				label = "歌单描述"
 			}
-			fmt.Fprintf(&text, "\n\n%s\n%s", label, aiPlaylistDisplayValue(review.theme, 200))
+			fmt.Fprintf(&text, "\n\n<b>%s</b>\n<blockquote>%s</blockquote>", label, utils.EscapeHTML(aiPlaylistDisplayValue(review.theme, 200)))
 		}
 		if review.editing {
 			text.WriteString("\n\n发送一句本次检查用的主题。")
@@ -444,7 +467,7 @@ func formatPlaylistReview(session pendingAIPlaylistSession) (string, *tb.ReplyMa
 			if review.target.Desc == "" {
 				label = "按这个主题检查"
 			}
-			row := markup.Row(button(label, "r_scan"))
+			row := markup.Row(button("▶ "+label, "r_scan"))
 			if review.target.Desc == "" {
 				row = append(row, button("改主题", "r_theme"))
 			}
@@ -452,46 +475,49 @@ func formatPlaylistReview(session pendingAIPlaylistSession) (string, *tb.ReplyMa
 		}
 	case playlistReviewResults:
 		report := review.report
-		fmt.Fprintf(&text, "\n\n已检查 %d / %d 首", report.checked, len(review.snapshot.Tracks))
-		if report.insufficient > 0 {
-			fmt.Fprintf(&text, " · 资料不足 %d 首", report.insufficient)
-		}
 		if report.checkFailed {
-			fmt.Fprintf(&text, "\n有 %d 首暂未完成检查。", report.unreviewed)
+			fmt.Fprintf(&text, "\n%d 首暂未完成检查", report.unreviewed)
 		}
 		if report.addFailed {
 			text.WriteString("\n补歌检索暂不可用。")
 		}
-		label := "疑似放错"
+		label, removeTab, addTab := "建议移出", "● 建议移出", "建议加入"
 		if review.addTab {
-			label = "推荐补充"
+			label, removeTab, addTab = "建议加入", "建议移出", "● 建议加入"
 		}
 		options := review.options()
-		fmt.Fprintf(&text, "\n\n%s · %d 首", label, len(options))
+		fmt.Fprintf(&text, "\n\n<b>%s</b> · %d 首", label, len(options))
+		if pages := review.pages(); pages > 1 {
+			fmt.Fprintf(&text, "  ·  %d/%d 页", review.page+1, pages)
+		}
 		if len(options) == 0 && !(review.addTab && report.addFailed) {
 			text.WriteString("\n这次没有建议。")
 		}
-		rows = append(rows, markup.Row(
-			button(fmt.Sprintf("疑似放错 %d", len(report.remove)), "r_remove"),
-			button(fmt.Sprintf("推荐补充 %d", len(report.add)), "r_add"),
-		))
 		start := review.page * playlistReviewPageSize
+		var selections tb.Row
 		for i := start; i < min(start+playlistReviewPageSize, len(options)); i++ {
 			song := options[i]
-			title := playlistReviewTrackLabel(song)
-			fmt.Fprintf(&text, "\n\n%d. %s\n%s", i+1, title, song.reason)
+			mark, selected := "○", ""
+			if review.selected[song.ID] {
+				mark, selected = "✓", " ✓"
+			}
+			fmt.Fprintf(&text, "\n\n%d. %s%s\n%s", i+1, playlistReviewTrackLabel(song), selected, utils.EscapeHTML(song.reason))
 			if !review.snapshot.readOnly() {
-				mark := "☐"
-				if review.selected[song.ID] {
-					mark = "☑"
-				}
-				rows = append(rows, markup.Row(button(fmt.Sprintf("%s %d. %s", mark, i+1, aiPlaylistDisplayValue(title, 44)), "r_toggle", strconv.Itoa(i))))
+				selections = append(selections, button(fmt.Sprintf("%s %d", mark, i+1), "r_toggle", strconv.Itoa(i)))
 			}
 		}
+		if len(selections) > 0 {
+			text.WriteString("\n\n<i>点编号勾选曲目</i>")
+			rows = append(rows, selections)
+		}
+		rows = append(rows, markup.Row(
+			button(fmt.Sprintf("%s %d", removeTab, len(report.remove)), "r_remove"),
+			button(fmt.Sprintf("%s %d", addTab, len(report.add)), "r_add"),
+		))
 	case playlistReviewConfirm:
 		remove, add := review.selection()
 		change := buildPlaylistReviewChange(review.snapshot, remove, add)
-		fmt.Fprintf(&text, "\n\n加入 %d 首 · 移出 %d 个曲目位置", len(change.add), len(change.removePositions))
+		fmt.Fprintf(&text, "\n\n<b>加入 %d 首 · 移出 %d 个曲目位置</b>", len(change.add), len(change.removePositions))
 		if len(remove) > 0 {
 			text.WriteString("\n移出仅影响当前歌单。同一首出现多次时，会移出它在这张歌单里的所有位置。")
 		}
@@ -506,7 +532,9 @@ func formatPlaylistReview(session pendingAIPlaylistSession) (string, *tb.ReplyMa
 		}
 	}
 	if pages := review.pages(); pages > 1 {
-		fmt.Fprintf(&text, "\n\n第 %d / %d 页", review.page+1, pages)
+		if review.stage != playlistReviewResults {
+			fmt.Fprintf(&text, "\n\n第 %d / %d 页", review.page+1, pages)
+		}
 		var row tb.Row
 		if review.page > 0 {
 			row = append(row, button("← 上一页", "r_page", strconv.Itoa(review.page-1)))
@@ -524,11 +552,11 @@ func formatPlaylistReview(session pendingAIPlaylistSession) (string, *tb.ReplyMa
 		rows = append(rows, markup.Row(button("取消", "r_cancel")))
 	default:
 		if review.stage == playlistReviewResults && len(review.selected) > 0 {
-			rows = append(rows, markup.Row(button(fmt.Sprintf("应用更改 · 已选 %d 首", len(review.selected)), "r_check")))
+			rows = append(rows, markup.Row(button(fmt.Sprintf("查看更改 · 已选 %d 首", len(review.selected)), "r_check")))
 		}
-		row := markup.Row(button("返回普通歌单", "r_ls"))
+		row := markup.Row(button("‹ 歌单列表", "r_ls"))
 		if review.stage == playlistReviewResults || review.stage == playlistReviewDone {
-			row = append(row, button("重新预览", "r_redo"))
+			row = append(row, button("↻ 重新检查", "r_redo"))
 		}
 		rows = append(rows, row)
 	}
@@ -537,9 +565,9 @@ func formatPlaylistReview(session pendingAIPlaylistSession) (string, *tb.ReplyMa
 }
 
 func playlistReviewTrackLabel(song playlistReviewSuggestion) string {
-	title := displaySongValue(aiPlaylistDisplayValue(song.Title, 45))
+	title := "<b>" + utils.EscapeHTML(displaySongValue(aiPlaylistDisplayValue(song.Title, 45))) + "</b>"
 	if artist := aiPlaylistDisplayValue(song.Artist, 30); artist != "" {
-		title += " · " + artist
+		title += " · " + utils.EscapeHTML(artist)
 	}
 	return title
 }

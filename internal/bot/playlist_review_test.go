@@ -165,7 +165,10 @@ func TestPlaylistReviewTelegramSelection(t *testing.T) {
 	api.Handle(&aiPlaylistCallbackEndpoint, app.HandleAIPlaylistCallback)
 	message := &tb.Message{ID: 42, Chat: &tb.Chat{ID: 7, Type: tb.ChatPrivate}}
 	token := strings.Repeat("a", 32)
-	review := &playlistReviewSession{stage: playlistReviewResults, selected: map[string]bool{}}
+	review := &playlistReviewSession{
+		stage: playlistReviewResults, target: playlistcatalog.Playlist{ID: "set", Name: "Rock & <Soul>"},
+		selected: map[string]bool{},
+	}
 	for i := 0; i < playlistReviewPageSize+1; i++ {
 		review.report.remove = append(review.report.remove, playlistReviewSuggestion{
 			playlistReviewTrack: playlistReviewTrack{ID: fmt.Sprintf("song%d", i), Title: fmt.Sprintf("Track %d", i)},
@@ -188,7 +191,8 @@ func TestPlaylistReviewTelegramSelection(t *testing.T) {
 		if !ok {
 			t.Fatal("missing review")
 		}
-		assertTelegramButtons(t, aiPlaylistSessionMarkup(session))
+		_, markup := formatPlaylistReview(session)
+		assertTelegramButtons(t, markup)
 		return session
 	}
 	click(8, "r_toggle|"+token+"|0|0")
@@ -196,6 +200,19 @@ func TestPlaylistReviewTelegramSelection(t *testing.T) {
 		t.Fatal("another user changed the selection")
 	}
 	click(7, "r_toggle|"+token+"|0|0")
+	card := maintWait(t, calls, "editMessageText", nil)
+	if card.parseMode != "HTML" || !strings.Contains(card.text, "<b>Rock &amp; &lt;Soul&gt;</b>") ||
+		!strings.Contains(card.text, "1. <b>Track 0</b> ✓") || strings.Contains(card.markup, "Track 0") {
+		t.Fatalf("unexpected rendered review: %+v", card)
+	}
+	var keyboard tb.ReplyMarkup
+	if err := json.Unmarshal([]byte(card.markup), &keyboard); err != nil {
+		t.Fatal(err)
+	}
+	if len(keyboard.InlineKeyboard) == 0 || len(keyboard.InlineKeyboard[0]) != playlistReviewPageSize ||
+		keyboard.InlineKeyboard[0][0].Text != "✓ 1" || keyboard.InlineKeyboard[0][1].Text != "○ 2" {
+		t.Fatalf("unexpected selection row: %+v", keyboard.InlineKeyboard)
+	}
 	click(7, "r_toggle|"+token+"|0|0")
 	if !current().review.selected["song0"] {
 		t.Fatal("stale callback changed the selection")
@@ -207,6 +224,18 @@ func TestPlaylistReviewTelegramSelection(t *testing.T) {
 	if session.review.stage != playlistReviewConfirm || len(session.review.selected) != 2 {
 		t.Fatalf("selection did not survive paging: %+v", session.review)
 	}
+	if card := maintWait(t, calls, "editMessageText", func(call maintCall) bool {
+		return strings.Contains(call.text, "确认歌单更改")
+	}); card.parseMode != "HTML" {
+		t.Fatalf("confirmation card parse mode = %q", card.parseMode)
+	}
+	if err := app.takeoverAIPlaylistCard(maintContext(api, 7), session); err != nil {
+		t.Fatal(err)
+	}
+	if card := maintWait(t, calls, "sendMessage", nil); card.parseMode != "HTML" || !strings.Contains(card.markup, "确认应用") {
+		t.Fatalf("unexpected reopened review: %+v", card)
+	}
+	message = current().message
 	click(7, "r_cancel|"+token+"|4")
 	if _, ok := app.getAIPlaylistSession(token); ok {
 		t.Fatal("cancel kept the review active")
@@ -334,8 +363,8 @@ func TestPlaylistReviewTelegramPreview(t *testing.T) {
 			ID: "callback", Sender: &tb.User{ID: 7}, Message: message, Data: "\fai_playlist|" + strings.Join(data, "|"),
 		}})
 	}
-	wait := func(content string) {
-		maintWait(t, calls, "editMessageText", func(call maintCall) bool {
+	wait := func(content string) maintCall {
+		return maintWait(t, calls, "editMessageText", func(call maintCall) bool {
 			return strings.Contains(call.text, content) || strings.Contains(call.markup, content)
 		})
 	}
@@ -364,12 +393,16 @@ func TestPlaylistReviewTelegramPreview(t *testing.T) {
 	click("r_ls")
 	wait("傍晚")
 	pick("saved")
-	wait("歌单描述\n安静")
+	if card := wait("<b>歌单描述</b>\n<blockquote>安静</blockquote>"); card.parseMode != "HTML" {
+		t.Fatalf("theme card parse mode = %q", card.parseMode)
+	}
 	if inferenceCalls.Load() != 1 {
 		t.Fatalf("theme inference calls = %d", inferenceCalls.Load())
 	}
 	click("r_scan")
-	wait("重金属编曲偏离安静主题")
+	if card := wait("重金属编曲偏离安静主题"); card.parseMode != "HTML" {
+		t.Fatalf("preview card parse mode = %q", card.parseMode)
+	}
 	click("r_add")
 	wait("听感安静")
 	session, _ = app.getAIPlaylistSession(token)

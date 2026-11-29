@@ -1056,7 +1056,8 @@ func (app *BotApp) takeoverAIPlaylistCard(c tb.Context, session pendingAIPlaylis
 		return c.Send("AI 歌单正在处理上一项操作，请稍后再试。")
 	}
 	old := session.message
-	message, err := c.Bot().Send(c.Chat(), formatAIPlaylistSession(session), aiPlaylistSessionMarkup(session))
+	text, options := aiPlaylistSessionCard(session)
+	message, err := c.Bot().Send(c.Chat(), text, options...)
 	if err != nil {
 		return err
 	}
@@ -1481,11 +1482,11 @@ func telegramMessageUnchanged(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "message is not modified")
 }
 
-func (app *BotApp) editAIPlaylistSessionMessage(session pendingAIPlaylistSession, text string, markup *tb.ReplyMarkup) bool {
+func (app *BotApp) editAIPlaylistSessionMessage(session pendingAIPlaylistSession, text string, options ...any) bool {
 	if session.message == nil || app.bot == nil {
 		return true
 	}
-	_, err := app.bot.Edit(session.message, text, markup)
+	_, err := app.bot.Edit(session.message, text, options...)
 	if err == nil || telegramMessageUnchanged(err) {
 		return true
 	}
@@ -1493,10 +1494,15 @@ func (app *BotApp) editAIPlaylistSessionMessage(session pendingAIPlaylistSession
 	return false
 }
 
+func (app *BotApp) editAIPlaylistSessionCard(session pendingAIPlaylistSession) bool {
+	text, options := aiPlaylistSessionCard(session)
+	return app.editAIPlaylistSessionMessage(session, text, options...)
+}
+
 // presentAIPlaylistSession 把当前会话画回原消息。编辑失败时放开会话，
 // 避免卡片停在没有按钮的「正在检索」上，命令却还提示会话开着。
 func (app *BotApp) presentAIPlaylistSession(session pendingAIPlaylistSession) {
-	if app.editAIPlaylistSessionMessage(session, formatAIPlaylistSession(session), aiPlaylistSessionMarkup(session)) {
+	if app.editAIPlaylistSessionCard(session) {
 		return
 	}
 	app.takeAIPlaylistSession(session.token)
@@ -1583,11 +1589,15 @@ func aiPlaylistDraftIDs(draft aiPlaylistDraft) []string {
 	return ids
 }
 
-func formatAIPlaylistSession(session pendingAIPlaylistSession) string {
+func aiPlaylistSessionCard(session pendingAIPlaylistSession) (string, []any) {
 	if session.review != nil {
-		text, _ := formatPlaylistReview(session)
-		return text
+		text, markup := formatPlaylistReview(session)
+		return text, []any{markup, tb.ModeHTML, tb.NoPreview}
 	}
+	return formatAIPlaylistSession(session), []any{aiPlaylistSessionMarkup(session)}
+}
+
+func formatAIPlaylistSession(session pendingAIPlaylistSession) string {
 	var text strings.Builder
 	if session.creating && session.pendingWrite {
 		fmt.Fprintf(&text, "继续创建\n\n%s\n\n上次已确认。\n继续后会补上预览里的歌。", aiPlaylistDisplayValue(session.newPlaylistName, 80))
@@ -1737,10 +1747,6 @@ func writeAIPlaylistNotice(text *strings.Builder, session pendingAIPlaylistSessi
 }
 
 func aiPlaylistSessionMarkup(session pendingAIPlaylistSession) *tb.ReplyMarkup {
-	if session.review != nil {
-		_, markup := formatPlaylistReview(session)
-		return markup
-	}
 	markup := &tb.ReplyMarkup{}
 	rows := make([]tb.Row, 0, 8)
 	if session.creating && (session.awaitingName || session.newPlaylistName == "") {
