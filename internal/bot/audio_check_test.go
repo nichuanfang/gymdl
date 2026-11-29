@@ -630,6 +630,16 @@ func TestAudioCheckCardHidesTailGlitches(t *testing.T) {
 	}
 }
 
+func TestAudioCheckCardDistinguishesAnalysisTimeout(t *testing.T) {
+	report := audioCheckReport{total: 2, checked: 1}
+	report.countUnreadable(audioquality.CachedResult{Result: audioquality.Result{Unreadable: true, TimedOut: true}})
+	text, _ := formatAudioCheckCard(audioCheckSession{report: report})
+	if !strings.Contains(text, "已检查 1/2 首") || !strings.Contains(text, "1 首音频分析超时") ||
+		strings.Contains(text, "暂时没读到") || strings.Contains(text, "损坏") {
+		t.Fatalf("timeout misclassified on the summary card: %s", text)
+	}
+}
+
 func TestAudioCheckReviewsDuplicateBeforeScanningNextFile(t *testing.T) {
 	fixture := writeAudioCheckFingerprintFixture(t)
 	data, err := os.ReadFile(fixture)

@@ -21,8 +21,17 @@ type bodyWriter struct {
 	body *bytes.Buffer
 }
 
+const maxLoggedResponseBytes = 64 << 10
+
 func (w bodyWriter) Write(b []byte) (int, error) {
-	w.body.Write(b)
+	if strings.HasPrefix(w.Header().Get("Content-Type"), "application/json") && w.body.Len() < maxLoggedResponseBytes {
+		remaining := maxLoggedResponseBytes - w.body.Len()
+		logged := b
+		if len(logged) > remaining {
+			logged = logged[:remaining]
+		}
+		_, _ = w.body.Write(logged)
+	}
 	return w.ResponseWriter.Write(b)
 }
 
@@ -42,9 +51,9 @@ func GinLoggerMiddleware() gin.HandlerFunc {
 		bw := &bodyWriter{body: bytes.NewBufferString(""), ResponseWriter: c.Writer}
 		c.Writer = bw
 
-		path := c.Request.URL.Path
-		if raw := c.Request.URL.RawQuery; raw != "" {
-			path += "?" + raw
+		path := c.FullPath()
+		if path == "" {
+			path = "(unmatched)"
 		}
 
 		method := c.Request.Method
@@ -60,25 +69,22 @@ func GinLoggerMiddleware() gin.HandlerFunc {
 			zap.String("path", path),
 			zap.String("ip", clientIP),
 			zap.String("latency", cost.String()),
+			zap.Int("status", c.Writer.Status()),
 		}
 
 		// 尝试解析响应体 JSON
-		var resp response.Response
-		bodyBytes := bw.body.Bytes()
-		if err := json.Unmarshal(bodyBytes, &resp); err == nil {
-			fields = append(fields,
-				zap.Int("code", resp.Code),
-				zap.String("message", resp.Message),
-				zap.Strings("errors", resp.Errors),
-				//zap.Any("data", resp.Data),
-			)
+		var resp struct {
+			Code int `json:"code"`
+		}
+		if err := json.Unmarshal(bw.body.Bytes(), &resp); err == nil && resp.Code != 0 {
+			fields = append(fields, zap.Int("code", resp.Code))
 		}
 
 		// 根据业务 Code 判断日志等级
-		code := resp.Code
+		code := max(c.Writer.Status(), resp.Code)
 		logger := utils.Logger()
 		// 拼接人类可读的消息用于日志流
-		msg := fmt.Sprintf("[GIN] %s %s %s %s", method, path, clientIP, cost)
+		msg := fmt.Sprintf("[GIN] %s %s %s %s status=%d", method, path, clientIP, cost, c.Writer.Status())
 		if resp.Code != 0 {
 			msg += fmt.Sprintf(" code=%d", resp.Code)
 		}

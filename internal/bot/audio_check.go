@@ -332,8 +332,8 @@ func (app *BotApp) completeAudioCheck(api tb.API, session audioCheckSession, not
 		utils.WarnWithFormat("[AudioCheck] 更新体检卡片失败: %v", err)
 	}
 	report := session.report
-	utils.InfoWithFormat("[AudioCheck] 已检查 %d/%d，待处理 %d，未读到 %d，未取得指纹 %d",
-		report.checked, report.total, len(report.findings), report.unreadable, report.unfingerprinted)
+	utils.InfoWithFormat("[AudioCheck] 已检查 %d/%d，待处理 %d，未读到 %d，未取得指纹 %d，分析超时 %d",
+		report.checked, report.total, len(report.findings), report.unreadable, report.unfingerprinted, report.timedOut)
 }
 
 func filterAudioCheckSkipped(report audioCheckReport, skipped map[audioquality.FileVersion]struct{}) audioCheckReport {
@@ -739,6 +739,9 @@ func formatAudioCheckCard(session audioCheckSession) (string, *tb.ReplyMarkup) {
 		}
 		if report.unreadable > 0 {
 			fmt.Fprintf(&text, "\n%d 首暂时没读到，可稍后重新体检", report.unreadable)
+		}
+		if report.timedOut > 0 {
+			fmt.Fprintf(&text, "\n%d 首音频分析超时，可稍后重新体检", report.timedOut)
 		}
 		if report.unfingerprinted > 0 {
 			fmt.Fprintf(&text, "\n%d 首没有可用指纹", report.unfingerprinted)

@@ -133,8 +133,10 @@ func TestDiscoveryCardPreviewAcceptsQQAlbumPMIDVariant(t *testing.T) {
 	}
 
 	card.Tracks[0].CoverURL = "https://y.gtimg.cn/music/photo_new/T002R300x300M000abc_2_bad.jpg"
-	if got := discoveryCardPreviewURL(card, 0, "https://webapp.example.com"); got != "" {
-		t.Fatalf("malformed QQ cover preview = %q, want empty", got)
+	fallback := discoveryCardPreviewURL(card, 0, "https://webapp.example.com")
+	parsed, err = url.Parse(fallback)
+	if err != nil || parsed.Path != "/api/discovery/music-preview" || parsed.Query().Has("cover") || parsed.Query().Get("mid") != "001kG0Ys4JRmMa" {
+		t.Fatalf("malformed QQ cover should fall back to a text preview for the same song: %q", fallback)
 	}
 	card.Tracks[0].CoverURL = coverURL
 	card.Tracks[0].Title = "   "

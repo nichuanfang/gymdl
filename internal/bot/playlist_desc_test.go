@@ -447,6 +447,29 @@ func TestPlaylistDescRejectsStaleClearAndUndo(t *testing.T) {
 	}
 }
 
+func TestPlaylistDescRejectsCallbacksFromRetiredCard(t *testing.T) {
+	app := &BotApp{}
+	chat := &tb.Chat{ID: 7, Type: tb.ChatPrivate}
+	session := pendingPlaylistDesc{
+		token: "retired-card", userID: 7, chatID: 7,
+		message: &tb.Message{ID: 10, Chat: chat}, expiresAt: time.Now().Add(time.Minute),
+	}
+	app.savePlaylistDesc(session)
+	callback := &playlistDescCallbackTestContext{
+		args: []string{"cancel", session.token}, sender: &tb.User{ID: 7}, chat: chat,
+		message: &tb.Message{ID: 9, Chat: chat},
+	}
+	if err := app.HandlePlaylistDescCallback(callback); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := app.getPlaylistDesc(session.token, 7, 7); !ok {
+		t.Fatal("retired card canceled the current session")
+	}
+	if len(callback.alerts) != 1 || !strings.Contains(callback.alerts[0], "最新卡片") {
+		t.Fatalf("stale callback response = %#v", callback.alerts)
+	}
+}
+
 func TestPlaylistDescSyncLeavesTheUpdateLoop(t *testing.T) {
 	release := make(chan struct{})
 	var releaseOnce sync.Once

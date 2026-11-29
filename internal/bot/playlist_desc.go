@@ -99,6 +99,8 @@ func (app *BotApp) PlaylistDescCommand(c tb.Context) error {
 	if app.playlistCatalog == nil {
 		return c.Send("歌单库还没准备好，请检查数据库。")
 	}
+	app.playlistDescCardMu.Lock()
+	defer app.playlistDescCardMu.Unlock()
 	// Re-sending /playlist_desc moves the live card to the bottom instead of
 	// leaving it buried; page, edit target and undo state are preserved.
 	if session, ok := app.livePlaylistDesc(c.Chat().ID, c.Sender().ID); ok {
@@ -152,8 +154,7 @@ func (app *BotApp) livePlaylistDesc(chatID, userID int64) (pendingPlaylistDesc, 
 }
 
 // takeoverPlaylistDescCard re-renders the current page onto a new bottom card.
-// The token is unchanged, so in-flight callbacks from either card still resolve
-// until the old card is retired.
+// Callbacks are bound to the current message even when the token stays the same.
 func (app *BotApp) takeoverPlaylistDescCard(c tb.Context, session pendingPlaylistDesc) error {
 	old := session.message
 	text, markup := formatPlaylistDesc(session, "已移到聊天底部，当前页和编辑位置都保留。")
@@ -172,9 +173,17 @@ func (app *BotApp) HandlePlaylistDescCallback(c tb.Context) error {
 	if len(args) < 2 {
 		return c.Respond(&tb.CallbackResponse{Text: "按钮无效，请重新发送 /playlist_desc", ShowAlert: true})
 	}
+	app.playlistDescCardMu.Lock()
+	defer app.playlistDescCardMu.Unlock()
 	session, ok := app.getPlaylistDesc(args[1], c.Sender().ID, chatID(c))
 	if !ok {
 		return c.Respond(&tb.CallbackResponse{Text: "会话已过期，请重新发送 /playlist_desc", ShowAlert: true})
+	}
+	if !sameMusicActionMessage(session.message, c.Message()) {
+		return c.Respond(&tb.CallbackResponse{Text: "这张卡片已移到聊天底部，请使用最新卡片。", ShowAlert: true})
+	}
+	if session.syncing {
+		return c.Respond(&tb.CallbackResponse{Text: "正在同步歌单，请稍后再试。", ShowAlert: true})
 	}
 	switch args[0] {
 	case "cancel":
@@ -226,7 +235,7 @@ func (app *BotApp) HandlePlaylistDescCallback(c tb.Context) error {
 		text, markup := formatPlaylistDesc(session, "")
 		return c.Edit(text, tb.ModeHTML, markup)
 	case "clear":
-		if len(args) != 2 || session.editingID == "" || !sameMusicActionMessage(session.message, c.Message()) {
+		if len(args) != 2 || session.editingID == "" {
 			return c.Respond(&tb.CallbackResponse{Text: "请先选择一张歌单", ShowAlert: true})
 		}
 		current := playlistByID(session.playlists, session.editingID)
@@ -314,6 +323,8 @@ func (app *BotApp) handlePlaylistDescText(c tb.Context) (bool, error) {
 	if c.Chat() == nil || c.Sender() == nil || app.playlistCatalog == nil {
 		return false, nil
 	}
+	app.playlistDescCardMu.Lock()
+	defer app.playlistDescCardMu.Unlock()
 	session, ok := app.playlistDescAwaiting(c.Chat().ID, c.Sender().ID)
 	if !ok {
 		return false, nil
@@ -446,7 +457,6 @@ func (app *BotApp) syncPlaylistDesc(c tb.Context, session pendingPlaylistDesc) e
 		}
 		session.editingID = ""
 		session.page = 0
-		session.syncing = false
 		if err = app.reloadPlaylistDesc(&session); err != nil {
 			utils.WarnWithFormat("[Playlist] 歌单列表已同步，但重新读取失败: %v", err)
 			app.deletePlaylistDesc(session.token)

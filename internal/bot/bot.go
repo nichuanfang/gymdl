@@ -32,6 +32,7 @@ type BotApp struct {
 	rediscoverCommandMu        sync.Mutex
 	favoritesCommandMu         sync.Mutex
 	playlistDescCommandMu      sync.Mutex
+	playlistDescCardMu         sync.Mutex
 	oliveTinMu                 sync.Mutex
 	oliveTinDownUntil          time.Time
 	playlistAICooldownMu       sync.Mutex

@@ -260,6 +260,9 @@ func TestRediscoverConfirmationButtonsThroughTelebot(t *testing.T) {
 		Text      string
 		MessageID string `json:"message_id"`
 		Markup    string `json:"reply_markup"`
+		Preview   struct {
+			URL string `json:"url"`
+		} `json:"link_preview_options"`
 	}
 	edits := make(chan edit, 8)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -283,7 +286,10 @@ func TestRediscoverConfirmationButtonsThroughTelebot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := &BotApp{bot: bot, cfg: &config.Config{Telegram: &config.TelegramConfig{AllowedUsers: []string{"10", "20"}}},
+	app := &BotApp{bot: bot, cfg: &config.Config{
+		Telegram:          &config.TelegramConfig{AllowedUsers: []string{"10", "20"}},
+		PlaylistOrganizer: &config.PlaylistOrganizerConfig{WebAppURL: "https://webapp.example.com"},
+	},
 		discovery: &discovery.Service{Store: store}}
 	bot.Handle(&discoveryEndpoint, app.HandleDiscoveryCallback)
 	message := &tb.Message{ID: 42, Chat: &tb.Chat{ID: 10, Type: tb.ChatPrivate}}
@@ -350,6 +356,9 @@ func TestRediscoverConfirmationButtonsThroughTelebot(t *testing.T) {
 		pending := nextEdit("版本 &lt;待核对&gt;")
 		if accept && !strings.Contains(pending.Text, discoveryListenURL(job.Track.URL)) {
 			t.Fatalf("confirmation card did not show the actual alternate: %s", pending.Text)
+		}
+		if accept && (!strings.Contains(pending.Preview.URL, "mid=alt") || strings.Contains(pending.Preview.URL, "cover=")) {
+			t.Fatalf("alternate without a cover should replace the previous preview: %q", pending.Preview.URL)
 		}
 		yes, no := findButton(pending, "确认入库"), findButton(pending, "不再处理")
 		if yes == "" || no == "" {

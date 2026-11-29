@@ -88,6 +88,7 @@ func restoreAudioCheckScan(ctx context.Context, store *audioquality.Store, finge
 
 type savedAudioCheckReport struct {
 	Total, Checked, Remaining, Deferred, Unreadable, ReferenceQueue, WithoutReference, Unfingerprinted int
+	TimedOut                                                                                           int `json:",omitempty"`
 	Limited, ResumeAvailable                                                                           bool
 	Findings                                                                                           []savedAudioCheckFinding
 }
@@ -129,7 +130,7 @@ func checkpointAudioCheck(store *audioquality.Store, ctx context.Context, sessio
 		r := session.report
 		saved.Report = &savedAudioCheckReport{
 			Total: r.total, Checked: r.checked, Remaining: r.remaining, Deferred: r.deferred,
-			Unreadable: r.unreadable, ReferenceQueue: r.referenceQueue, WithoutReference: r.withoutReference,
+			Unreadable: r.unreadable, TimedOut: r.timedOut, ReferenceQueue: r.referenceQueue, WithoutReference: r.withoutReference,
 			Limited: r.limited, ResumeAvailable: r.resumeAvailable, Unfingerprinted: r.unfingerprinted,
 		}
 		for _, finding := range r.findings {
@@ -197,7 +198,7 @@ func decodeAudioCheckSession(record audioquality.Session) (audioCheckSession, er
 	if r := saved.Report; r != nil {
 		session.report = audioCheckReport{
 			total: r.Total, checked: r.Checked, remaining: r.Remaining, deferred: r.Deferred,
-			unreadable: r.Unreadable, referenceQueue: r.ReferenceQueue, withoutReference: r.WithoutReference,
+			unreadable: r.Unreadable, timedOut: r.TimedOut, referenceQueue: r.ReferenceQueue, withoutReference: r.WithoutReference,
 			limited: r.Limited, resumeAvailable: r.ResumeAvailable, unfingerprinted: r.Unfingerprinted,
 		}
 		for _, finding := range r.Findings {
@@ -234,6 +235,9 @@ func (app *BotApp) restoreAudioChecks(api tb.API) {
 			continue
 		}
 		if record.Phase == audioquality.SessionResults || record.Phase == audioquality.SessionReview {
+			if !audioCheckHasWork(session) && time.Now().After(session.expires) {
+				continue
+			}
 			if libraryErr == nil && library == session.library {
 				// Older versions persisted an expiry even for an unfinished
 				// review. Renew it once during upgrade so its controls remain

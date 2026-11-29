@@ -105,7 +105,7 @@ func TestAudioCheckRenewsUnfinishedReviewSavedByOldVersion(t *testing.T) {
 	}
 	defer store.Close()
 	chat := &tb.Chat{ID: 7, Type: tb.ChatPrivate}
-	oldExpiry := time.Now().Add(time.Minute)
+	oldExpiry := time.Now().Add(-time.Minute)
 	session := audioCheckSession{token: "legacy", owner: 7, library: library, expires: oldExpiry,
 		message: &tb.Message{ID: 42, Chat: chat},
 		report: audioCheckReport{total: 2, checked: 2, resumeAvailable: true,
@@ -113,6 +113,15 @@ func TestAudioCheckRenewsUnfinishedReviewSavedByOldVersion(t *testing.T) {
 		},
 	}
 	if err := checkpointAudioCheck(store, t.Context(), session); err != nil {
+		t.Fatal(err)
+	}
+	records, err := store.Sessions(t.Context())
+	if err != nil || len(records) != 1 {
+		t.Fatalf("expected one checkpoint, got %d: %v", len(records), err)
+	}
+	record := records[0]
+	record.Phase = audioquality.SessionResults
+	if err := store.SaveSession(t.Context(), record); err != nil {
 		t.Fatal(err)
 	}
 	app.restoreAudioChecks(api)

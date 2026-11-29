@@ -26,10 +26,11 @@ const musicPreviewTemplateSource = `<!doctype html>
   <meta property="og:site_name" content="{{.Platform}}">
   <meta property="og:title" content="{{.Title}}">
   <meta property="og:description" content="{{.Description}}">
-  <meta property="og:image" content="{{.CoverURL}}">
+  {{if .CoverURL}}<meta property="og:image" content="{{.CoverURL}}">
   <meta property="og:image:width" content="{{.CoverSize}}">
   <meta property="og:image:height" content="{{.CoverSize}}">
-  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:card" content="summary_large_image">{{else}}
+  <meta name="twitter:card" content="summary">{{end}}
 </head>
 <body>
   <h1>{{.Title}}</h1>
@@ -115,7 +116,7 @@ func HandleMusicPreview(c *gin.Context) {
 	title, titleOK := musicPreviewText(query.Get("title"), 720)
 	artist, artistOK := musicPreviewText(query.Get("artist"), 960)
 	album, albumOK := musicPreviewText(query.Get("album"), 960)
-	if data.CoverURL == "" || data.AppURL == "" || !titleOK || !artistOK || !albumOK || title == "" || artist == "" {
+	if (query.Has("cover") && data.CoverURL == "") || data.AppURL == "" || !titleOK || !artistOK || !albumOK || title == "" || artist == "" {
 		c.Status(http.StatusBadRequest)
 		return
 	}

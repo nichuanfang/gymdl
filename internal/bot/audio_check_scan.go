@@ -3,6 +3,7 @@ package bot
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"net/url"
 	"path"
@@ -21,11 +22,8 @@ import (
 	"github.com/nichuanfang/gymdl/processor"
 )
 
-// audioCheckFileTimeout bounds one file's download + analysis + fingerprint.
-// A 36MB FLAC took 13.6s to fetch over the frp tunnel on a healthy day, and a
-// library file may be 512MB, so a 50s budget marked every large file unreadable
-// during an outage. The download dominates, hence the generous value.
-const audioCheckFileTimeout = 3 * time.Minute
+// The WebDAV transfer budget is separate from the duration-based decode budget.
+const audioCheckTransferTimeout = 3 * time.Minute
 
 type audioCheckFinding struct {
 	file web.FileEntry
@@ -44,6 +42,7 @@ type audioCheckReport struct {
 	remaining        int
 	deferred         int
 	unreadable       int
+	timedOut         int
 	referenceQueue   int
 	withoutReference int
 	unfingerprinted  int
@@ -189,7 +188,7 @@ func (s *audioCheckScanState) scanNext(ctx context.Context, cfg *config.Config, 
 			continue
 		}
 		if item.Unreadable {
-			s.report.unreadable++
+			s.report.countUnreadable(item)
 			progress(s.report)
 			continue
 		}
@@ -247,9 +246,9 @@ func (s *audioCheckScanState) checkFile(ctx context.Context, cfg *config.Config,
 		return item, fp, nil
 	}
 
-	fileCtx, cancel := context.WithTimeout(ctx, audioCheckFileTimeout)
-	defer cancel()
-	local, cleanup, readErr := web.MaterializeLibraryAudio(fileCtx, cfg, file)
+	transferCtx, cancel := context.WithTimeout(ctx, audioCheckTransferTimeout)
+	local, cleanup, readErr := web.MaterializeLibraryAudio(transferCtx, cfg, file)
+	cancel()
 	if cleanup != nil {
 		defer cleanup()
 	}
@@ -257,11 +256,13 @@ func (s *audioCheckScanState) checkFile(ctx context.Context, cfg *config.Config,
 	// problem so the file is retried on the next scan instead of being
 	// remembered as damaged for an hour.
 	transferFailed := readErr != nil
+	var decodeTimedOut bool
 	if readErr == nil && inspect {
-		item, readErr = inspectAudioCheckFile(fileCtx, local, version)
+		item, readErr = inspectAudioCheckFile(ctx, local, version)
+		decodeTimedOut = errors.Is(readErr, context.DeadlineExceeded)
 	}
 	if readErr == nil && fingerprint && (!item.Damaged || item.TailGlitch()) {
-		fp, _ = audiodupe.FingerprintFile(fileCtx, local)
+		fp, _ = audiodupe.FingerprintFile(ctx, local)
 	}
 	if readErr == nil {
 		// A slow fingerprint should not invalidate a successful quality check.
@@ -289,7 +290,7 @@ func (s *audioCheckScanState) checkFile(ctx context.Context, cfg *config.Config,
 	if readErr != nil {
 		fp = audiodupe.Fingerprint{}
 		if inspect {
-			item = audioquality.CachedResult{FileVersion: version, Result: audioquality.Result{Unreadable: true}, RetryAt: time.Now().Add(time.Hour)}
+			item = audioquality.CachedResult{FileVersion: version, Result: audioquality.Result{Unreadable: true, TimedOut: decodeTimedOut}, RetryAt: time.Now().Add(time.Hour)}
 		}
 	}
 	if inspect {
@@ -322,7 +323,7 @@ func cachedAudioCheckReport(ctx context.Context, store *audioquality.Store, libr
 			if !item.RetryAt.IsZero() && !time.Now().Before(item.RetryAt) {
 				report.remaining++
 			} else {
-				report.unreadable++
+				report.countUnreadable(item)
 			}
 			continue
 		}
@@ -348,6 +349,14 @@ func cachedAudioCheckReport(ctx context.Context, store *audioquality.Store, libr
 		return left.ShorterThanSource() && !right.ShorterThanSource()
 	})
 	return report, nil
+}
+
+func (r *audioCheckReport) countUnreadable(item audioquality.CachedResult) {
+	if item.TimedOut {
+		r.timedOut++
+	} else {
+		r.unreadable++
+	}
 }
 
 func inspectAudioCheckFile(ctx context.Context, local string, version audioquality.FileVersion) (audioquality.CachedResult, error) {

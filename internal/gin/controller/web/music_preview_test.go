@@ -92,3 +92,20 @@ func TestHandleNeteaseMusicPreview(t *testing.T) {
 		}
 	}
 }
+
+func TestHandleMusicPreviewWithoutCover(t *testing.T) {
+	router := gin.New()
+	router.GET("/api/discovery/music-preview", HandleMusicPreview)
+	for _, tc := range []struct{ query, link string }{
+		{"platform=qq&mid=001kG0Ys4JRmMa", "songDetail/001kG0Ys4JRmMa"},
+		{"platform=netease&id=186016", "music.163.com/song?id=186016"},
+	} {
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/discovery/music-preview?title=Song&artist=Artist&"+tc.query, nil))
+		body := recorder.Body.String()
+		if recorder.Code != http.StatusOK || !strings.Contains(body, tc.link) ||
+			!strings.Contains(body, `property="og:title" content="Song"`) || strings.Contains(body, `property="og:image"`) {
+			t.Fatalf("unexpected coverless preview for %s: HTTP %d, %s", tc.query, recorder.Code, body)
+		}
+	}
+}

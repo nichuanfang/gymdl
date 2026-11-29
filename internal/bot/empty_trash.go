@@ -168,9 +168,6 @@ func (s *emptyTrashService) readPlan(ctx context.Context) (emptyTrashPlan, error
 func (s *emptyTrashService) execute(ctx context.Context, plan emptyTrashPlan, progress func(string)) emptyTrashResult {
 	result := emptyTrashResult{TrackCount: plan.snapshot.TrackCount}
 
-	if progress != nil {
-		progress("🤖 清空回收站 · 正在删除 Pinecone 向量…")
-	}
 	if err := s.recheckEmptyTrashPlan(ctx, plan); err != nil {
 		result.PreflightError = err
 		return result
@@ -180,29 +177,11 @@ func (s *emptyTrashService) execute(ctx context.Context, plan emptyTrashPlan, pr
 		result.PreflightError = errors.New("NAS 无法核验回收站删除动作或曲目已变化，请重新查看")
 		return result
 	}
-	if err := s.deleteVectors(ctx, plan.ids); err != nil {
-		result.VectorError = err
-		return result
-	}
-	result.VectorsDeleted = true
-
-	if progress != nil {
-		progress("🤖 清空回收站 · 正在清理 MusicRAG 状态记录…")
-	}
-	if err := s.recheckEmptyTrashPlan(ctx, plan); err != nil {
-		result.StateError = err
-		return result
-	}
-	if err := s.stateTable.deleteRows(ctx, plan.ids, false); err != nil {
-		result.StateError = err
-		return result
-	}
-	result.StateRowsClean = true
 
 	for i, filePath := range plan.paths {
 		if err := ctx.Err(); err != nil {
 			result.FileError = fmt.Errorf("清空任务超时，已删除 %d/%d 个文件: %w", result.FilesDeleted, len(plan.paths), err)
-			return result
+			break
 		}
 		if progress != nil && (i == 0 || (i+1)%10 == 0 || i+1 == len(plan.paths)) {
 			progress(fmt.Sprintf("🤖 清空回收站 · 正在删除歌曲文件 %d/%d…", i+1, len(plan.paths)))
@@ -210,14 +189,37 @@ func (s *emptyTrashService) execute(ctx context.Context, plan emptyTrashPlan, pr
 		output, err := s.runTrashTrackAction(ctx, "delete", plan.ids[i], filePath)
 		if err != nil {
 			result.FileError = fmt.Errorf("删除回收站文件失败，已删除 %d/%d 个文件: %w", result.FilesDeleted, len(plan.paths), err)
-			return result
+			break
 		}
 		if output != "deleted" {
 			result.FileError = fmt.Errorf("待删除歌曲已移出回收站、路径已变化或无法核验，已删除 %d/%d 个文件，剩余删除已停止", result.FilesDeleted, len(plan.paths))
-			return result
+			break
 		}
 		result.FilesDeleted++
 	}
+	if result.FilesDeleted == 0 {
+		return result
+	}
+
+	// Only remove index entries for files whose removal the NAS confirmed.
+	// Keep the state rows until vector deletion succeeds so the stale-library
+	// sweep can pick up a partial failure or an interrupted run.
+	deleted := plan.ids[:result.FilesDeleted]
+	if progress != nil {
+		progress("🤖 清空回收站 · 正在清理已删除歌曲的索引…")
+	}
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	if err := s.deleteVectors(cleanupCtx, deleted); err != nil {
+		result.VectorError = err
+		return result
+	}
+	result.VectorsDeleted = true
+	if err := s.stateTable.deleteRows(cleanupCtx, deleted, false); err != nil {
+		result.StateError = err
+		return result
+	}
+	result.StateRowsClean = true
 	return result
 }
 
@@ -399,26 +401,23 @@ func formatEmptyTrashResult(result emptyTrashResult) string {
 	if result.PreflightError != nil {
 		return "❌ 清空前检查失败，未执行清理：" + formatEmptyTrashError(result.PreflightError)
 	}
-	if result.VectorError != nil {
-		return "❌ Pinecone 向量删除失败（可能已部分完成）；MusicRAG 状态和歌曲文件尚未清理。重新发送 /empty_trash 可安全重试：" + formatEmptyTrashError(result.VectorError)
-	}
-	if result.StateError != nil {
-		return "⚠️ Pinecone 向量已清理，MusicRAG 或歌曲文件清理未完成。重新发送 /empty_trash 查看当前回收站：" + formatEmptyTrashError(result.StateError)
-	}
-	if result.FileError != nil {
-		return fmt.Sprintf("⚠️ MusicRAG 状态和 Pinecone 已清理；%s\n重新发送 /empty_trash 可安全重试剩余步骤。", formatEmptyTrashError(result.FileError))
-	}
 	complete := result.FilesDeleted == result.TrackCount && result.StateRowsClean && result.VectorsDeleted
 	if complete {
 		return fmt.Sprintf("✅ 清空回收站完成\n🗑 共删除 %d 首歌曲及其 MusicRAG 状态和 Pinecone 向量。", result.TrackCount)
 	}
 	var output strings.Builder
 	fmt.Fprintf(&output, "⚠️ 回收站文件已删除 %d/%d 首，清理尚未完全完成。", result.FilesDeleted, result.TrackCount)
+	if result.FileError != nil {
+		fmt.Fprintf(&output, "\n%s\n重新发送 /empty_trash 查看剩余歌曲。", formatEmptyTrashError(result.FileError))
+	}
 	if result.StateError != nil {
 		fmt.Fprintf(&output, "\nMusicRAG 状态表清理失败：%s", formatEmptyTrashError(result.StateError))
 	}
 	if result.VectorError != nil {
 		fmt.Fprintf(&output, "\nPinecone 向量清理失败：%s", formatEmptyTrashError(result.VectorError))
+	}
+	if result.StateError != nil || result.VectorError != nil {
+		output.WriteString("\n保留了对应的 MusicRAG 状态记录，供曲库索引任务补清理。")
 	}
 	return output.String()
 }

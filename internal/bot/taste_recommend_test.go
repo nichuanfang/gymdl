@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -47,6 +48,8 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 			var text string
 			if json.Unmarshal(value, &text) == nil {
 				params[key] = text
+			} else if key == "link_preview_options" {
+				params[key] = string(value)
 			}
 		}
 		requests <- update{method, params}
@@ -64,7 +67,10 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := &BotApp{bot: bot, cfg: &config.Config{Telegram: &config.TelegramConfig{AllowedUsers: []string{"1", "2"}}},
+	app := &BotApp{bot: bot, cfg: &config.Config{
+		Telegram:          &config.TelegramConfig{AllowedUsers: []string{"1", "2"}},
+		PlaylistOrganizer: &config.PlaylistOrganizerConfig{WebAppURL: "https://webapp.example.com"},
+	},
 		discovery: &discovery.Service{
 			Store: store, Library: emptyTasteLibrary{},
 			History: func(context.Context) ([]discovery.Track, error) {
@@ -172,6 +178,23 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 	bot.ProcessUpdate(tb.Update{Message: &tb.Message{ID: 7, Chat: chat, Sender: &tb.User{ID: 1}, Text: "/recommend 粤语爵士"}})
 	next("sendMessage", "text", "找适合你的歌")
 	first := next("editMessageText", "text", "个性化推荐 ·")
+	previewMID := func(data map[string]string) string {
+		t.Helper()
+		var options struct {
+			URL      string `json:"url"`
+			Disabled bool   `json:"is_disabled"`
+		}
+		if err := json.Unmarshal([]byte(data["link_preview_options"]), &options); err != nil {
+			t.Fatal(err)
+		}
+		parsed, err := url.Parse(options.URL)
+		if err != nil || options.Disabled || parsed.Path != "/api/discovery/music-preview" ||
+			parsed.Query().Has("cover") || !strings.Contains(data["text"], "曲目"+parsed.Query().Get("mid")) {
+			t.Fatalf("preview should describe the current song without a cover: %+v", data)
+		}
+		return parsed.Query().Get("mid")
+	}
+	firstMID := previewMID(first)
 	source := "https://y.qq.com/n/ryqq/songDetail/1"
 	if !strings.Contains(first["text"], "QQ 音乐") {
 		t.Fatalf("unspecified platform did not pick QQ: %v", first)
@@ -198,6 +221,9 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 	next("answerCallbackQuery", "text", "卡片已过期")
 	click(1, oldNext)
 	second := next("editMessageText", "text", "风格相近")
+	if secondMID := previewMID(second); firstMID != "1" || secondMID == "" || secondMID == firstMID {
+		t.Fatalf("switching songs should replace the preview: first=%q second=%q", firstMID, secondMID)
+	}
 	waitReady()
 	searched.Lock()
 	nextSearches := platformsSeen["qq"]
@@ -210,6 +236,9 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 
 	click(1, button(second, "更多设置"))
 	settings := next("editMessageText", "text", "选择推荐场景或来源")
+	if previewMID(settings) != previewMID(second) {
+		t.Fatal("settings changed the preview for the displayed song")
+	}
 	if !strings.Contains(settings["text"], "当前平台：") || !strings.Contains(settings["text"], "当前场景：按口味") {
 		t.Fatalf("settings did not show the active platform and scene: %s", settings["text"])
 	}
@@ -219,6 +248,9 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 	}
 	click(1, button(settings, "返回歌曲卡片"))
 	returned := next("editMessageText", "text", "个性化推荐")
+	if previewMID(returned) != previewMID(second) {
+		t.Fatal("returning from settings changed the current song preview")
+	}
 	if got, want := buttonRows(returned), [][]string{{"入库", "不再推荐"}, {"换一首", "更多设置"}}; fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("returned recommendation buttons = %v, want %v", got, want)
 	}

@@ -932,9 +932,6 @@ func discoveryTrackPreviewURL(track discovery.Track, webAppURL string) string {
 	default:
 		return ""
 	}
-	if cover == "" {
-		return ""
-	}
 	base, err := playlistWebAppBaseURL(webAppURL)
 	if err != nil {
 		return ""
@@ -943,7 +940,9 @@ func discoveryTrackPreviewURL(track discovery.Track, webAppURL string) string {
 	query := base.Query()
 	query.Set("platform", track.Platform)
 	query.Set(idKey, track.ID)
-	query.Set("cover", cover)
+	if cover != "" {
+		query.Set("cover", cover)
+	}
 	query.Set("title", discoveryPreviewQueryText(track.Title, 180))
 	query.Set("artist", discoveryPreviewQueryText(track.Artist, 240))
 	query.Set("album", discoveryPreviewQueryText(track.Album, 240))

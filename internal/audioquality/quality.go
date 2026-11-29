@@ -25,6 +25,7 @@ type Result struct {
 	Reference            float64
 	Damaged              bool
 	Unreadable           bool
+	TimedOut             bool               `json:",omitempty"`
 	LyricEvidence        lyricmeta.Evidence `json:"lyric_evidence,omitempty"`
 }
 
@@ -78,16 +79,17 @@ const audioFormats = "aac,asf,flac,m4a,mov,mp3,mp4,ogg,wav"
 // Inspect reads just the selected audio stream. Decode errors on readable
 // files indicate damage; timeouts and tool failures can be retried.
 func Inspect(ctx context.Context, filename string) (Result, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	probe := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe",
+	probeCtx, cancelProbe := context.WithTimeout(ctx, 30*time.Second)
+	probe := exec.CommandContext(probeCtx, "ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe",
 		"-format_whitelist", audioFormats, "-select_streams", "a:0",
 		"-show_entries", "stream=codec_name,bit_rate,duration:stream_tags=title,artist,album,comment,lyrics:format=duration:format_tags=title,artist,album,comment,lyrics",
 		"-of", "json", "-i", filename)
 	output, err := probe.Output()
+	probeErr := probeCtx.Err()
+	cancelProbe()
 	if err != nil {
-		if ctx.Err() != nil {
-			return Result{}, ctx.Err()
+		if probeErr != nil {
+			return Result{}, probeErr
 		}
 		if errors.Is(err, exec.ErrNotFound) {
 			return Result{}, err
@@ -135,16 +137,18 @@ func Inspect(ctx context.Context, filename string) (Result, error) {
 		Codec: stream.Codec, Bitrate: (bps + 500) / 1000, Duration: declared,
 		LyricEvidence: lyricmeta.FromLyricsText(tag("lyrics")),
 	}
+	decodeCtx, cancelDecode := context.WithTimeout(ctx, inspectTimeout(declared))
+	defer cancelDecode()
 	var progress bytes.Buffer
 	var decodeErrors bytes.Buffer
-	decode := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-v", "error", "-xerror", "-err_detect", "explode",
+	decode := exec.CommandContext(decodeCtx, "ffmpeg", "-nostdin", "-v", "error", "-xerror", "-err_detect", "explode",
 		"-protocol_whitelist", "file,pipe", "-format_whitelist", audioFormats, "-threads", "1",
 		"-i", filename, "-map", "0:a:0", "-nostats", "-progress", "pipe:1", "-f", "null", "-")
 	decode.Stdout = &progress
 	decode.Stderr = &decodeErrors
 	decodeErr := decode.Run()
-	if ctx.Err() != nil {
-		return Result{}, ctx.Err()
+	if decodeCtx.Err() != nil {
+		return Result{}, decodeCtx.Err()
 	}
 	if decodeErr != nil {
 		var status *exec.ExitError
@@ -170,7 +174,7 @@ func Inspect(ctx context.Context, filename string) (Result, error) {
 	if result.Bitrate == 0 && !result.Damaged && result.Decoded > 0 && bitrateFloor(result.Codec) > 0 {
 		// Opus and other variable-rate streams may omit stream.bit_rate.
 		// Use actual audio packet bytes, excluding tags and embedded artwork.
-		packets := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe",
+		packets := exec.CommandContext(decodeCtx, "ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe",
 			"-format_whitelist", audioFormats, "-select_streams", "a:0", "-show_packets",
 			"-show_entries", "packet=size", "-of", "csv=p=0", "-i", filename)
 		if data, err := packets.Output(); err == nil {
@@ -180,14 +184,23 @@ func Inspect(ctx context.Context, filename string) (Result, error) {
 				bytes += max(size, 0)
 			}
 			result.Bitrate = int(math.Round(float64(bytes) * 8 / (result.Decoded * 1000)))
-		} else if ctx.Err() != nil {
-			return Result{}, ctx.Err()
+		} else if decodeCtx.Err() != nil {
+			return Result{}, decodeCtx.Err()
 		}
 	}
 	if result.TailGlitch() {
 		result.Damaged = false
 	}
 	return result, nil
+}
+
+// inspectTimeout gives long recordings enough time to decode while retaining
+// a bounded upper limit for a stalled remote file.
+func inspectTimeout(duration float64) time.Duration {
+	if duration <= 0 {
+		return 30 * time.Second
+	}
+	return 30*time.Second + time.Duration(min(duration/20, 570))*time.Second
 }
 
 func seconds(raw string) float64 {

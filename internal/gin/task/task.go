@@ -199,6 +199,9 @@ func (tm *TaskManager) runTask(task *Task, executor processor.Processor, cfg *co
 	// 获取并发槽位
 	tm.sem <- struct{}{}
 	defer func() { <-tm.sem }()
+	if !tm.startTask(task.ID) {
+		return
+	}
 
 	// 防止处理器 panic 导致整个进程退出
 	defer func() {
@@ -222,10 +225,26 @@ func (tm *TaskManager) runTask(task *Task, executor processor.Processor, cfg *co
 	}
 }
 
+// startTask claims a queued task after it acquires a worker slot. A task can
+// be cancelled while it is waiting for that slot, so the status transition
+// must be conditional and happen immediately before invoking the processor.
+func (tm *TaskManager) startTask(id string) bool {
+	tm.mu.Lock()
+	task, ok := tm.tasks[id]
+	if !ok || task.Status != TaskStatusPending {
+		tm.mu.Unlock()
+		return false
+	}
+	task.Status = TaskStatusRunning
+	task.UpdatedAt = time.Now()
+	snapshot := *task
+	tm.mu.Unlock()
+	tm.notifySubscribers(&snapshot)
+	return true
+}
+
 // execMusicTask 执行音乐下载任务
 func (tm *TaskManager) execMusicTask(task *Task, p music.Processor, link string) {
-	tm.updateTask(task.ID, func(t *Task) { t.Status = TaskStatusRunning })
-
 	if qq, ok := p.(*music.QQMusicProcessor); ok {
 		var err error
 		link, err = qq.ResolveShareURL(link)
@@ -244,8 +263,6 @@ func (tm *TaskManager) execMusicTask(task *Task, p music.Processor, link string)
 
 // execVideoTask 执行视频下载任务
 func (tm *TaskManager) execVideoTask(task *Task, p video.Processor) {
-	tm.updateTask(task.ID, func(t *Task) { t.Status = TaskStatusRunning })
-
 	if err := p.Download(task.URL); err != nil {
 		tm.finishWithError(task.ID, err)
 		return

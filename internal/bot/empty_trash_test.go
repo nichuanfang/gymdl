@@ -141,9 +141,9 @@ func TestEmptyTrashDeletesFilesStateRowsAndVectors(t *testing.T) {
 	}
 }
 
-func TestEmptyTrashReportsFileFailureAfterCleaningIndexes(t *testing.T) {
+func TestEmptyTrashOnlyCleansIndexesForDeletedFiles(t *testing.T) {
 	deletedFiles := 0
-	actualCleanupCalls := 0
+	var cleanedIDs [][]string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/StartActionAndWait":
@@ -169,7 +169,15 @@ func TestEmptyTrashReportsFileFailureAfterCleaningIndexes(t *testing.T) {
 		case "/describe_index_stats":
 			writeJSON(t, w, map[string]any{"dimension": vectorDimensions, "namespaces": map[string]any{}})
 		case "/vectors/delete":
-			actualCleanupCalls++
+			var body struct {
+				Filter struct {
+					ID map[string][]string `json:"id"`
+				} `json:"filter"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode vector cleanup: %v", err)
+			}
+			cleanedIDs = append(cleanedIDs, body.Filter.ID["$in"])
 			w.WriteHeader(http.StatusOK)
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -178,14 +186,23 @@ func TestEmptyTrashReportsFileFailureAfterCleaningIndexes(t *testing.T) {
 	defer server.Close()
 
 	service := testEmptyTrashService(t, server)
+	for _, id := range []string{"song1", "song2"} {
+		if err := service.stateTable.store.Enqueue(t.Context(), musicrag.Song{MusicID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	firstResult := service.run(t.Context(), nil)
 	if firstResult.FileError == nil || firstResult.FilesDeleted != 1 {
 		t.Fatalf("expected one deleted file and a fatal file error: %#v", firstResult)
 	}
-	if actualCleanupCalls != 1 || !firstResult.StateRowsClean || !firstResult.VectorsDeleted {
-		t.Fatalf("indexes should be cleared before physical file deletion: calls=%d result=%#v", actualCleanupCalls, firstResult)
+	if !reflect.DeepEqual(cleanedIDs, [][]string{{"song1"}}) || !firstResult.StateRowsClean || !firstResult.VectorsDeleted {
+		t.Fatalf("only the deleted song's indexes should be cleaned: ids=%v result=%#v", cleanedIDs, firstResult)
 	}
-	if !strings.Contains(formatEmptyTrashResult(firstResult), "已删除 1/2 个文件") || !strings.Contains(formatEmptyTrashResult(firstResult), "状态和 Pinecone 已清理") || !strings.Contains(formatEmptyTrashResult(firstResult), "可安全重试") {
+	ids, err := service.stateTable.store.AllIDs(t.Context())
+	if _, retained := ids["song2"]; err != nil || !retained || len(ids) != 1 {
+		t.Fatalf("remaining MusicRAG IDs = %v, %v", ids, err)
+	}
+	if !strings.Contains(formatEmptyTrashResult(firstResult), "已删除 1/2 个文件") || !strings.Contains(formatEmptyTrashResult(firstResult), "查看剩余歌曲") {
 		t.Fatalf("partial deletion must be reported as retryable: %q", formatEmptyTrashResult(firstResult))
 	}
 
@@ -193,16 +210,20 @@ func TestEmptyTrashReportsFileFailureAfterCleaningIndexes(t *testing.T) {
 	if secondResult.FileError != nil || secondResult.FilesDeleted != 2 || !secondResult.StateRowsClean || !secondResult.VectorsDeleted {
 		t.Fatalf("retry after a partial file deletion should finish safely: %#v", secondResult)
 	}
-	if actualCleanupCalls != 2 {
-		t.Fatalf("retry should repeat the idempotent index cleanup, got %d mutation calls", actualCleanupCalls)
+	if len(cleanedIDs) != 2 {
+		t.Fatalf("retry did not clean indexes, calls=%v", cleanedIDs)
 	}
 }
 
 func TestEmptyTrashStopsWhenNASRejectsANoLongerTrashedSong(t *testing.T) {
 	attempts := 0
+	vectorDeletes := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/describe_index_stats", "/vectors/delete":
+		case "/describe_index_stats":
+			writeJSON(t, w, map[string]any{})
+		case "/vectors/delete":
+			vectorDeletes++
 			writeJSON(t, w, map[string]any{})
 		case "/api/StartActionAndWait":
 			var request oliveTinActionRequest
@@ -234,7 +255,7 @@ func TestEmptyTrashStopsWhenNASRejectsANoLongerTrashedSong(t *testing.T) {
 	defer server.Close()
 
 	result := testEmptyTrashService(t, server).run(t.Context(), nil)
-	if result.FileError == nil || !strings.Contains(result.FileError.Error(), "已移出回收站") || result.FilesDeleted != 0 || attempts != 1 {
+	if result.FileError == nil || !strings.Contains(result.FileError.Error(), "已移出回收站") || result.FilesDeleted != 0 || attempts != 1 || vectorDeletes != 0 {
 		t.Fatalf("deleted or continued after a stale song: result=%#v, attempts=%d", result, attempts)
 	}
 }
@@ -430,7 +451,7 @@ func TestEmptyTrashDoesNotDeleteFilesWhenStateTablePreflightFails(t *testing.T) 
 	}
 }
 
-func TestEmptyTrashMetadataCleanupFailuresStopBeforeFileDeletion(t *testing.T) {
+func TestEmptyTrashMetadataCleanupFailuresRetainStateForRetry(t *testing.T) {
 	for _, failurePoint := range []string{"state-delete", "vector-delete"} {
 		t.Run(failurePoint, func(t *testing.T) {
 			fileDeleteCalls := 0
@@ -478,8 +499,8 @@ func TestEmptyTrashMetadataCleanupFailuresStopBeforeFileDeletion(t *testing.T) {
 			}
 			result := service.run(t.Context(), nil)
 			server.Close()
-			if fileDeleteCalls != 0 || service.stateTable.store.Count(t.Context()) != 1 {
-				t.Fatalf("metadata cleanup failure deleted files or the state row: files=%d remaining=%d", fileDeleteCalls, service.stateTable.store.Count(t.Context()))
+			if fileDeleteCalls != 1 || result.FilesDeleted != 1 || service.stateTable.store.Count(t.Context()) != 1 {
+				t.Fatalf("expected one confirmed file deletion with its state retained: files=%d remaining=%d", fileDeleteCalls, service.stateTable.store.Count(t.Context()))
 			}
 			switch failurePoint {
 			case "state-delete":
