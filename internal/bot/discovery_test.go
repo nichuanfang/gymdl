@@ -553,6 +553,34 @@ func TestDiscoveryCardShowsOneSongAtATime(t *testing.T) {
 	}
 }
 
+func TestTasteCardKeepsSongFactsButOmitsRecommendationExplanation(t *testing.T) {
+	track := discovery.Track{
+		Platform: "netease", ID: "1", Title: "周五晚上好", Artist: "RIX / 空罐子", Album: "LiFeel",
+		URL: "https://music.163.com/song?id=1", Duration: 128,
+	}
+	card := discovery.Card{
+		Token: "card", Kind: discovery.TasteCardKind, Tracks: []discovery.Track{track},
+		Taste: &discovery.TasteCard{
+			Reason: "来自网易云每日推荐",
+			Notice: "艺人池子暂时空了，先从今天的每日推荐里拿。",
+		},
+	}
+	text, markup := discoveryRecommendationCard(card, 0)
+	for _, wanted := range []string{"个性化推荐 · 网易云", "歌曲: ", "艺人: RIX / 空罐子", "专辑: LiFeel", "时长: 2:08"} {
+		if !strings.Contains(text, wanted) {
+			t.Fatalf("taste card lost %q: %s", wanted, text)
+		}
+	}
+	for _, unwanted := range []string{"来自网易云每日推荐", "艺人池子暂时空了"} {
+		if strings.Contains(text, unwanted) {
+			t.Fatalf("taste card still shows %q: %s", unwanted, text)
+		}
+	}
+	if labels := buttonTexts(markup); !labels["入库"] || !labels["不再推荐"] || !labels["换一首"] || !labels["更多设置"] {
+		t.Fatalf("taste actions changed: %#v", labels)
+	}
+}
+
 func TestRediscoverCardKeepsTheOriginalFrameAndAddsCompactFacts(t *testing.T) {
 	track := discovery.Track{
 		Platform: "netease", ID: "1", Title: "东方之珠 (Live)", Artist: "罗大佑", Album: "北京-香港演唱会",

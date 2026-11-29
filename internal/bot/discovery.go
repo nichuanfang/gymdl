@@ -477,14 +477,6 @@ func discoveryRecommendationCard(card discovery.Card, page int) (string, *tb.Rep
 	if track.Plays > 0 {
 		fmt.Fprintf(&text, "次数: %d次\n", track.Plays)
 	}
-	if card.Taste != nil {
-		if reason := card.Taste.Reason; reason != "" {
-			fmt.Fprintf(&text, "\n%s\n", utils.EscapeHTML(utils.TruncateString(reason, 100)))
-		}
-		if notice := card.Taste.Notice; notice != "" {
-			fmt.Fprintf(&text, "%s\n", utils.EscapeHTML(notice))
-		}
-	}
 	if status := rediscoverDecision(track); status != "" {
 		text.WriteByte('\n')
 		fmt.Fprintf(&text, "%s\n", status)

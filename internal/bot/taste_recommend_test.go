@@ -199,9 +199,16 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 	if !strings.Contains(first["text"], "QQ 音乐") {
 		t.Fatalf("unspecified platform did not pick QQ: %v", first)
 	}
-	if !strings.Contains(first["text"], "粤语 · 爵士") || !strings.Contains(first["text"], `href="`+discoveryListenURL(source)+`"`) {
-		t.Fatalf("first card lost typed filter or listen link: %v", first)
+	if !strings.Contains(first["text"], `href="`+discoveryListenURL(source)+`"`) {
+		t.Fatalf("first card lost its listen link: %v", first)
 	}
+	if strings.Contains(first["text"], "粤语 · 爵士") || strings.Contains(first["text"], "风格相近") {
+		t.Fatalf("recommendation card should omit its explanation: %v", first)
+	}
+
+	// The filter is consumed by the search path above, while the card should
+	// stay focused on song metadata instead of repeating the recommendation
+	// explanation. The settings card below verifies the active filter state.
 	searched.Lock()
 	seen := len(platformsSeen)
 	firstSearches := platformsSeen["qq"]
@@ -220,7 +227,7 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 	click(2, oldNext)
 	next("answerCallbackQuery", "text", "卡片已过期")
 	click(1, oldNext)
-	second := next("editMessageText", "text", "风格相近")
+	second := next("editMessageText", "text", "个性化推荐 · QQ 音乐")
 	if secondMID := previewMID(second); firstMID != "1" || secondMID == "" || secondMID == firstMID {
 		t.Fatalf("switching songs should replace the preview: first=%q second=%q", firstMID, secondMID)
 	}
@@ -257,7 +264,7 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 	click(1, button(returned, "更多设置"))
 	settings = next("editMessageText", "text", "选择推荐场景或来源")
 	click(1, button(settings, "放松"))
-	third := next("editMessageText", "text", "放松 · 粤语 · 爵士")
+	third := next("editMessageText", "text", "个性化推荐 ·")
 	waitReady()
 	click(1, button(third, "更多设置"))
 	settings = next("editMessageText", "text", "选择推荐场景或来源")
@@ -267,16 +274,16 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 
 	click(1, button(settings, "自动选择（网易云 / QQ）"))
 	fourth := next("editMessageText", "text", "个性化推荐 ·")
-	if !strings.Contains(fourth["text"], "放松 · 粤语 · 爵士") {
-		t.Fatalf("automatic platform selection dropped the filters: %v", fourth)
+	if strings.Contains(fourth["text"], "放松 · 粤语 · 爵士") {
+		t.Fatalf("automatic platform selection reintroduced the explanation: %v", fourth)
 	}
 	waitReady()
 	click(1, button(fourth, "更多设置"))
 	settings = next("editMessageText", "text", "选择推荐场景或来源")
 	click(1, button(settings, "QQ 音乐"))
 	fifth := next("editMessageText", "text", "个性化推荐 · QQ 音乐")
-	if !strings.Contains(fifth["text"], "放松 · 粤语 · 爵士") {
-		t.Fatalf("platform switch dropped the filters: %v", fifth)
+	if strings.Contains(fifth["text"], "放松 · 粤语 · 爵士") {
+		t.Fatalf("platform switch reintroduced the explanation: %v", fifth)
 	}
 	waitReady()
 	download := button(fifth, "入库")
