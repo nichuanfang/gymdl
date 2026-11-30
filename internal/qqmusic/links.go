@@ -111,26 +111,6 @@ func AlbumCoverURL(pmid, mid string) string {
 	return coverURLPrefix + coverID + ".jpg"
 }
 
-// PreviewCoverURL converts a validated QQ album cover URL to the lightweight
-// Telegram link-preview size. The provider CDN serves this size directly.
-func PreviewCoverURL(raw string) string {
-	embeddedPrefix := coverCDNPrefix + strconv.Itoa(musiccover.Size) + "x" + strconv.Itoa(musiccover.Size) + "M000"
-	previewPrefix := coverCDNPrefix + strconv.Itoa(musiccover.QQPreviewSize) + "x" + strconv.Itoa(musiccover.QQPreviewSize) + "M000"
-	var id string
-	switch {
-	case strings.HasPrefix(raw, embeddedPrefix) && strings.HasSuffix(raw, ".jpg"):
-		id = strings.TrimSuffix(strings.TrimPrefix(raw, embeddedPrefix), ".jpg")
-	case strings.HasPrefix(raw, legacyCoverPrefix) && strings.HasSuffix(raw, ".jpg"):
-		id = strings.TrimSuffix(strings.TrimPrefix(raw, legacyCoverPrefix), ".jpg")
-	default:
-		return ""
-	}
-	if !ValidAlbumCoverID(id) {
-		return ""
-	}
-	return previewPrefix + id + ".jpg"
-}
-
 // AlbumCoverID accepts cached legacy URLs as well as current cover URLs.
 func AlbumCoverID(raw string) string {
 	for _, prefix := range []string{coverURLPrefix, legacyCoverPrefix} {

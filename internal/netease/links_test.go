@@ -34,10 +34,20 @@ func TestCoverURL(t *testing.T) {
 			t.Errorf("PreviewCoverURL(%q) = %q, want %q", raw, got, preview)
 		}
 	}
-	if got := CoverURL(preview); got != "" {
-		t.Errorf("embedded CoverURL accepted the preview size: %q", got)
+	if got := CoverURL(preview); got != resized {
+		t.Errorf("CoverURL(%q) = %q, want %q", preview, got, resized)
 	}
 	if got := PreviewCoverURL(cover + "?param=800y800"); got != "" {
 		t.Errorf("PreviewCoverURL accepted an unknown size: %q", got)
+	}
+}
+
+func TestPreviewCoverURLNormalizesStoredCoverSizes(t *testing.T) {
+	const cover = "https://p2.music.126.net/ZGffiDQZrGj5s_hnR1CNbg==/109951165566379710.jpg"
+	const preview = cover + "?param=320y320"
+	for _, raw := range []string{cover, cover + "?param=500y500", preview} {
+		if got := CoverURL(raw); got != cover+"?param=500y500" {
+			t.Errorf("CoverURL(%q) = %q, want the normal 500px cover", raw, got)
+		}
 	}
 }

@@ -89,7 +89,7 @@ func HandleMusicPreview(c *gin.Context) {
 		return
 	}
 
-	data := musicPreviewPageData{CoverSize: musiccover.PreviewSize}
+	data := musicPreviewPageData{CoverSize: musiccover.Size}
 	platform := query.Get("platform")
 	// Links sent before platform selection was introduced omit platform.
 	if !query.Has("platform") {
@@ -102,12 +102,9 @@ func HandleMusicPreview(c *gin.Context) {
 			data.Platform = "QQ 音乐"
 			cover := query.Get("cover")
 			if strings.Contains(cover, "gtimg.cn/") {
-				data.CoverURL = qqmusic.PreviewCoverURL(cover)
+				data.CoverURL = qqmusic.AlbumCoverURL(qqmusic.AlbumCoverID(cover), "")
 			} else {
-				data.CoverURL = qqmusic.PreviewCoverURL(qqmusic.AlbumCoverURL(cover, ""))
-			}
-			if data.CoverURL != "" {
-				data.CoverSize = musiccover.QQPreviewSize
+				data.CoverURL = qqmusic.AlbumCoverURL(cover, "")
 			}
 			data.AppURL, _ = qqmusic.SongUniversalLink(mid)
 			data.WebURL = qqmusic.SongPageURL(mid, "")
@@ -116,7 +113,7 @@ func HandleMusicPreview(c *gin.Context) {
 		if !query.Has("mid") {
 			id := query.Get("id")
 			data.Platform = "网易云音乐"
-			data.CoverURL = netease.PreviewCoverURL(query.Get("cover"))
+			data.CoverURL = netease.CoverURL(query.Get("cover"))
 			data.AppURL = netease.SongAppLink(id)
 			data.WebURL = netease.SongPageURL(id, "")
 		}

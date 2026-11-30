@@ -50,8 +50,8 @@ func TestPlaylistAssignmentPreviewUsesControlledPages(t *testing.T) {
 		comment string
 		want    string
 	}{
-		{netease.SongPageURL("186016", playlistNeteaseCover), previewPage + "?album=&artist=Enya&cover=" + url.QueryEscape(strings.Replace(playlistNeteaseCover, "500y500", "320y320", 1)) + "&id=186016&platform=netease&title=Only+Time"},
-		{qqmusic.SongPageURL("0039MnYb0qxYhV", "Example_2"), previewPage + "?album=&artist=Enya&cover=" + url.QueryEscape("https://y.gtimg.cn/music/photo_new/T002R300x300M000Example_2.jpg") + "&mid=0039MnYb0qxYhV&platform=qq&title=Only+Time"},
+		{netease.SongPageURL("186016", playlistNeteaseCover), previewPage + "?album=&artist=Enya&cover=" + url.QueryEscape(playlistNeteaseCover) + "&id=186016&platform=netease&title=Only+Time"},
+		{qqmusic.SongPageURL("0039MnYb0qxYhV", "Example_2"), previewPage + "?album=&artist=Enya&cover=" + url.QueryEscape("https://y.gtimg.cn/music/photo_new/T002R500x500M000Example_2.jpg") + "&mid=0039MnYb0qxYhV&platform=qq&title=Only+Time"},
 		{"https://music.163.com/#/song?id=186016", ""},
 		{"https://music.163.com/song?id=186016", previewPage + "?album=&artist=Enya&id=186016&platform=netease&title=Only+Time"},
 		{"https://music.youtube.com/watch?v=dQw4w9WgXcQ", "https://music.youtube.com/watch?v=dQw4w9WgXcQ"},

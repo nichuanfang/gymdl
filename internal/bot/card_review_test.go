@@ -31,7 +31,7 @@ func TestAssignmentReviewSpecimensUseProductionCards(t *testing.T) {
 		}
 		seen[specimen.label] = true
 		if strings.Contains(specimen.label, "手动选歌单") || strings.Contains(specimen.label, "重发") {
-			if !strings.Contains(preview, "platform=netease") || !strings.Contains(preview, "param%3D320y320") && !strings.Contains(preview, "param=320y320") {
+			if !strings.Contains(preview, "platform=netease") || !strings.Contains(preview, "param%3D500y500") && !strings.Contains(preview, "param=500y500") {
 				t.Fatalf("%s preview = %s", specimen.label, preview)
 			}
 		}
@@ -78,9 +78,9 @@ func TestGeneratedPreviewPageServesADecodableCover(t *testing.T) {
 		t.Fatalf("generated preview status = %d body %s", response.Code, response.Body.String())
 	}
 	body := response.Body.String()
-	const imageURL = "https://p2.music.126.net/ZGffiDQZrGj5s_hnR1CNbg==/109951165566379710.jpg?param=320y320"
-	if !strings.Contains(body, imageURL) || !strings.Contains(body, `content="320"`) {
-		t.Fatalf("preview page did not expose the 320 image:\n%s", body)
+	const imageURL = "https://p2.music.126.net/ZGffiDQZrGj5s_hnR1CNbg==/109951165566379710.jpg?param=500y500"
+	if !strings.Contains(body, imageURL) || !strings.Contains(body, `content="500"`) {
+		t.Fatalf("preview page did not expose the 500 image:\n%s", body)
 	}
 	client := &http.Client{Timeout: 15 * time.Second}
 	imageResponse, err := client.Get(imageURL)

@@ -60,7 +60,7 @@ func neteaseArtwork(raw string, allowPreview bool) (*url.URL, bool) {
 
 // CoverURL accepts only HTTPS cover URLs on the NetEase image CDN.
 func CoverURL(raw string) string {
-	u, ok := neteaseArtwork(raw, false)
+	u, ok := neteaseArtwork(raw, true)
 	if !ok {
 		return ""
 	}

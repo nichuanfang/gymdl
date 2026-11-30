@@ -51,22 +51,6 @@ func TestAlbumCoverURLAcceptsPMIDVariantAndFallsBackSafely(t *testing.T) {
 	}
 }
 
-func TestPreviewCoverURLUsesAnActualQQCDNBucket(t *testing.T) {
-	const (
-		embedded = "https://y.gtimg.cn/music/photo_new/T002R500x500M000002ef2VB0Qfb30_2.jpg"
-		legacy   = "https://y.gtimg.cn/music/photo_new/T002R300x300M000002ef2VB0Qfb30_2.jpg"
-		want     = "https://y.gtimg.cn/music/photo_new/T002R300x300M000002ef2VB0Qfb30_2.jpg"
-	)
-	for _, raw := range []string{embedded, legacy} {
-		if got := PreviewCoverURL(raw); got != want {
-			t.Errorf("PreviewCoverURL(%q) = %q, want %q", raw, got, want)
-		}
-	}
-	if got := PreviewCoverURL("https://y.gtimg.cn/music/photo_new/T002R500x500M000../bad.jpg"); got != "" {
-		t.Fatalf("unsafe preview URL = %q", got)
-	}
-}
-
 func TestValidAlbumCoverID(t *testing.T) {
 	for _, value := range []string{"002ef2VB0Qfb30", "002ef2VB0Qfb30_2", "A9_123"} {
 		if !ValidAlbumCoverID(value) {

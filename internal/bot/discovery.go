@@ -942,13 +942,14 @@ func discoveryTrackPreviewURL(track discovery.Track, webAppURL string, compact b
 			return ""
 		}
 		idKey = "mid"
-		cover = qqmusic.PreviewCoverURL(track.CoverURL)
+		if id := qqmusic.AlbumCoverID(track.CoverURL); id != "" {
+			cover = qqmusic.AlbumCoverURL(id, "")
+		}
 	case "netease":
 		if !netease.ValidSongID(track.ID) {
 			return ""
 		}
-		idKey = "id"
-		cover = netease.PreviewCoverURL(track.CoverURL)
+		idKey, cover = "id", netease.CoverURL(track.CoverURL)
 	default:
 		return ""
 	}

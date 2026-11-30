@@ -88,7 +88,7 @@ func TestDiscoveryCardPreviewUsesNeteasePreviewPage(t *testing.T) {
 	parsed, err := url.Parse(preview)
 	if err != nil || parsed.Host != "webapp.example.com" || parsed.Path != "/api/discovery/music-preview" ||
 		parsed.Query().Get("platform") != "netease" || parsed.Query().Get("id") != "186016" ||
-		parsed.Query().Get("cover") != cover+"?param=320y320" || parsed.Query().Get("compact") != "1" {
+		parsed.Query().Get("cover") != cover+"?param=500y500" || parsed.Query().Get("compact") != "1" {
 		t.Fatalf("NetEase preview = %q", preview)
 	}
 	card.Tracks[0].ID = "186016 "
@@ -121,7 +121,7 @@ func TestDiscoveryCardPreviewAcceptsQQAlbumPMIDVariant(t *testing.T) {
 	}
 	query := parsed.Query()
 	for key, want := range map[string]string{
-		"platform": "qq", "mid": "001kG0Ys4JRmMa", "cover": "https://y.gtimg.cn/music/photo_new/T002R300x300M000002ef2VB0Qfb30_2.jpg", "title": "Get Up",
+		"platform": "qq", "mid": "001kG0Ys4JRmMa", "cover": "https://y.gtimg.cn/music/photo_new/T002R500x500M000002ef2VB0Qfb30_2.jpg", "title": "Get Up",
 		"artist": "阿肆", "album": "预谋邂逅", "duration": "200",
 	} {
 		if query.Get(key) != want {
@@ -130,7 +130,7 @@ func TestDiscoveryCardPreviewAcceptsQQAlbumPMIDVariant(t *testing.T) {
 	}
 	card.Tracks[0].CoverURL = strings.Replace(coverURL, "500x500", "300x300", 1)
 	legacy := discoveryCardPreviewURL(card, 0, "https://webapp.example.com")
-	if parsed, err := url.Parse(legacy); err != nil || parsed.Query().Get("cover") != "https://y.gtimg.cn/music/photo_new/T002R300x300M000002ef2VB0Qfb30_2.jpg" ||
+	if parsed, err := url.Parse(legacy); err != nil || parsed.Query().Get("cover") != "https://y.gtimg.cn/music/photo_new/T002R500x500M000002ef2VB0Qfb30_2.jpg" ||
 		parsed.Query().Get("mid") != "001kG0Ys4JRmMa" {
 		t.Fatalf("legacy QQ cover preview = %q", legacy)
 	}
