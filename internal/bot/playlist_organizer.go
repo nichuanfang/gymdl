@@ -1895,7 +1895,7 @@ func (app *BotApp) completePlaylistAssignment(token string) {
 		app.markPlaylistAssignmentAdded(token)
 	}
 	if err != nil {
-		app.failPlaylistAssignment(token, "❌ 歌单更新或核验失败。确认可安全重试，不会重复添加。", err)
+		app.failPlaylistAssignment(token, "❌ 写入失败，重试不会重复加入。", err)
 		return
 	}
 	assignment, ok = app.getPlaylistAssignment(token)
@@ -2052,7 +2052,7 @@ func (app *BotApp) playlistAssignmentSuggestion(assignment pendingPlaylistAssign
 			return "AI 限流中，直接选即可"
 		}
 		if assignment.autoAssign {
-			return "⚠️ AI 这次没能给出歌单，请手动选一个"
+			return "⚠️ AI 没给出歌单，请直接选"
 		}
 		return "这次没有建议，直接选即可"
 	}
@@ -2060,7 +2060,7 @@ func (app *BotApp) playlistAssignmentSuggestion(assignment pendingPlaylistAssign
 		return ""
 	}
 	if assignment.autoAssign {
-		return "⚠️ AI 没匹配到合适歌单，请手动选一个"
+		return "⚠️ 没有匹配歌单，请直接选"
 	}
 	return "没有明显合适的，直接选即可"
 }
@@ -2194,9 +2194,9 @@ func formatPlaylistAssignment(assignment pendingPlaylistAssignment) string {
 	} else if assignment.autoAssign && !assignment.selectionComplete {
 		text.WriteString("\n\n")
 		if assignment.aiSuggestionUnavailable {
-			text.WriteString("⚠️ 自动整理已暂停：AI 这次没跑成（限流或出错）或被跳过，请手动选一个。")
+			text.WriteString("⚠️ 自动整理已暂停：AI 这次没跑成，请先选歌单。")
 		} else {
-			text.WriteString("⚠️ 自动整理已暂停：AI 没匹配到合适歌单，请手动选一个。")
+			text.WriteString("⚠️ 自动整理已暂停：AI 没匹配到合适歌单。")
 		}
 	}
 	if assignment.hiddenPlaylistCount > 0 {
@@ -2340,6 +2340,9 @@ func playlistAssignmentMarkup(assignment pendingPlaylistAssignment) *tb.ReplyMar
 // is only offered in the batch flow, where the next song is unknown.
 func playlistAssignmentAutoButton(markup *tb.ReplyMarkup, assignment pendingPlaylistAssignment) tb.Btn {
 	if assignment.autoAssign {
+		if playlistAssignmentNeedsManual(assignment) {
+			return markup.Data("✋ 后面改手动", playlistAssignmentCallbackUnique, "auto", assignment.token, "off")
+		}
 		return markup.Data("✋ 改为手动确认", playlistAssignmentCallbackUnique, "auto", assignment.token, "off")
 	}
 	return markup.Data("⚡ 自动整理剩余歌曲", playlistAssignmentCallbackUnique, "auto", assignment.token, "on")

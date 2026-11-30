@@ -1046,7 +1046,8 @@ func discoveryLinkPreview(previewURL string) map[string]any {
 	if previewURL == "" {
 		return map[string]any{"is_disabled": true}
 	}
-	return map[string]any{"url": previewURL, "prefer_small_media": true}
+	// Leave the media size unset so Telegram renders the normal card preview.
+	return map[string]any{"url": previewURL}
 }
 
 func editDiscoveryText(bot tb.API, message tb.Editable, text string, markup *tb.ReplyMarkup, html bool, previewURL string) error {

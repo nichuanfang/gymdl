@@ -43,13 +43,14 @@ func maintTestBot(t *testing.T) (*tb.Bot, <-chan maintCall) {
 				URL      string `json:"url"`
 				Disabled bool   `json:"is_disabled"`
 				Small    bool   `json:"prefer_small_media"`
+				Large    bool   `json:"prefer_large_media"`
 			} `json:"link_preview_options"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 			t.Errorf("decode Telegram request: %v", err)
 		}
 		method := filepath.Base(r.URL.Path)
-		calls <- maintCall{method: method, messageID: payload.MessageID, text: payload.Text, markup: payload.Markup, parseMode: payload.ParseMode, previewURL: payload.Preview.URL, previewSmall: payload.Preview.Small, previewOff: payload.Preview.Disabled}
+		calls <- maintCall{method: method, messageID: payload.MessageID, text: payload.Text, markup: payload.Markup, parseMode: payload.ParseMode, previewURL: payload.Preview.URL, previewSmall: payload.Preview.Small || payload.Preview.Large, previewOff: payload.Preview.Disabled}
 		w.Header().Set("Content-Type", "application/json")
 		if method == "answerCallbackQuery" {
 			fmt.Fprint(w, `{"ok":true,"result":true}`)
@@ -244,8 +245,8 @@ func TestPlaylistAssignmentReSendKeepsSongAndProgress(t *testing.T) {
 		t.Fatal(err)
 	}
 	sent := maintWait(t, calls, "sendMessage", func(c maintCall) bool { return strings.Contains(c.text, "Song") })
-	if !strings.Contains(sent.previewURL, "/api/discovery/music-preview?") || !sent.previewSmall || sent.previewOff {
-		t.Fatalf("moved card preview = %q small=%v off=%v", sent.previewURL, sent.previewSmall, sent.previewOff)
+	if !strings.Contains(sent.previewURL, "/api/discovery/music-preview?") || sent.previewSmall || sent.previewOff {
+		t.Fatalf("moved card preview = %q forced=%v off=%v", sent.previewURL, sent.previewSmall, sent.previewOff)
 	}
 	maintWait(t, calls, "editMessageText", func(c maintCall) bool {
 		return c.messageID == "42" && strings.Contains(c.text, "已移到聊天底部")

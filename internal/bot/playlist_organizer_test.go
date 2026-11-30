@@ -1349,7 +1349,7 @@ func TestAutoAssignArchivesOnlyWhenTheClassifierNamesAPlaylist(t *testing.T) {
 	if !playlistAssignmentNeedsManual(missing) {
 		t.Fatal("an unmatched song must stop for a manual pick")
 	}
-	if got := formatPlaylistAssignment(missing); !strings.Contains(got, "AI 没匹配到合适歌单") || !strings.Contains(got, "夜行") {
+	if got := formatPlaylistAssignment(missing); !strings.Contains(got, "没匹配到合适歌单") || !strings.Contains(got, "夜行") {
 		t.Fatalf("manual fallback card = %q", got)
 	}
 
@@ -1403,9 +1403,17 @@ func TestAutoAssignToggleIsOfferedOnlyForTheBatchFlow(t *testing.T) {
 	if !ok || !updated.autoAssign {
 		t.Fatalf("auto mode was not enabled: %#v ok=%t", updated, ok)
 	}
-	markup := playlistAssignmentMarkup(updated)
-	if !buttonTexts(markup)["✋ 改为手动确认"] {
-		t.Fatal("auto mode should offer a way back")
+	// A paused card already asks for a playlist. The toggle only changes the
+	// songs after this one, so its label says that instead of repeating it.
+	paused := updated
+	paused.aiSuggestedPlaylists = nil
+	if !buttonTexts(playlistAssignmentMarkup(paused))["✋ 后面改手动"] {
+		t.Fatal("a paused auto card should say its toggle changes later songs")
+	}
+	running := updated
+	running.aiSuggestedPlaylists = []string{"华语"}
+	if !buttonTexts(playlistAssignmentMarkup(running))["✋ 改为手动确认"] {
+		t.Fatal("a running auto card should still offer a way back")
 	}
 	// 真实 token 是去掉连字符的 UUID，回调数据必须放进 Telegram 的 64 字节上限。
 	real := assignment

@@ -68,7 +68,8 @@ func TestAccompanimentInlineSelectionAndQueue(t *testing.T) {
 	}
 	defer queue.db.Close()
 	app := &BotApp{bot: bot, cfg: &config.Config{
-		Tidy: &config.TidyConfig{Mode: 1, DistDir: root},
+		Tidy:              &config.TidyConfig{Mode: 1, DistDir: root},
+		PlaylistOrganizer: &config.PlaylistOrganizerConfig{WebAppURL: "https://webapp.example.com"},
 		Telegram: &config.TelegramConfig{AllowedUsers: []string{"10", "11"},
 			Accompaniment: &config.AccompanimentConfig{Enable: true, APIKey: "test-key"}},
 	}}
@@ -167,6 +168,7 @@ func TestAccompanimentInlineSelectionAndQueue(t *testing.T) {
 	}
 	var results []struct {
 		ID, Title   string
+		ThumbURL    string         `json:"thumbnail_url"`
 		ReplyMarkup tb.ReplyMarkup `json:"reply_markup"`
 	}
 	if err := json.Unmarshal(query(user, "private", "伴奏 First Album"), &results); err != nil {
@@ -174,6 +176,19 @@ func TestAccompanimentInlineSelectionAndQueue(t *testing.T) {
 	}
 	if len(results) != 1 || results[0].Title != "First" {
 		t.Fatalf("filtered results: %+v", results)
+	}
+	if results[0].ThumbURL != "" {
+		t.Fatalf("a missing Navidrome path should leave the thumbnail empty: %q", results[0].ThumbURL)
+	}
+	app.accompaniment.mu.Lock()
+	app.accompaniment.libraryCovers = map[string]string{"Artist/Album/First.flac": "song-1"}
+	app.accompaniment.coversExpires = time.Now().Add(time.Minute)
+	app.accompaniment.mu.Unlock()
+	if err := json.Unmarshal(query(user, "private", "伴奏 First Album"), &results); err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || results[0].ThumbURL != "https://webapp.example.com/api/discovery/library-cover/song-1" {
+		t.Fatalf("resolved thumbnail: %+v", results)
 	}
 	choice := tb.Update{InlineResult: &tb.InlineResult{ResultID: results[0].ID, Sender: user, MessageID: "inline"}}
 	bot.ProcessUpdate(choice)

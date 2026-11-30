@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/nichuanfang/gymdl/internal/discovery"
 	"github.com/nichuanfang/gymdl/internal/gin/controller/web"
 	"github.com/nichuanfang/gymdl/internal/mvsep"
 	"github.com/nichuanfang/gymdl/processor"
@@ -37,11 +38,13 @@ type accompanimentState struct {
 	wake    chan struct{}
 	queueMu sync.Mutex
 
-	mu           sync.Mutex
-	index        []web.FileEntry
-	indexExpires time.Time
-	indexFlight  singleflight.Group
-	selections   map[string]accompanimentSelection
+	mu            sync.Mutex
+	index         []web.FileEntry
+	libraryCovers map[string]string
+	coversExpires time.Time
+	indexExpires  time.Time
+	indexFlight   singleflight.Group
+	selections    map[string]accompanimentSelection
 }
 
 type accompanimentSelection struct {
@@ -159,6 +162,7 @@ func (app *BotApp) HandleAccompanimentQuery(c tb.Context) error {
 		resp.Results = append(resp.Results, &tb.ArticleResult{Title: "曲库暂未就绪", Description: "稍后继续输入，或使用 /accompaniment 关键词",
 			ResultBase: tb.ResultBase{Content: &tb.InputTextMessageContent{Text: "曲库暂未就绪，请稍后重试。"}}})
 	}
+	covers := app.accompanimentCoverURLs()
 	for _, file := range files {
 		token := app.newAccompanimentSelection(c.Sender().ID, file, true)
 		markup := &tb.ReplyMarkup{}
@@ -168,12 +172,75 @@ func (app *BotApp) HandleAccompanimentQuery(c tb.Context) error {
 			ResultBase: tb.ResultBase{ID: token, ReplyMarkup: markup,
 				Content: &tb.InputTextMessageContent{Text: "已选择一首歌曲。请在机器人私聊确认提取。"}},
 			Title: title, Description: accompanimentDescription(file),
+			ThumbURL:   app.accompanimentCoverURL(file, covers),
+			ThumbWidth: 300, ThumbHeight: 300,
 		})
 	}
 	if more {
 		resp.NextOffset = strconv.Itoa(offset + accompanimentPageSize)
 	}
 	return c.Answer(resp)
+}
+
+// accompanimentCoverURLs resolves library file paths to Navidrome cover IDs.
+// A missing or ambiguous path simply omits the thumbnail.
+func (app *BotApp) accompanimentCoverURLs() map[string]string {
+	state := &app.accompaniment
+	state.mu.Lock()
+	covers, expires := state.libraryCovers, state.coversExpires
+	state.mu.Unlock()
+	if time.Now().Before(expires) {
+		return covers
+	}
+	if app.cfg == nil || app.cfg.PlaylistOrganizer == nil {
+		return covers
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	songs, err := discovery.ReadNavidromeSongRefs(ctx, app.cfg.PlaylistOrganizer, nil)
+	if err != nil {
+		state.mu.Lock()
+		state.coversExpires = time.Now().Add(30 * time.Second)
+		state.mu.Unlock()
+		return covers
+	}
+	byPath := make(map[string][]string, len(songs))
+	for _, song := range songs {
+		key := libraryCoverPath(song.Path)
+		if strings.TrimSpace(song.ID) == "" || key == "" {
+			continue
+		}
+		byPath[key] = append(byPath[key], song.ID)
+	}
+	resolved := make(map[string]string, len(songs))
+	for _, song := range songs {
+		key := libraryCoverPath(song.Path)
+		if len(byPath[key]) == 1 {
+			resolved[key] = song.ID
+		}
+	}
+	state.mu.Lock()
+	state.libraryCovers, state.coversExpires = resolved, time.Now().Add(3*time.Minute)
+	state.mu.Unlock()
+	return resolved
+}
+
+func libraryCoverPath(value string) string {
+	value = strings.ReplaceAll(strings.TrimSpace(value), "\\", "/")
+	return strings.TrimPrefix(value, "/")
+}
+
+func (app *BotApp) accompanimentCoverURL(file web.FileEntry, covers map[string]string) string {
+	if len(covers) == 0 || app.cfg == nil || app.cfg.PlaylistOrganizer == nil {
+		return ""
+	}
+	id := covers[libraryCoverPath(file.Path)]
+	base, err := playlistWebAppBaseURL(app.cfg.PlaylistOrganizer.WebAppURL)
+	if err != nil || id == "" {
+		return ""
+	}
+	base.Path = "/api/discovery/library-cover/" + id
+	return base.String()
 }
 
 func accompanimentTitle(file web.FileEntry) string {

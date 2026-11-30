@@ -99,9 +99,9 @@ func TestDiscoveryCardPreviewUsesNeteasePreviewPage(t *testing.T) {
 		t.Fatalf("empty preview options = %#v", got)
 	}
 	options := discoveryLinkPreview(preview)
-	if options["is_disabled"] == true || options["url"] != preview || options["prefer_small_media"] != true ||
+	if options["is_disabled"] == true || options["url"] != preview || options["prefer_small_media"] != nil ||
 		options["prefer_large_media"] != nil {
-		t.Fatalf("NetEase preview was disabled: %#v", options)
+		t.Fatalf("NetEase preview options = %#v", options)
 	}
 }
 
