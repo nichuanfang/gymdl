@@ -15,6 +15,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/nichuanfang/gymdl/internal/gin/controller/web"
 	"github.com/nichuanfang/gymdl/internal/mvsep"
+	"github.com/nichuanfang/gymdl/processor"
+	"github.com/nichuanfang/gymdl/processor/music"
+	"github.com/nichuanfang/gymdl/utils"
 	"golang.org/x/sync/singleflight"
 	tb "gopkg.in/telebot.v4"
 )
@@ -201,10 +204,16 @@ func (app *BotApp) newAccompanimentSelection(user int64, file web.FileEntry, inl
 
 func (app *BotApp) HandleAccompanimentCallback(c tb.Context) error {
 	args := c.Args()
-	if len(args) != 2 || c.Callback() == nil || c.Sender() == nil || !app.accompanimentEnabled() || app.accompaniment.queue == nil {
+	if len(args) < 2 || c.Callback() == nil || c.Sender() == nil || !app.accompanimentEnabled() || app.accompaniment.queue == nil {
 		return c.Respond(&tb.CallbackResponse{Text: "伴奏操作不可用", ShowAlert: true})
 	}
 	action, token := args[0], args[1]
+	if action == "ingest" {
+		return app.ingestAccompaniment(c, args)
+	}
+	if len(args) != 2 {
+		return c.Respond(&tb.CallbackResponse{Text: "按钮无效", ShowAlert: true})
+	}
 	user := c.Sender().ID
 	state := &app.accompaniment
 	state.mu.Lock()
@@ -321,4 +330,52 @@ func (app *BotApp) sendAccompanimentConfirmation(bot tb.API, selection accompani
 	confirmed.messageID = message.ID
 	state.selections[token] = confirmed
 	return nil
+}
+
+func (app *BotApp) ingestAccompaniment(c tb.Context, args []string) error {
+	if len(args) != 3 || c.Chat() == nil || c.Chat().Type != tb.ChatPrivate || c.Sender() == nil || c.Chat().ID != c.Sender().ID {
+		return c.Respond(&tb.CallbackResponse{Text: "请在机器人私聊操作伴奏", ShowAlert: true})
+	}
+	action, ok := app.getMusicAction(args[2])
+	if !ok || action.userID != c.Sender().ID || action.chatID != c.Chat().ID {
+		return c.Respond(&tb.CallbackResponse{Text: "伴奏操作已过期，请重新提取", ShowAlert: true})
+	}
+	if action.choice != "" || !sameMusicActionMessage(action.origin, c.Message()) {
+		return c.Respond(&tb.CallbackResponse{Text: "请使用伴奏完成消息中的按钮", ShowAlert: true})
+	}
+	_ = c.Respond(&tb.CallbackResponse{Text: "正在入库伴奏…"})
+	return app.ingestAccompanimentFile(c, args[2], action)
+}
+
+func (app *BotApp) ingestAccompanimentFile(c tb.Context, token string, action pendingMusicAction) error {
+	if action.localPath == "" {
+		return c.Edit("伴奏临时文件已删除，请重新提取。", &tb.ReplyMarkup{})
+	}
+	if !app.setMusicActionBusy(token, true) {
+		return c.Edit("伴奏已在入库，请稍候。", &tb.ReplyMarkup{})
+	}
+	defer app.setMusicActionBusy(token, false)
+
+	title := strings.TrimSpace(action.title)
+	artist := strings.TrimSpace(action.artist)
+	album := strings.TrimSpace(action.album)
+	if title == "" || artist == "" {
+		return c.Edit("伴奏缺少标题或艺人信息，无法入库。", &tb.ReplyMarkup{})
+	}
+	song := &music.SongInfo{
+		SongName: title, SongArtists: artist, SongAlbum: album,
+		FileExt: action.extension, MusicSize: action.size,
+		SourceURL: action.sourceURL, MusicPath: action.localPath,
+		Tidy: processor.DetermineTidyType(app.cfg),
+	}
+	dest, err := storeAccompanimentAudio(app.cfg, song, action.localPath)
+	if err != nil {
+		return c.Edit("伴奏入库失败："+utils.EscapeHTML(utils.TruncateString(err.Error(), 220)), &tb.ReplyMarkup{})
+	}
+	removeAccompanimentTempFile(action)
+	heading := "✅ <b>伴奏入库成功</b>"
+	text := heading + "\n\n🎵 <b>" + utils.EscapeHTML(utils.TruncateString(title, 80)) +
+		"</b>\n🎤 " + utils.EscapeHTML(utils.TruncateString(artist, 80)) +
+		"\n📁 " + utils.EscapeHTML(dest)
+	return c.Edit(text, &tb.ReplyMarkup{})
 }

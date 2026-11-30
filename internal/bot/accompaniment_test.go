@@ -20,6 +20,7 @@ import (
 	"github.com/nichuanfang/gymdl/core"
 	"github.com/nichuanfang/gymdl/internal/aichat"
 	"github.com/nichuanfang/gymdl/internal/gin/controller/web"
+	"github.com/nichuanfang/gymdl/processor/music"
 	"github.com/sashabaranov/go-openai"
 	tb "gopkg.in/telebot.v4"
 )
@@ -46,7 +47,8 @@ func TestAccompanimentInlineSelectionAndQueue(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	bot, err := tb.NewBot(tb.Settings{Offline: true, Synchronous: true, Token: "1:test", URL: server.URL})
+	bot, err := tb.NewBot(tb.Settings{Offline: true, Synchronous: true, Token: "1:test", URL: server.URL,
+		OnError: func(err error, _ tb.Context) { t.Errorf("Telegram handler error: %v", err) }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,6 +220,7 @@ func TestAccompanimentInlineSelectionAndQueue(t *testing.T) {
 }
 
 func TestAccompanimentResumesPollingWithoutResubmittingAndDeliversAudio(t *testing.T) {
+	t.Chdir(t.TempDir())
 	ctx := t.Context()
 	dbPath := filepath.Join(t.TempDir(), "queue.sqlite")
 	queue, err := openAccompanimentQueue(dbPath)
@@ -239,6 +242,9 @@ func TestAccompanimentResumesPollingWithoutResubmittingAndDeliversAudio(t *testi
 	if err := queue.change(ctx, job, "polling"); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(accompanimentTempRoot, 0755); err != nil {
+		t.Fatal(err)
+	}
 	if err := queue.db.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +257,8 @@ func TestAccompanimentResumesPollingWithoutResubmittingAndDeliversAudio(t *testi
 	if err != nil || mode != 2 || job.hash != "remote-hash" || job.state != "polling" {
 		t.Fatalf("reopened queue: %+v, mode=%d, %v", job, mode, err)
 	}
-	sent := make(chan string, 1)
+	sent := make(chan string, 2)
+	var actionCard map[string]string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/sendAudio") {
 			if err := r.ParseMultipartForm(1 << 20); err != nil {
@@ -268,6 +275,12 @@ func TestAccompanimentResumesPollingWithoutResubmittingAndDeliversAudio(t *testi
 			defer f.Close()
 			body, _ := io.ReadAll(f)
 			sent <- r.FormValue("chat_id") + ":" + string(body)
+		} else if strings.HasSuffix(r.URL.Path, "/sendMessage") {
+			var payload map[string]string
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+				t.Error(err)
+			}
+			actionCard = payload
 		}
 		fmt.Fprint(w, `{"ok":true,"result":{"message_id":43,"chat":{"id":10,"type":"private"}}}`)
 	}))
@@ -276,7 +289,10 @@ func TestAccompanimentResumesPollingWithoutResubmittingAndDeliversAudio(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := &BotApp{bot: bot}
+	app := &BotApp{bot: bot, cfg: &config.Config{
+		Tidy:     &config.TidyConfig{Mode: 1, DistDir: t.TempDir()},
+		Telegram: &config.TelegramConfig{Accompaniment: &config.AccompanimentConfig{Enable: true, APIKey: "test-key"}},
+	}}
 	app.accompaniment.queue = queue
 	client := &mockAccompaniment{t: t}
 	if err := app.extractQueuedAccompaniment(ctx, &job, mode, client); err != nil {
@@ -290,6 +306,27 @@ func TestAccompanimentResumesPollingWithoutResubmittingAndDeliversAudio(t *testi
 	default:
 		t.Fatal("no audio notification")
 	}
+	if actionCard == nil || !strings.Contains(actionCard["reply_markup"], "入库伴奏") ||
+		!strings.Contains(actionCard["reply_markup"], "播放") || !strings.Contains(actionCard["reply_markup"], "选择歌单") {
+		t.Fatalf("accompaniment action card = %#v", actionCard)
+	}
+	var keyboard tb.ReplyMarkup
+	if err := json.Unmarshal([]byte(actionCard["reply_markup"]), &keyboard); err != nil {
+		t.Fatal(err)
+	}
+	if len(keyboard.InlineKeyboard) < 2 || keyboard.InlineKeyboard[0][0].Text != "✅ 入库伴奏" {
+		t.Fatalf("accompaniment buttons = %#v", keyboard.InlineKeyboard)
+	}
+	token := strings.TrimPrefix(keyboard.InlineKeyboard[0][0].Data, "\f"+accompanimentEndpoint.Unique+"|ingest|")
+	action, ok := app.getMusicAction(token)
+	if !ok {
+		t.Fatalf("accompaniment action %q was not retained", token)
+	}
+	if _, err := os.Stat(action.localPath); err != nil || !strings.HasPrefix(filepath.Clean(action.localPath),
+		filepath.Clean(accompanimentTempRoot)+string(os.PathSeparator)) {
+		t.Fatalf("accompaniment staging file = %q, err=%v", action.localPath, err)
+	}
+	t.Cleanup(func() { removeAccompanimentTempFile(action) })
 	job, _, err = queue.next(ctx)
 	if err != nil || job.state != "delivering" {
 		t.Fatalf("pre-delivery state was not persisted: %+v, %v", job, err)
@@ -302,6 +339,57 @@ func TestAccompanimentResumesPollingWithoutResubmittingAndDeliversAudio(t *testi
 	}
 	if _, _, err := queue.next(ctx); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("finished job still in queue: %v", err)
+	}
+}
+
+func TestMusicActionPurgeRemovesExpiredAccompanimentStaging(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.MkdirAll(accompanimentTempRoot, 0755); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp(accompanimentTempRoot, "purge-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "accompaniment.mp3")
+	if err := os.WriteFile(file, []byte("instrumental"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	app := &BotApp{musicActions: map[string]pendingMusicAction{
+		"expired":   {localPath: file, expiresAt: time.Now().Add(-time.Minute)},
+		"unrelated": {localPath: filepath.Join(t.TempDir(), "library.mp3"), expiresAt: time.Now().Add(-time.Minute)},
+	}}
+	app.purgeMusicActionsLocked(time.Now())
+	if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expired accompaniment file still exists: %v", err)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expired accompaniment directory still exists: %v", err)
+	}
+}
+
+func TestAccompanimentStartupPurgesOnlyExpiredStaging(t *testing.T) {
+	root := t.TempDir()
+	expired := filepath.Join(root, "expired")
+	active := filepath.Join(root, "active")
+	for _, dir := range []string{expired, active} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "accompaniment.mp3"), []byte("instrumental"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := time.Now().Add(-musicActionTTL - time.Minute)
+	if err := os.Chtimes(expired, old, old); err != nil {
+		t.Fatal(err)
+	}
+	purgeAccompanimentStaging(root, time.Now().Add(-musicActionTTL))
+	if _, err := os.Stat(expired); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expired staging remains: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(active, "accompaniment.mp3")); err != nil {
+		t.Fatalf("active staging was removed: %v", err)
 	}
 }
 
@@ -385,5 +473,80 @@ func TestAccompanimentInvalidAINeverQueues(t *testing.T) {
 	}
 	if got := rankAccompanimentSongs(files, []accompanimentSongHint{{Title: "Different"}}); len(got) != 0 {
 		t.Fatalf("unmatched AI candidate returned a library file: %+v", got)
+	}
+}
+
+func TestStoreAccompanimentAudioCopiesWithoutMovingTelegramSource(t *testing.T) {
+	source := filepath.Join(t.TempDir(), "accompaniment.mp3")
+	if err := os.WriteFile(source, []byte("instrumental"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{Tidy: &config.TidyConfig{Mode: 1, DistDir: t.TempDir()}}
+	song := &music.SongInfo{
+		SongName: "Example (伴奏)", SongArtists: "Artist", SongAlbum: "Album",
+		FileExt: "mp3", MusicPath: source,
+	}
+	dest, err := storeAccompanimentAudio(cfg, song, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(dest) != "Artist - Example（伴奏）.mp3" {
+		t.Fatalf("stored accompaniment name = %q", filepath.Base(dest))
+	}
+	data, err := os.ReadFile(dest)
+	if err != nil || string(data) != "instrumental" {
+		t.Fatalf("stored accompaniment = %q, %v", data, err)
+	}
+	if _, err := os.Stat(source); err != nil {
+		t.Fatalf("source removed before delivery completed: %v", err)
+	}
+	if _, err := storeAccompanimentAudio(cfg, song, source); err == nil {
+		t.Fatal("an existing destination was overwritten")
+	}
+}
+
+func TestAccompanimentIngestCopiesTheActionFile(t *testing.T) {
+	source := filepath.Join(t.TempDir(), "accompaniment.mp3")
+	if err := os.WriteFile(source, []byte("instrumental"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	library := t.TempDir()
+	app := &BotApp{
+		cfg: &config.Config{
+			Tidy: &config.TidyConfig{Mode: 1, DistDir: library},
+			Telegram: &config.TelegramConfig{
+				Accompaniment: &config.AccompanimentConfig{Enable: true, APIKey: "test-key"},
+			},
+		},
+		musicActions: make(map[string]pendingMusicAction),
+	}
+	const token = "action123"
+	actionCard := &tb.Message{ID: 43, Sender: &tb.User{ID: 1}, Chat: &tb.Chat{ID: 10, Type: tb.ChatPrivate}}
+	user := &tb.User{ID: 10}
+	actionCard.Sender = user
+	app.storeMusicAction(token, pendingMusicAction{
+		userID: 10, chatID: 10, title: "伴奏示例", artist: "歌手", album: "专辑",
+		extension: "mp3", size: int64(len("instrumental")), storage: "LOCAL",
+		localPath: source, path: source, expiresAt: time.Now().Add(time.Minute),
+		origin: actionCard,
+	})
+	ctx := &discoveryCallbackContext{
+		sender: user, chat: actionCard.Chat,
+		callback: &tb.Callback{ID: "callback", Sender: user, Data: "ingest|" + token, Message: actionCard},
+		message:  actionCard,
+	}
+	action, ok := app.getMusicAction(token)
+	if !ok {
+		t.Fatal("missing action")
+	}
+	if err := app.ingestAccompanimentFile(ctx, token, action); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(ctx.edited, "伴奏入库成功") {
+		t.Fatalf("ingest response = %s", ctx.edited)
+	}
+	files, err := os.ReadDir(app.cfg.Tidy.DistDir)
+	if err != nil || len(files) != 1 {
+		t.Fatalf("library files = %+v, err=%v", files, err)
 	}
 }

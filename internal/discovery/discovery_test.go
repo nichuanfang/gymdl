@@ -728,6 +728,46 @@ func TestRediscoverPrefersALongMissedFavorite(t *testing.T) {
 	}
 }
 
+func TestRediscoverUsesOldestShownBeforeHistoryRank(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	newer := testTrack("newer", "最近推荐", "甲")
+	older := testTrack("older", "更早推荐", "乙")
+	unseen := testTrack("unseen", "从未推荐", "丙")
+	newer.Plays, older.Plays, unseen.Plays = 100, 1, 1
+	if err := store.Preference(ctx, 1, newer, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`UPDATE discovery_preferences SET shown=? WHERE user_id=1 AND identity=?`,
+		time.Now().Unix(), Identity(newer)); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if _, err := store.db.Exec(`INSERT INTO discovery_preferences(user_id,identity,shown,dismissed) VALUES(1,?,?,0)`, Identity(older), now.Add(-40*24*time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	provider := &countingProvider{}
+	provider.resolveOn = func(track Track, platform string) (Track, error) {
+		track.Platform = platform
+		track.Verified = true
+		return track, nil
+	}
+	service := Service{Store: store, Provider: provider, Library: stubLibrary{}, History: func(context.Context) ([]Track, error) {
+		return []Track{newer, older, unseen}, nil
+	}}
+	batch, err := service.Rediscover(ctx, 1, "netease", 1)
+	if err != nil || len(batch.Tracks) != 1 || batch.Tracks[0].ID != unseen.ID {
+		t.Fatalf("unseen track did not go first: %+v err=%v", batch, err)
+	}
+	if err := store.Preference(ctx, 1, unseen, false); err != nil {
+		t.Fatal(err)
+	}
+	batch, err = service.Rediscover(ctx, 1, "netease", 1)
+	if err != nil || len(batch.Tracks) != 1 || batch.Tracks[0].ID != older.ID {
+		t.Fatalf("oldest shown track did not go next: %+v err=%v", batch, err)
+	}
+}
+
 func TestRediscoverIgnoresInactiveFavorites(t *testing.T) {
 	store := testStore(t)
 	ctx := context.Background()

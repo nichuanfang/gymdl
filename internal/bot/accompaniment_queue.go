@@ -13,6 +13,8 @@ import (
 	"github.com/nichuanfang/gymdl/internal/gin/controller/web"
 	"github.com/nichuanfang/gymdl/internal/mvsep"
 	"github.com/nichuanfang/gymdl/internal/storage"
+	"github.com/nichuanfang/gymdl/processor"
+	"github.com/nichuanfang/gymdl/processor/music"
 	"github.com/nichuanfang/gymdl/utils"
 	tb "gopkg.in/telebot.v4"
 )
@@ -28,6 +30,8 @@ type accompanimentJob struct {
 	file            web.FileEntry
 	started         int64
 }
+
+const accompanimentTempRoot = "data/temp/accompaniment"
 
 func openAccompanimentQueue(path string) (*accompanimentQueue, error) {
 	db, err := storage.Open(path)
@@ -100,6 +104,11 @@ func (app *BotApp) initAccompaniment() {
 	if !app.accompanimentEnabled() {
 		return
 	}
+	if err := os.MkdirAll(accompanimentTempRoot, 0755); err != nil {
+		utils.WarnWithFormat("[Telegram] 伴奏暂存目录初始化失败")
+		return
+	}
+	purgeAccompanimentStaging(accompanimentTempRoot, time.Now().Add(-musicActionTTL))
 	queue, err := openAccompanimentQueue(storage.DefaultDatabasePath)
 	if err != nil {
 		utils.WarnWithFormat("[Telegram] 伴奏队列初始化失败")
@@ -107,6 +116,23 @@ func (app *BotApp) initAccompaniment() {
 	}
 	app.accompaniment.queue = queue
 	app.accompaniment.wake = make(chan struct{}, 1)
+}
+
+func purgeAccompanimentStaging(root string, cutoff time.Time) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		path := filepath.Join(root, entry.Name())
+		info, err := entry.Info()
+		if err == nil && info.ModTime().Before(cutoff) {
+			_ = os.RemoveAll(path)
+		}
+	}
 }
 
 func (app *BotApp) startAccompanimentWorker() {
@@ -207,13 +233,25 @@ func (app *BotApp) extractQueuedAccompaniment(ctx context.Context, job *accompan
 	if job.started == 0 {
 		job.started = time.Now().Unix()
 	}
-	workCtx, cancel := context.WithDeadline(ctx, time.Unix(job.started, 0).Add(45*time.Minute))
+	deadline := time.Unix(job.started, 0).Add(45 * time.Minute)
+	// A persisted start time may have passed while the worker was offline. Give
+	// a resumed job a fresh bounded window instead of branding it as an invalid
+	// source file immediately after restart.
+	if time.Now().After(deadline) {
+		deadline = time.Now().Add(45 * time.Minute)
+	}
+	workCtx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	dir, err := os.MkdirTemp("", "gymdl-accompaniment-")
+	dir, err := os.MkdirTemp(accompanimentTempRoot, "job-"+job.id+"-")
 	if err != nil {
 		return mvsep.ErrSource
 	}
-	defer os.RemoveAll(dir)
+	keepOutput := false
+	defer func() {
+		if !keepOutput {
+			_ = os.RemoveAll(dir)
+		}
+	}()
 	if job.hash == "" {
 		if app.cfg.Tidy == nil || app.cfg.Tidy.Mode != mode {
 			return mvsep.ErrSource
@@ -277,10 +315,55 @@ func (app *BotApp) extractQueuedAccompaniment(ctx context.Context, job *accompan
 	defer stop()
 	audio := &tb.Audio{File: tb.FromReader(audioFile), FileName: "accompaniment.mp3",
 		Title: accompanimentTitle(job.file) + "（伴奏）", Performer: job.file.Artist}
-	if _, err := app.bot.Send(tb.ChatID(job.user), audio); err != nil {
+	_, err = app.bot.Send(tb.ChatID(job.user), audio)
+	if err != nil {
 		return errAccompanimentDeliveryUncertain
 	}
+	keepOutput = true
+	app.notifyAccompanimentReady(*job, output)
 	return nil
+}
+
+func (app *BotApp) notifyAccompanimentReady(job accompanimentJob, localPath string) {
+	if app.cfg == nil || app.cfg.Tidy == nil || app.cfg.Telegram == nil || app.bot == nil {
+		return
+	}
+	song := &music.SongInfo{
+		SongName:    accompanimentTitle(job.file) + "（伴奏）",
+		SongArtists: job.file.Artist,
+		SongAlbum:   job.file.Album,
+		FileExt:     "mp3",
+		MusicSize:   accompanimentFileSize(localPath),
+		SourceURL:   job.file.Path,
+		MusicPath:   localPath,
+		Tidy:        processor.DetermineTidyType(app.cfg),
+	}
+	token, markup := app.accompanimentActionMarkup(song, job.file.Path)
+	if token == "" || markup == nil {
+		return
+	}
+	text := "🎼 <b>" + utils.EscapeHTML(utils.TruncateString(accompanimentTitle(job.file), 80)) +
+		"（伴奏）已提取</b>\n\n🎵 可直接播放上方音频，也可以删除临时文件或入库到曲库。"
+	message, err := app.bot.Send(tb.ChatID(job.user), text, tb.ModeHTML, markup)
+	if err != nil {
+		utils.WarnWithFormat("[Telegram] 伴奏操作卡发送失败")
+		return
+	}
+	action, _ := app.getMusicAction(token)
+	action.userID, action.chatID = job.user, job.user
+	action.origin = message
+	action.markup = cloneMusicActionMarkup(markup)
+	action.localPath = localPath
+	app.storeMusicAction(token, action)
+	app.setMusicActionMessages([]string{token}, message, markup, job.user, job.user)
+}
+
+func accompanimentFileSize(path string) int64 {
+	info, err := os.Stat(path)
+	if err != nil {
+		return 0
+	}
+	return info.Size()
 }
 
 func waitAccompaniment(ctx context.Context, client accompanimentService, hash string) (string, error) {

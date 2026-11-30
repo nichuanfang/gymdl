@@ -27,6 +27,7 @@ type pendingMusicAction struct {
 	userID        int64
 	chatID        int64
 	path          string
+	localPath     string
 	title         string
 	artist        string
 	album         string
@@ -47,6 +48,20 @@ type pendingMusicAction struct {
 }
 
 func (app *BotApp) musicActionMarkup(song *music.SongInfo, sourceURL string) (string, *tb.ReplyMarkup) {
+	return app.musicActionMarkupWithLabel(song, sourceURL, false)
+}
+
+func (app *BotApp) accompanimentActionMarkup(song *music.SongInfo, sourceURL string) (string, *tb.ReplyMarkup) {
+	token, markup := app.musicActionMarkupWithLabel(song, sourceURL, true)
+	if markup == nil || len(markup.InlineKeyboard) == 0 {
+		return token, markup
+	}
+	ingest := markup.Data("✅ 入库伴奏", accompanimentEndpoint.Unique, "ingest", token)
+	markup.InlineKeyboard = append([][]tb.InlineButton{{{Text: ingest.Text, Unique: accompanimentEndpoint.Unique, Data: ingest.Data}}}, markup.InlineKeyboard...)
+	return token, markup
+}
+
+func (app *BotApp) musicActionMarkupWithLabel(song *music.SongInfo, sourceURL string, accompaniment bool) (string, *tb.ReplyMarkup) {
 	if song == nil || song.MusicPath == "" {
 		return "", nil
 	}
@@ -61,6 +76,7 @@ func (app *BotApp) musicActionMarkup(song *music.SongInfo, sourceURL string) (st
 	}
 	action := pendingMusicAction{
 		path:      song.MusicPath,
+		localPath: song.MusicPath,
 		title:     song.SongName,
 		artist:    song.SongArtists,
 		album:     song.SongAlbum,
@@ -76,7 +92,11 @@ func (app *BotApp) musicActionMarkup(song *music.SongInfo, sourceURL string) (st
 	markup := &tb.ReplyMarkup{}
 	play := markup.Data("▶️ 播放", musicActionCallbackUnique, "play", token)
 	remove := markup.Data("🗑 删除", musicActionCallbackUnique, "delete", token)
-	tidy := markup.Data("整理", musicActionCallbackUnique, "tidy", token)
+	tidyLabel := "整理"
+	if accompaniment {
+		tidyLabel = "选择歌单"
+	}
+	tidy := markup.Data(tidyLabel, musicActionCallbackUnique, "tidy", token)
 	sources := markup.Data("其他音源", musicActionCallbackUnique, "sources", token)
 	markup.Inline(markup.Row(play, remove, tidy, sources))
 	return token, markup
@@ -122,8 +142,21 @@ func (app *BotApp) purgeMusicActionsLocked(now time.Time) {
 	for token, action := range app.musicActions {
 		if now.After(action.expiresAt) {
 			delete(app.musicActions, token)
+			removeAccompanimentTempFile(action)
 		}
 	}
+}
+
+func removeAccompanimentTempFile(action pendingMusicAction) {
+	if action.localPath == "" || !strings.HasPrefix(filepath.Clean(action.localPath), filepath.Clean(accompanimentTempRoot)+string(os.PathSeparator)) {
+		return
+	}
+	_ = os.Remove(action.localPath)
+	dir := filepath.Dir(action.localPath)
+	if !strings.HasPrefix(filepath.Clean(dir), filepath.Clean(accompanimentTempRoot)+string(os.PathSeparator)) {
+		return
+	}
+	_ = os.Remove(dir)
 }
 
 func cloneMusicActionMarkup(markup *tb.ReplyMarkup) *tb.ReplyMarkup {

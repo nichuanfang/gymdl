@@ -149,6 +149,7 @@ func TestAudioCheckTelegramCommandAndReview(t *testing.T) {
 	}
 	button(first, "▶️ 试听")
 	button(first, "其他音源")
+	button(first, "🗑 加入回收站")
 	normal := button(first, "标记正常")
 	click(normal, &tb.User{ID: 8}, 42)
 	if got := next("answerCallbackQuery"); !strings.Contains(got.text, "已过期") {
@@ -224,6 +225,156 @@ func TestAudioCheckCardsUseOneContinueActionAndFocusedReviewControls(t *testing.
 	if got := markup.InlineKeyboard[len(markup.InlineKeyboard)-1][0].Text; got != "继续体检" {
 		t.Errorf("stopped full scan button = %q", got)
 	}
+}
+
+func TestAudioCheckFindingOffersTrashConfirmation(t *testing.T) {
+	session := audioCheckSession{
+		token: "scan-token",
+		report: audioCheckReport{
+			total: 1, checked: 1,
+			findings: []audioCheckFinding{{
+				file: web.FileEntry{Name: "Artist - Song.aac", Artist: "Artist"},
+				Result: audioquality.Result{
+					Title: "Song", Artist: "Artist", Codec: "aac", Bitrate: 96,
+				},
+			}},
+		},
+	}
+	_, markup := formatAudioCheckCard(session)
+	trash := findAudioCheckButton(markup, "🗑 加入回收站")
+	if trash == nil || !strings.HasSuffix(trash.Data, "trash|scan-token") {
+		t.Fatalf("finding card trash button = %#v", markup.InlineKeyboard)
+	}
+
+	session.confirmTrash = "source"
+	text, markup := formatAudioCheckCard(session)
+	if !strings.Contains(text, "加入 Navidrome 回收站歌单") {
+		t.Fatalf("missing trash confirmation: %s", text)
+	}
+	if findAudioCheckButton(markup, "确认加入回收站") == nil || findAudioCheckButton(markup, "返回") == nil {
+		t.Fatalf("trash confirmation controls = %#v", markup.InlineKeyboard)
+	}
+	if findAudioCheckButton(markup, "▶️ 试听") != nil {
+		t.Fatal("trash confirmation kept the playback action")
+	}
+}
+
+func TestAudioCheckTrashActionOpensConfirmation(t *testing.T) {
+	t.Chdir(t.TempDir())
+	api, calls := checkTestBot(t)
+	app := checkTestApp(t, api)
+	message := &tb.Message{ID: 42, Chat: &tb.Chat{ID: 7, Type: tb.ChatPrivate}, Sender: &tb.User{ID: 7}}
+	session := audioCheckSession{
+		token: "scan-token", expires: time.Now().Add(time.Minute), owner: 7, message: message,
+		report: audioCheckReport{
+			total: 1, checked: 1,
+			findings: []audioCheckFinding{{
+				file: web.FileEntry{Path: "Artist/Song.flac", Name: "Song.flac"},
+				Result: audioquality.Result{
+					Title: "Song", Artist: "Artist", Codec: "aac", Bitrate: 96,
+				},
+			}},
+		},
+	}
+	app.audioCheckSessions = map[int64]audioCheckSession{7: session}
+	api.Handle(&audioCheckEndpoint, app.HandleAudioCheckCallback)
+	update := tb.Update{Callback: &tb.Callback{
+		ID: "callback", Data: "\faudio_check|trash|" + session.token,
+		Sender: &tb.User{ID: 7}, Message: message,
+	}}
+	callback := &audioCheckCallbackTestContext{
+		Context: app.bot.NewContext(update), args: []string{"trash", session.token},
+		sender: &tb.User{ID: 7}, chat: message.Chat, message: message,
+	}
+	if err := app.HandleAudioCheckCallback(callback); err != nil {
+		t.Fatal(err)
+	}
+	app.audioCheckMu.Lock()
+	current := app.audioCheckSessions[7]
+	app.audioCheckMu.Unlock()
+	if current.confirmTrash != "source" {
+		t.Fatalf("trash action did not open confirmation: %+v", current)
+	}
+	_ = checkWait(t, calls, "editMessageText", func(call checkCall) bool {
+		return strings.Contains(call.markup, "确认加入回收站")
+	})
+}
+
+func TestTrashAudioCheckCopyAddsAndVerifiesTheSong(t *testing.T) {
+	songID := "song-1"
+	added := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/auth/login":
+			writeJSON(t, w, map[string]string{"token": "nav-token"})
+		case "/api/song":
+			if r.URL.Query().Get("path") != "Artist/Album/Song.mp3" {
+				t.Errorf("Navidrome path = %q", r.URL.Query().Get("path"))
+			}
+			writeJSON(t, w, []map[string]any{{"id": songID, "path": "Artist/Album/Song.mp3"}})
+		case "/api/StartActionAndWait":
+			var request oliveTinActionRequest
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+				t.Fatal(err)
+			}
+			switch request.ActionID {
+			case "playlist_tracks":
+				ids := "[]"
+				paths := "[]"
+				count := 0
+				if added {
+					ids = `["song-1"]`
+					paths = `["Artist/Album/Song.mp3"]`
+					count = 1
+				}
+				stdout := fmt.Sprintf(`[{"playlist_name":"回收站","track_ids":%s,"file_paths":%s,"track_count":%d}]`, ids, paths, count)
+				writeJSON(t, w, map[string]any{"logEntry": map[string]any{"exitCode": 0, "stdout": stdout}})
+			case "playlists_without_track":
+				stdout := `[{"playlist_id":"trash-1","playlist_name":"回收站"}]`
+				if added {
+					stdout = "[]"
+				}
+				writeJSON(t, w, map[string]any{"logEntry": map[string]any{"exitCode": 0, "stdout": stdout}})
+			default:
+				t.Errorf("unexpected OliveTin action %q", request.ActionID)
+				w.WriteHeader(http.StatusBadRequest)
+			}
+		case "/api/playlist/trash-1/tracks":
+			added = true
+			writeJSON(t, w, map[string]int{"added": 1})
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	defer server.Close()
+	cfg := &config.Config{PlaylistOrganizer: &config.PlaylistOrganizerConfig{
+		OliveTinURL:       server.URL,
+		NavidromeURL:      server.URL,
+		NavidromeUsername: "nav-user",
+		NavidromePassword: "nav-pass",
+	}}
+	file := web.FileEntry{Path: "Artist/Album/Song.mp3"}
+	if err := trashAudioCheckCopy(t.Context(), cfg, file, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !added {
+		t.Fatal("song was not added to the recycle bin playlist")
+	}
+}
+
+func findAudioCheckButton(markup *tb.ReplyMarkup, label string) *tb.InlineButton {
+	if markup == nil {
+		return nil
+	}
+	for row := range markup.InlineKeyboard {
+		for index := range markup.InlineKeyboard[row] {
+			if markup.InlineKeyboard[row][index].Text == label {
+				return &markup.InlineKeyboard[row][index]
+			}
+		}
+	}
+	return nil
 }
 
 type audioCheckCallbackTestContext struct {

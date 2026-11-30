@@ -45,6 +45,21 @@ func CoverURL(raw string) string {
 	return u.String()
 }
 
+// PreviewCoverURL validates an embedded-cover URL and requests the smaller
+// Telegram preview size directly from the NetEase CDN.
+func PreviewCoverURL(raw string) string {
+	cover := CoverURL(raw)
+	if cover == "" {
+		return ""
+	}
+	u, err := url.Parse(cover)
+	if err != nil {
+		return ""
+	}
+	u.RawQuery = "param=" + strconv.Itoa(musiccover.PreviewSize) + "y" + strconv.Itoa(musiccover.PreviewSize)
+	return u.String()
+}
+
 func ValidSongID(id string) bool {
 	n, err := strconv.ParseUint(id, 10, 64)
 	return err == nil && n > 0 && strconv.FormatUint(n, 10) == id

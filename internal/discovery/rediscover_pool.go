@@ -103,12 +103,31 @@ func (s *Service) RediscoverBuffered(ctx context.Context, user int64, platform s
 		return RediscoverBatch{}, err
 	}
 	key := rediscoverPoolKey{user: user, platform: platform}
-	exclusions, err := s.Store.exclusions(ctx, user, true)
+	exclusions, shownAt, err := s.Store.exclusionsWithShown(ctx, user, true, false)
 	if err != nil {
 		return RediscoverBatch{}, err
 	}
-	state := newRecommendPick(exclusions)
+	// Stock prepared under the previous policy must not bypass hard display
+	// exclusions. The queue itself may contain older candidates while the
+	// current request still orders all fresh results by shown time.
+	hardExclusions, err := s.Store.exclusions(ctx, user, true)
+	if err != nil {
+		return RediscoverBatch{}, err
+	}
+	state := newRecommendPickWithShown(exclusions, shownAt)
 	for _, candidate := range s.rediscoverPool.snapshot(key) {
+		// Rediscover refresh ordering changes, but buffered candidates must
+		// still honor the normal 30-day display exclusion.
+		if sourceIdentity := Identity(candidate.source); hardExclusions[sourceIdentity] == ExcludedShown {
+			state.markDistinct(state.excludedShown, candidate.source)
+			s.rediscoverPool.remove(key, candidate)
+			continue
+		}
+		if trackIdentity := Identity(candidate.track); hardExclusions[trackIdentity] == ExcludedShown {
+			state.markDistinct(state.excludedShown, candidate.track)
+			s.rediscoverPool.remove(key, candidate)
+			continue
+		}
 		eligible, err := s.checkBufferedRediscover(ctx, state, user, candidate.rediscoverCandidate)
 		if err != nil {
 			return RediscoverBatch{}, err
@@ -223,11 +242,11 @@ func (s *Service) refillRediscover(ctx context.Context, request rediscoverRefill
 	}
 	query, cancel := context.WithTimeout(ctx, rediscoverRefillTimeout)
 	defer cancel()
-	exclusions, err := s.Store.exclusions(query, key.user, true)
+	exclusions, shownAt, err := s.Store.exclusionsWithShown(query, key.user, true, false)
 	if err != nil {
 		return
 	}
-	state := newRecommendPick(exclusions)
+	state := newRecommendPickWithShown(exclusions, shownAt)
 	// Avoid preparing the current card or duplicating the unconsumed stock,
 	// even when the current platform credits differ from historical metadata.
 	state.picks = append(state.picks, rediscoverCandidate{track: request.shown})

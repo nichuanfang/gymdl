@@ -487,7 +487,7 @@ func (app *BotApp) HandleAudioCheckCallback(c tb.Context) error {
 		}
 		_ = c.Respond()
 		return app.startAudioCheck(c, &session)
-	case "play", "sources", "normal", "skip", "play_other", "keep", "trash_a", "trash_b", "confirm", "back":
+	case "play", "sources", "normal", "skip", "play_other", "keep", "trash", "trash_a", "trash_b", "confirm", "back":
 		if !hasFinding {
 			return c.Respond(&tb.CallbackResponse{Text: "当前没有待处理歌曲。"})
 		}
@@ -499,6 +499,10 @@ func (app *BotApp) HandleAudioCheckCallback(c tb.Context) error {
 		return app.handleAudioCheckDuplicate(c, session, finding, action)
 	}
 	switch action {
+	case "trash":
+		session.confirmTrash = "source"
+		_ = c.Respond()
+		return app.presentAudioCheck(c.Bot(), session)
 	case "skip":
 		_ = c.Respond(&tb.CallbackResponse{Text: "已跳过，继续检查"})
 		session.notice = ""
@@ -714,7 +718,8 @@ func formatAudioCheckCard(session audioCheckSession) (string, *tb.ReplyMarkup) {
 			rows = append(rows, markup.Row(button("确认加入回收站", "confirm"), button("返回", "back")))
 		} else {
 			rows = append(rows, markup.Row(button("▶️ 试听", "play"), button("其他音源", "sources")),
-				markup.Row(button("跳过并继续", "skip"), button("标记正常", "normal")))
+				markup.Row(button("🗑 加入回收站", "trash"), button("跳过并继续", "skip")),
+				markup.Row(button("标记正常", "normal")))
 		}
 	}
 	if report.total > 0 || session.notice == "" {

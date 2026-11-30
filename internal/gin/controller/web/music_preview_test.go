@@ -17,7 +17,7 @@ func TestHandleQQMusicPreviewRendersTelegramMetadataAndSafeAppLink(t *testing.T)
 
 	router := gin.New()
 	router.GET("/api/discovery/music-preview", HandleMusicPreview)
-	request := httptest.NewRequest(http.MethodGet, "/api/discovery/music-preview?mid=001kG0Ys4JRmMa&cover=002ef2VB0Qfb30_2&title=Get+Up&artist=%E9%98%BF%E8%82%86&album=%E9%A2%84%E8%B0%8B%E9%82%82%E9%80%85&duration=200&compact=1", nil)
+	request := httptest.NewRequest(http.MethodGet, "/api/discovery/music-preview?mid=001kG0Ys4JRmMa&cover="+url.QueryEscape("https://y.gtimg.cn/music/photo_new/T002R500x500M000002ef2VB0Qfb30_2.jpg")+"&title=Get+Up&artist=%E9%98%BF%E8%82%86&album=%E9%A2%84%E8%B0%8B%E9%82%82%E9%80%85&duration=200&compact=1", nil)
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
 
@@ -31,9 +31,9 @@ func TestHandleQQMusicPreviewRendersTelegramMetadataAndSafeAppLink(t *testing.T)
 	for _, want := range []string{
 		`<meta property="og:title" content="Get Up">`,
 		`<meta property="og:description" content="">`,
-		`https://y.gtimg.cn/music/photo_new/T002R500x500M000002ef2VB0Qfb30_2.jpg`,
-		`<meta property="og:image:width" content="500">`,
-		`<meta property="og:image:height" content="500">`,
+		`https://y.gtimg.cn/music/photo_new/T002R300x300M000002ef2VB0Qfb30_2.jpg`,
+		`<meta property="og:image:width" content="300">`,
+		`<meta property="og:image:height" content="300">`,
 		`https://music.qq.com/unilink/download.html?scheme=qqmusic%3A%2F%2F`,
 		`https://y.qq.com/n/ryqq/songDetail/001kG0Ys4JRmMa`,
 	} {
@@ -82,9 +82,9 @@ func TestHandleNeteaseMusicPreview(t *testing.T) {
 	for _, want := range []string{
 		`<meta property="og:site_name" content="网易云音乐">`,
 		`<meta property="og:description" content="">`,
-		cover + "?param=500y500",
-		`<meta property="og:image:width" content="500">`,
-		`<meta property="og:image:height" content="500">`,
+		cover + "?param=320y320",
+		`<meta property="og:image:width" content="320">`,
+		`<meta property="og:image:height" content="320">`,
 		`https://m.music.163.com/m/applink/?scheme=orpheus%3A%2F%2Fsong%2F186016`,
 		`https://music.163.com/song?id=186016`,
 	} {

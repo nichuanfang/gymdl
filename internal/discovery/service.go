@@ -405,7 +405,15 @@ func (s *Service) Rediscover(ctx context.Context, user int64, platform string, l
 	if err := validateRediscoverRequest(platform, limit); err != nil {
 		return RediscoverBatch{}, err
 	}
-	return s.recommend(ctx, user, platform, limit)
+	return s.recommendRediscover(ctx, user, platform, limit)
+}
+
+func (s *Service) recommendRediscover(ctx context.Context, user int64, platform string, limit int) (RediscoverBatch, error) {
+	exclusions, shownAt, err := s.Store.exclusionsWithShown(ctx, user, false, false)
+	if err != nil {
+		return RediscoverBatch{}, err
+	}
+	return s.searchRediscover(ctx, user, platform, limit, newRecommendPickWithShown(exclusions, shownAt))
 }
 
 func validateRediscoverRequest(platform string, limit int) error {
@@ -578,6 +586,10 @@ func (s *Service) rankRediscover(ctx context.Context, user int64, platform strin
 	}
 	sort.Slice(ranked, func(i, j int) bool {
 		a, b := ranked[i], ranked[j]
+		aShown, bShown := state.shownAt[Identity(a)], state.shownAt[Identity(b)]
+		if aShown != bShown {
+			return aShown < bShown
+		}
 		if a.Favorite != b.Favorite {
 			return a.Favorite
 		}
@@ -677,6 +689,7 @@ func resolveAttemptBudget(want int) int {
 
 type recommendPick struct {
 	exclusions        map[string]string
+	shownAt           map[string]int64
 	picks             []rediscoverCandidate
 	artists           map[string]int
 	skipped           map[string]struct{}
@@ -694,6 +707,7 @@ type recommendPick struct {
 func newRecommendPick(exclusions map[string]string) *recommendPick {
 	return &recommendPick{
 		exclusions:        exclusions,
+		shownAt:           map[string]int64{},
 		artists:           map[string]int{},
 		skipped:           map[string]struct{}{},
 		unconfirmed:       map[string]struct{}{},
@@ -706,6 +720,14 @@ func newRecommendPick(exclusions map[string]string) *recommendPick {
 		excludedOther:     map[string]struct{}{},
 		unavailable:       map[string]struct{}{},
 	}
+}
+
+func newRecommendPickWithShown(exclusions map[string]string, shownAt map[string]int64) *recommendPick {
+	state := newRecommendPick(exclusions)
+	if shownAt != nil {
+		state.shownAt = shownAt
+	}
+	return state
 }
 
 func (s *Service) pickTracks(ctx context.Context, state *recommendPick, ranked []Track, want int, platform string, budget int) error {

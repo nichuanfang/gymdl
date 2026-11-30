@@ -342,30 +342,42 @@ func (s *Store) Exclusions(ctx context.Context, user int64) (map[string]string, 
 }
 
 func (s *Store) exclusions(ctx context.Context, user int64, hidePending bool) (map[string]string, error) {
+	exclusions, _, err := s.exclusionsWithShown(ctx, user, hidePending, true)
+	return exclusions, err
+}
+
+// exclusionsWithShown returns the same hard exclusions used by recommendations
+// and the last time each identity was shown. Exposure is ordering metadata:
+// unseen tracks go first, then least recently shown tracks.
+func (s *Store) exclusionsWithShown(ctx context.Context, user int64, hidePending, includeShown bool) (map[string]string, map[string]int64, error) {
 	out := map[string]string{}
+	shownAt := map[string]int64{}
+	cutoff := time.Now().Add(-30 * 24 * time.Hour).Unix()
 	rows, err := s.db.QueryContext(ctx, `SELECT identity,dismissed,shown FROM discovery_preferences WHERE user_id=?`, user)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	cutoff := time.Now().Add(-30 * 24 * time.Hour).Unix()
 	for rows.Next() {
 		var identity string
 		var dismissed bool
 		var shown int64
 		if err = rows.Scan(&identity, &dismissed, &shown); err != nil {
 			rows.Close()
-			return nil, err
+			return nil, nil, err
+		}
+		if shown > 0 {
+			shownAt[identity] = shown
 		}
 		switch {
 		case dismissed:
 			out[identity] = ExcludedDismissed
-		case shown > cutoff:
+		case includeShown && shown > cutoff:
 			out[identity] = ExcludedShown
 		}
 	}
 	if err = rows.Err(); err != nil {
 		rows.Close()
-		return nil, err
+		return nil, nil, err
 	}
 	rows.Close()
 	// Live previews can still show songs after a NAS outage. The bot's
@@ -374,13 +386,13 @@ func (s *Store) exclusions(ctx context.Context, user int64, hidePending bool) (m
 	jobs, err := s.db.QueryContext(ctx, `SELECT identity,state FROM discovery_jobs WHERE user_id=? AND
 		(state IN ('queued','running','completed','owned','ignored') OR (? AND state IN ('pending_upload','needs_confirmation')))`, user, hidePending)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer jobs.Close()
 	for jobs.Next() {
 		var identity, state string
 		if err = jobs.Scan(&identity, &state); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		reason := ExcludedQueued
 		switch state {
@@ -395,7 +407,10 @@ func (s *Store) exclusions(ctx context.Context, user int64, hidePending bool) (m
 			out[identity] = reason
 		}
 	}
-	return out, jobs.Err()
+	if err := jobs.Err(); err != nil {
+		return nil, nil, err
+	}
+	return out, shownAt, nil
 }
 
 func (s *Store) Excluded(ctx context.Context, user int64) (map[string]bool, error) {

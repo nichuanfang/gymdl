@@ -941,12 +941,14 @@ func discoveryTrackPreviewURL(track discovery.Track, webAppURL string, compact b
 		if !qqmusic.ValidSongMID(track.ID) {
 			return ""
 		}
-		idKey, cover = "mid", qqmusic.AlbumCoverID(track.CoverURL)
+		idKey = "mid"
+		cover = qqmusic.PreviewCoverURL(track.CoverURL)
 	case "netease":
 		if !netease.ValidSongID(track.ID) {
 			return ""
 		}
-		idKey, cover = "id", netease.CoverURL(track.CoverURL)
+		idKey = "id"
+		cover = netease.PreviewCoverURL(track.CoverURL)
 	default:
 		return ""
 	}
@@ -1044,7 +1046,7 @@ func discoveryLinkPreview(previewURL string) map[string]any {
 	if previewURL == "" {
 		return map[string]any{"is_disabled": true}
 	}
-	return map[string]any{"url": previewURL, "prefer_large_media": true}
+	return map[string]any{"url": previewURL, "prefer_small_media": true}
 }
 
 func editDiscoveryText(bot tb.API, message tb.Editable, text string, markup *tb.ReplyMarkup, html bool, previewURL string) error {
