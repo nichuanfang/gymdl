@@ -26,6 +26,7 @@ func SetupWebRoutesWithTaskManager(rg *gin.RouterGroup, c *config.Config, tm *ta
 	rg.POST("/playlist-assignment/:token", web.HandlePlaylistAssignmentWebAppSelection)
 	rg.GET("/playlist-assignment/music-link", web.HandleQQMusicLink)
 	rg.GET("/discovery/music-preview", web.HandleMusicPreview)
+	rg.GET("/discovery/library-cover/:id", web.HandleLibraryCover)
 
 	group := rg.Group("/web")
 	authSecure := c.WebConfig != nil && c.WebConfig.Https

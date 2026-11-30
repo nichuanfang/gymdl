@@ -18,11 +18,14 @@ import (
 )
 
 type maintCall struct {
-	method    string
-	messageID string
-	text      string
-	markup    string
-	parseMode string
+	method       string
+	messageID    string
+	text         string
+	markup       string
+	parseMode    string
+	previewURL   string
+	previewSmall bool
+	previewOff   bool
 }
 
 func maintTestBot(t *testing.T) (*tb.Bot, <-chan maintCall) {
@@ -36,12 +39,17 @@ func maintTestBot(t *testing.T) (*tb.Bot, <-chan maintCall) {
 			Markup    string `json:"reply_markup"`
 			MessageID string `json:"message_id"`
 			ParseMode string `json:"parse_mode"`
+			Preview   struct {
+				URL      string `json:"url"`
+				Disabled bool   `json:"is_disabled"`
+				Small    bool   `json:"prefer_small_media"`
+			} `json:"link_preview_options"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 			t.Errorf("decode Telegram request: %v", err)
 		}
 		method := filepath.Base(r.URL.Path)
-		calls <- maintCall{method: method, messageID: payload.MessageID, text: payload.Text, markup: payload.Markup, parseMode: payload.ParseMode}
+		calls <- maintCall{method: method, messageID: payload.MessageID, text: payload.Text, markup: payload.Markup, parseMode: payload.ParseMode, previewURL: payload.Preview.URL, previewSmall: payload.Preview.Small, previewOff: payload.Preview.Disabled}
 		w.Header().Set("Content-Type", "application/json")
 		if method == "answerCallbackQuery" {
 			fmt.Fprint(w, `{"ok":true,"result":true}`)
@@ -220,8 +228,10 @@ func TestPlaylistAssignmentReSendKeepsSongAndProgress(t *testing.T) {
 	old := &tb.Message{ID: 42, Chat: &tb.Chat{ID: 7, Type: tb.ChatPrivate}}
 	app.playlistAssignments = map[string]pendingPlaylistAssignment{"assign-1": {
 		token: "assign-1", userID: 7, chatID: 7, message: old,
-		song:           unplaylistSong{ID: "song-1", Title: "Song", Artist: "Artist"},
+		song: unplaylistSong{ID: "song-1", Title: "Song", Artist: "Artist",
+			Comment: "https://music.163.com/song?id=186016&cover=" + "https%3A%2F%2Fp2.music.126.net%2Fexample%2F123.jpg%3Fparam%3D500y500"},
 		playlists:      []config.PlaylistInfo{{Name: "A"}, {Name: "B"}},
+		webAppBaseURL:  "https://webapp.example.com",
 		processedCount: 4, addedCount: 2, handledSongIDs: map[string]struct{}{},
 		expiresAt: time.Now().Add(time.Hour),
 	}}
@@ -233,7 +243,10 @@ func TestPlaylistAssignmentReSendKeepsSongAndProgress(t *testing.T) {
 	if err := app.takeoverPlaylistAssignmentCard(maintContext(api, 7), live); err != nil {
 		t.Fatal(err)
 	}
-	maintWait(t, calls, "sendMessage", func(c maintCall) bool { return strings.Contains(c.text, "Song") })
+	sent := maintWait(t, calls, "sendMessage", func(c maintCall) bool { return strings.Contains(c.text, "Song") })
+	if !strings.Contains(sent.previewURL, "/api/discovery/music-preview?") || !sent.previewSmall || sent.previewOff {
+		t.Fatalf("moved card preview = %q small=%v off=%v", sent.previewURL, sent.previewSmall, sent.previewOff)
+	}
 	maintWait(t, calls, "editMessageText", func(c maintCall) bool {
 		return c.messageID == "42" && strings.Contains(c.text, "已移到聊天底部")
 	})

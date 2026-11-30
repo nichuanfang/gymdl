@@ -82,6 +82,8 @@ type BotApp struct {
 	playlistDescByChat         map[int64]string
 	webAIPreviewMu             sync.Mutex
 	webAIPreviews              map[string]webAIPreview
+	assignmentReviewMu         sync.Mutex
+	assignmentReviews          map[string]assignmentReview
 }
 
 type aiTurnLockEntry struct {

@@ -28,35 +28,54 @@ func CoverURLFromPictureID(id int64) string {
 	return CoverURL("https://p2.music.126.net/" + base64.URLEncoding.EncodeToString(hash[:]) + "/" + pictureID + ".jpg")
 }
 
-// CoverURL accepts only HTTPS cover URLs on the NetEase image CDN.
-func CoverURL(raw string) string {
+func previewDimension() string {
+	size := strconv.Itoa(musiccover.PreviewSize)
+	return size + "y" + size
+}
+
+// neteaseArtwork accepts an unsized CDN URL, the 500px embedded size, and the
+// 320px preview size. CoverURL still canonicalizes embeds to 500px.
+func neteaseArtwork(raw string, allowPreview bool) (*url.URL, bool) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Fragment != "" || u.ForceQuery ||
 		!strings.HasSuffix(strings.ToLower(u.Hostname()), ".music.126.net") ||
 		(u.Port() != "" && u.Port() != "443") || u.Path == "" || u.Path == "/" {
-		return ""
+		return nil, false
 	}
 	query, err := url.ParseQuery(u.RawQuery)
-	if err != nil || (u.RawQuery != "" && (len(query) != 1 || len(query["param"]) != 1 || query.Get("param") != coverDimension)) {
-		return ""
+	if err != nil {
+		return nil, false
+	}
+	if u.RawQuery != "" {
+		param := query.Get("param")
+		allowed := param == coverDimension || (allowPreview && param == previewDimension())
+		if len(query) != 1 || len(query["param"]) != 1 || !allowed {
+			return nil, false
+		}
 	}
 	u.Host = strings.ToLower(u.Hostname())
+	u.RawQuery = ""
+	return u, true
+}
+
+// CoverURL accepts only HTTPS cover URLs on the NetEase image CDN.
+func CoverURL(raw string) string {
+	u, ok := neteaseArtwork(raw, false)
+	if !ok {
+		return ""
+	}
 	u.RawQuery = "param=" + coverDimension
 	return u.String()
 }
 
-// PreviewCoverURL validates an embedded-cover URL and requests the smaller
-// Telegram preview size directly from the NetEase CDN.
+// PreviewCoverURL validates an embedded or already-small cover URL and requests
+// the smaller Telegram preview size directly from the NetEase CDN.
 func PreviewCoverURL(raw string) string {
-	cover := CoverURL(raw)
-	if cover == "" {
+	u, ok := neteaseArtwork(raw, true)
+	if !ok {
 		return ""
 	}
-	u, err := url.Parse(cover)
-	if err != nil {
-		return ""
-	}
-	u.RawQuery = "param=" + strconv.Itoa(musiccover.PreviewSize) + "y" + strconv.Itoa(musiccover.PreviewSize)
+	u.RawQuery = "param=" + previewDimension()
 	return u.String()
 }
 

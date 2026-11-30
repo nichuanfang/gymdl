@@ -1075,6 +1075,40 @@ func editDiscoveryText(bot tb.API, message tb.Editable, text string, markup *tb.
 	return err
 }
 
+func sendDiscoveryText(bot tb.API, chatID int64, text string, markup *tb.ReplyMarkup, html bool, previewURL string) (*tb.Message, error) {
+	if bot == nil || chatID == 0 {
+		return nil, fmt.Errorf("无法发送歌曲卡片")
+	}
+	params := map[string]any{
+		"chat_id":              chatID,
+		"text":                 text,
+		"disable_notification": true,
+		"link_preview_options": discoveryLinkPreview(previewURL),
+	}
+	if html {
+		params["parse_mode"] = string(tb.ModeHTML)
+	}
+	encoded, err := telegramReplyMarkup(markup)
+	if err != nil {
+		return nil, err
+	}
+	params["reply_markup"] = encoded
+	raw, err := bot.Raw("sendMessage", params)
+	if err != nil {
+		return nil, err
+	}
+	var response struct {
+		Result tb.Message `json:"result"`
+	}
+	if err := json.Unmarshal(raw, &response); err != nil || response.Result.ID <= 0 {
+		return nil, errors.New("Telegram 未返回歌曲卡片消息编号")
+	}
+	if response.Result.Chat == nil {
+		response.Result.Chat = &tb.Chat{ID: chatID, Type: tb.ChatPrivate}
+	}
+	return &response.Result, nil
+}
+
 func (app *BotApp) renderFavorites(ctx context.Context, user int64) (string, *tb.ReplyMarkup, error) {
 	bindings, err := app.discovery.Store.Bindings(ctx, user)
 	if err != nil {

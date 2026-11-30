@@ -35,7 +35,7 @@ const musicPreviewTemplateSource = `<!doctype html>
 <body>
   <h1>{{.Title}}</h1>
   <p>{{.Artist}}{{if .Album}} · {{.Album}}{{end}}{{if .Duration}} · {{.Duration}}{{end}}</p>
-  <p><a href="{{.AppURL}}">在 {{.Platform}} 中打开</a></p>
+  {{if .AppURL}}<p><a href="{{.AppURL}}">在 {{.Platform}} 中打开</a></p>
   <script>
     (function () {
       var appURL = {{.AppURL}};
@@ -46,7 +46,7 @@ const musicPreviewTemplateSource = `<!doctype html>
       window.addEventListener('pagehide', function () { window.clearTimeout(timer); }, { once: true });
       window.location.href = appURL;
     })();
-  </script>
+  </script>{{end}}
 </body>
 </html>`
 
@@ -103,12 +103,11 @@ func HandleMusicPreview(c *gin.Context) {
 			cover := query.Get("cover")
 			if strings.Contains(cover, "gtimg.cn/") {
 				data.CoverURL = qqmusic.PreviewCoverURL(cover)
-				data.CoverSize = musiccover.QQPreviewSize
 			} else {
-				data.CoverURL = qqmusic.AlbumCoverURL(cover, "")
-				if data.CoverURL != "" {
-					data.CoverSize = musiccover.Size
-				}
+				data.CoverURL = qqmusic.PreviewCoverURL(qqmusic.AlbumCoverURL(cover, ""))
+			}
+			if data.CoverURL != "" {
+				data.CoverSize = musiccover.QQPreviewSize
 			}
 			data.AppURL, _ = qqmusic.SongUniversalLink(mid)
 			data.WebURL = qqmusic.SongPageURL(mid, "")
@@ -117,20 +116,26 @@ func HandleMusicPreview(c *gin.Context) {
 		if !query.Has("mid") {
 			id := query.Get("id")
 			data.Platform = "网易云音乐"
-			cover := query.Get("cover")
-			if strings.Contains(cover, "music.126.net/") {
-				data.CoverURL = netease.PreviewCoverURL(cover)
-			} else {
-				data.CoverURL = netease.CoverURL(cover)
-			}
+			data.CoverURL = netease.PreviewCoverURL(query.Get("cover"))
 			data.AppURL = netease.SongAppLink(id)
 			data.WebURL = netease.SongPageURL(id, "")
 		}
+	case "library":
+		if !query.Has("mid") && validLibraryID(query.Get("id")) {
+			data.Platform = "曲库"
+			data.CoverURL = libraryCoverURL(c, query.Get("id"))
+			data.CoverSize = musiccover.LibraryPreviewSize
+		}
 	}
+	if platform == "library" && data.Platform == "" {
+		c.Status(http.StatusBadRequest)
+		return
+	}
+
 	title, titleOK := musicPreviewText(query.Get("title"), 720)
 	artist, artistOK := musicPreviewText(query.Get("artist"), 960)
 	album, albumOK := musicPreviewText(query.Get("album"), 960)
-	if (query.Has("cover") && data.CoverURL == "") || data.AppURL == "" || !titleOK || !artistOK || !albumOK || title == "" || artist == "" {
+	if (query.Has("cover") && data.CoverURL == "") || (platform != "library" && data.AppURL == "") || !titleOK || !artistOK || !albumOK || title == "" || artist == "" {
 		c.Status(http.StatusBadRequest)
 		return
 	}
@@ -178,4 +183,12 @@ func musicPreviewText(value string, maxBytes int) (string, bool) {
 
 func musicPreviewDuration(seconds int) string {
 	return fmt.Sprintf("%d:%02d", seconds/60, seconds%60)
+}
+
+func libraryCoverURL(c *gin.Context, id string) string {
+	host := strings.ToLower(c.Request.Host)
+	if host == "" {
+		return ""
+	}
+	return (&url.URL{Scheme: "https", Host: host, Path: "/api/discovery/library-cover/" + id}).String()
 }

@@ -28,4 +28,16 @@ func TestCoverURL(t *testing.T) {
 	if got := CoverURLFromPictureID(109951165566379710); got != resized {
 		t.Errorf("cover from album picture ID = %q, want %q", got, resized)
 	}
+	preview := cover + "?param=320y320"
+	for _, raw := range []string{cover, resized, preview} {
+		if got := PreviewCoverURL(raw); got != preview {
+			t.Errorf("PreviewCoverURL(%q) = %q, want %q", raw, got, preview)
+		}
+	}
+	if got := CoverURL(preview); got != "" {
+		t.Errorf("embedded CoverURL accepted the preview size: %q", got)
+	}
+	if got := PreviewCoverURL(cover + "?param=800y800"); got != "" {
+		t.Errorf("PreviewCoverURL accepted an unknown size: %q", got)
+	}
 }

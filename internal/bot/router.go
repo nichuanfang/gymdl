@@ -22,6 +22,7 @@ func (app *BotApp) registerHandlers() {
 
 	// 歌单整理
 	app.bot.Handle("/assign_playlist", app.AssignPlaylistCommand)
+	app.bot.Handle("/card_review", app.CardReviewCommand)
 	app.bot.Handle("/playlist_desc", app.PlaylistDescCommand)
 	app.bot.Handle(&playlistDescEndpoint, app.HandlePlaylistDescCallback)
 

@@ -11,3 +11,7 @@ const PreviewSize = 320
 // 320x320 for every album artwork; 300x300 avoids the fallback to the 500x500
 // source while remaining larger than Telegram's standard thumbnail.
 const QQPreviewSize = 300
+
+// LibraryPreviewSize is the square size requested from Navidrome for Telegram
+// link previews. The server returns this size directly.
+const LibraryPreviewSize = 300

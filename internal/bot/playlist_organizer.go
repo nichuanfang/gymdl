@@ -1696,6 +1696,9 @@ func (app *BotApp) HandlePlaylistAssignmentCallback(c tb.Context) error {
 		return c.Respond(&tb.CallbackResponse{Text: "整理操作无效或已过期", ShowAlert: true})
 	}
 	action, token := args[0], args[1]
+	if strings.HasPrefix(token, "arv") {
+		return app.handleAssignmentReviewCallback(c, action, token, args)
+	}
 	assignment, ok := app.getPlaylistAssignment(token)
 	if !ok {
 		return c.Respond(&tb.CallbackResponse{Text: "整理会话已过期，请重新发送 /assign_playlist", ShowAlert: true})
@@ -1704,6 +1707,9 @@ func (app *BotApp) HandlePlaylistAssignmentCallback(c tb.Context) error {
 		return c.Respond(&tb.CallbackResponse{Text: "只有发起整理的人可以操作", ShowAlert: true})
 	}
 	if !playlistAssignmentCallbackMatches(c.Callback(), assignment) {
+		if c.Message() != nil && assignment.message != nil && c.Message().ID != assignment.message.ID {
+			return c.Respond(&tb.CallbackResponse{Text: "这张卡片已停用，请用聊天底部的最新卡片。", ShowAlert: true})
+		}
 		return c.Respond(&tb.CallbackResponse{Text: "按钮与整理消息不匹配，请使用原消息中的按钮", ShowAlert: true})
 	}
 	if assignment.processing {
@@ -2209,7 +2215,30 @@ func playlistAssignmentPreviewURL(song unplaylistSong, webAppURL string) string 
 	if source, platform := audioCheckSource(song.Comment); platform == "youtube" {
 		return source
 	}
-	return ""
+	return librarySongPreviewURL(song, webAppURL)
+}
+
+func librarySongPreviewURL(song unplaylistSong, webAppURL string) string {
+	if !safeNavidromeID(song.ID) || strings.TrimSpace(song.Title) == "" || strings.TrimSpace(song.Artist) == "" {
+		return ""
+	}
+	base, err := playlistWebAppBaseURL(webAppURL)
+	if err != nil {
+		return ""
+	}
+	base.Path = "/api/discovery/music-preview"
+	query := base.Query()
+	query.Set("platform", "library")
+	query.Set("id", song.ID)
+	query.Set("title", discoveryPreviewQueryText(song.Title, 180))
+	query.Set("artist", discoveryPreviewQueryText(song.Artist, 240))
+	query.Set("album", discoveryPreviewQueryText(song.Album, 240))
+	query.Set("compact", "1")
+	base.RawQuery = query.Encode()
+	if len(base.String()) > 4096 {
+		return ""
+	}
+	return base.String()
 }
 
 // The loading card only says the suggestions are still being written. Showing
@@ -2437,7 +2466,7 @@ func (app *BotApp) livePlaylistAssignment(chatID, userID int64) (pendingPlaylist
 // are all preserved and the old card's buttons keep resolving until retired.
 func (app *BotApp) takeoverPlaylistAssignmentCard(c tb.Context, assignment pendingPlaylistAssignment) error {
 	old := assignment.message
-	message, err := c.Bot().Send(c.Chat(), formatPlaylistAssignment(assignment), tb.ModeHTML, playlistAssignmentMarkup(assignment))
+	message, err := sendDiscoveryText(c.Bot(), c.Chat().ID, formatPlaylistAssignment(assignment), playlistAssignmentMarkup(assignment), true, playlistAssignmentCardPreviewURL(assignment))
 	if err != nil {
 		return err
 	}

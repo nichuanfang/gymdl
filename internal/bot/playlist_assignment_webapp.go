@@ -146,6 +146,9 @@ func (app *BotApp) HandlePlaylistAssignmentWebAppSelection(selectionToken string
 	if app == nil {
 		return errors.New("歌单整理会话不可用")
 	}
+	if handled, err := app.acceptAssignmentReviewSelection(selectionToken, selectedPlaylists, initData); handled {
+		return err
+	}
 	assignment, _, ok := app.getPlaylistAssignmentBySelectionToken(selectionToken)
 	if !ok {
 		return errors.New("歌单选择链接已过期")
