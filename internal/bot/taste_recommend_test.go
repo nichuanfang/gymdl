@@ -127,6 +127,9 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 					}
 					return request.data
 				}
+				if request.method == "editMessageText" && strings.Contains(request.data["text"], "正在从音乐平台找适合你的歌") {
+					t.Fatal("换一首 should keep the current song instead of showing search progress")
+				}
 			case <-timer.C:
 				t.Fatalf("missing %s with %s containing %q", method, field, want)
 				return nil
@@ -230,10 +233,6 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 	click(1, downloadFirst)
 	next("editMessageText", "text", "排队中")
 	click(1, oldNext)
-	searching := next("editMessageText", "text", "找适合你的歌")
-	if previewMID(searching) != firstMID {
-		t.Fatal("search replaced the current preview")
-	}
 	second := next("editMessageText", "text", "个性化推荐 · QQ 音乐")
 	if secondMID := previewMID(second); firstMID != "1" || secondMID == "" || secondMID == firstMID {
 		t.Fatalf("switching songs should replace the preview: first=%q second=%q", firstMID, secondMID)
@@ -289,7 +288,6 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 	click(1, button(returned, "更多设置"))
 	settings = next("editMessageText", "text", "个性化推荐")
 	click(1, button(settings, "放松"))
-	next("editMessageText", "text", "找适合你的歌")
 	third := next("editMessageText", "text", "个性化推荐 ·")
 	waitReady()
 	click(1, button(third, "更多设置"))
@@ -299,7 +297,6 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 	}
 
 	click(1, button(settings, "自动选择（网易云 / QQ）"))
-	next("editMessageText", "text", "找适合你的歌")
 	fourth := next("editMessageText", "text", "个性化推荐 ·")
 	if strings.Contains(fourth["text"], "放松 · 粤语 · 爵士") {
 		t.Fatalf("automatic platform selection reintroduced the explanation: %v", fourth)
@@ -308,7 +305,6 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 	click(1, button(fourth, "更多设置"))
 	settings = next("editMessageText", "text", "个性化推荐")
 	click(1, button(settings, "QQ 音乐"))
-	next("editMessageText", "text", "找适合你的歌")
 	fifth := next("editMessageText", "text", "个性化推荐 · QQ 音乐")
 	if strings.Contains(fifth["text"], "放松 · 粤语 · 爵士") {
 		t.Fatalf("platform switch reintroduced the explanation: %v", fifth)

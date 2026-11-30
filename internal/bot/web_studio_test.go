@@ -16,6 +16,22 @@ import (
 	"github.com/nichuanfang/gymdl/internal/gin/controller/web"
 )
 
+func TestWebPreviewSongsKeepsTenTrackPreview(t *testing.T) {
+	draft := aiPlaylistDraft{Plan: aiPlaylistPlan{Playlist: make([]aiPlaylistPlanItem, 12)}}
+	for index := range draft.Plan.Playlist {
+		id := strconv.Itoa(index + 1)
+		draft.Plan.Playlist[index] = aiPlaylistPlanItem{ID: id, Reason: "reason"}
+		draft.Candidates = append(draft.Candidates, aiPlaylistCandidate{ID: id, Title: "Song " + id})
+	}
+	preview := webPreviewSongs(draft)
+	if len(preview) != 10 {
+		t.Fatalf("WebApp preview = %d songs, want 10", len(preview))
+	}
+	if preview[0].Title != "Song 1" || preview[9].Title != "Song 10" {
+		t.Fatalf("WebApp preview range = %q through %q", preview[0].Title, preview[9].Title)
+	}
+}
+
 func TestWebPreviewRejectsIncompleteRequests(t *testing.T) {
 	app := &BotApp{cfg: &config.Config{}}
 	studio := webStudio{app: app}

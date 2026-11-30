@@ -28,7 +28,7 @@
     <article v-for="track in tracks" :key="trackKey(track)" class="track-card">
       <div class="track-copy">
         <span class="track-title">{{ track.title }}</span>
-        <p>{{ track.artist || '未知歌手' }}<template v-if="track.album"> · {{ track.album }}</template><template v-if="track.duration"> · {{ formatDuration(track.duration) }}</template></p>
+        <p>{{ track.artist || '未知歌手' }}<template v-if="track.album"> · {{ track.album }}</template></p>
         <p v-if="track.plays || track.last_played" class="track-meta">
           <template v-if="track.plays">听过 {{ track.plays }} 次</template>
           <template v-if="track.plays && track.last_played"> · </template>
@@ -103,10 +103,6 @@ let pollTimer = 0
 let searchSeq = 0
 let jobsSeq = 0
 
-function formatDuration(sec: number) {
-  const minutes = Math.floor(sec / 60)
-  return `${minutes}:${String(sec % 60).padStart(2, '0')}`
-}
 function openListen(rawURL: string) {
   try {
     const url = new URL(rawURL)

@@ -556,9 +556,9 @@ func (s *Store) ChangedSongCards(ctx context.Context) ([]Card, error) {
 
 func (s *Store) RecoverSongCardSearches(ctx context.Context) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE discovery_cards
-		SET payload=json_set(payload,'$.searching',json('false'),'$.dirty',json('true'),'$.notice',?)
+		SET payload=json_set(payload,'$.searching',json('false'),'$.dirty',json('true'),'$.notice','')
 		WHERE expires>? AND json_extract(payload,'$.searching')=1`,
-		"上次找歌已中断，可以再试一次。", time.Now().Unix())
+		time.Now().Unix())
 	return err
 }
 

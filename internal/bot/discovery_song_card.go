@@ -141,12 +141,13 @@ func (app *BotApp) managedSongCardText(ctx context.Context, card discovery.Card)
 	return text, preview, markup
 }
 
-func (app *BotApp) showSongSearch(ctx context.Context, bot tb.API, card discovery.Card, messageID int, progress string) error {
+// showSongSearchRefresh marks a song card as searching without rewriting its
+// text, so the current song stays visible while the next one is fetched.
+func (app *BotApp) showSongSearchRefresh(ctx context.Context, card discovery.Card, messageID int) error {
 	card.Managed = true
-	card.MessageID, card.View, card.Notice = messageID, "", progress
-	card.SearchPage = card.Page
-	card.Searching = true
-	return app.paintSongCard(ctx, bot, card)
+	card.MessageID, card.View, card.Notice = messageID, "", ""
+	card.SearchPage, card.Searching = card.Page, true
+	return app.discovery.Store.ReplaceCard(ctx, card)
 }
 
 func (app *BotApp) finishSongSearch(bot tb.API, token string, user, chat int64, result discovery.Card, notice string) error {

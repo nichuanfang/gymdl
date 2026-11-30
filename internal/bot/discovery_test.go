@@ -569,12 +569,12 @@ func TestTasteCardKeepsSongFactsButOmitsRecommendationExplanation(t *testing.T) 
 		},
 	}
 	text, markup := discoveryRecommendationCard(card, 0)
-	for _, wanted := range []string{"个性化推荐 · 网易云", "歌曲: ", "艺人: RIX / 空罐子", "专辑: LiFeel", "时长: 2:08"} {
+	for _, wanted := range []string{"个性化推荐 · 网易云", "歌曲: ", "艺人: RIX / 空罐子", "专辑: LiFeel"} {
 		if !strings.Contains(text, wanted) {
 			t.Fatalf("taste card lost %q: %s", wanted, text)
 		}
 	}
-	for _, unwanted := range []string{"来自网易云每日推荐", "艺人池子暂时空了"} {
+	for _, unwanted := range []string{"来自网易云每日推荐", "艺人池子暂时空了", "时长:"} {
 		if strings.Contains(text, unwanted) {
 			t.Fatalf("taste card still shows %q: %s", unwanted, text)
 		}
@@ -591,7 +591,7 @@ func TestRediscoverCardKeepsTheOriginalFrameAndAddsCompactFacts(t *testing.T) {
 		LastPlayed: time.Now().AddDate(0, 0, -40), CardAction: discovery.Running,
 	}
 	text, markup := discoveryRecommendationCard(discovery.Card{Token: "card", Tracks: []discovery.Track{track}}, 0)
-	want := "🎵 <b>遗珠 · 网易云</b>\n──────────────────\n歌曲: <a href=\"" + discoveryListenURL(track.URL) + "\">东方之珠 (Live)</a>\n艺人: 罗大佑\n专辑: 北京-香港演唱会\n时长: 3:21\n次数: 12次\n\n⏳ 正在整理入库..."
+	want := "🎵 <b>遗珠 · 网易云</b>\n──────────────────\n歌曲: <a href=\"" + discoveryListenURL(track.URL) + "\">东方之珠 (Live)</a>\n艺人: 罗大佑\n专辑: 北京-香港演唱会\n次数: 12次\n\n⏳ 正在整理入库..."
 	if text != want {
 		t.Fatalf("card = %q, want %q", text, want)
 	}

@@ -62,7 +62,7 @@ func helpText() string {
 <b>找歌</b>
 /recommend 按口味推荐一首，确认后才入库。例如 /recommend 粤语爵士
 /rediscover 从历史和收藏里一次找 1 首曲库没有的歌
-/favorites 管理收藏。新收藏会自动排队，排队中可先别下载
+/favorites 管理收藏。开启自动同步后，新收藏会自动排队，排队中可先别下载
 
 <b>歌单</b>
 /assign_playlist 把尚未归档的歌放进已有歌单

@@ -307,7 +307,7 @@ func (app *BotApp) startRediscover(c tb.Context, platform string, args []string,
 		return c.Respond(&tb.CallbackResponse{Text: "上一首还在找，稍等一下", ShowAlert: true})
 	}
 	if c.Callback() != nil {
-		if err = c.Respond(&tb.CallbackResponse{Text: "正在查找…"}); err != nil {
+		if err = c.Respond(); err != nil {
 			app.rediscoverCommandMu.Unlock()
 			return err
 		}
@@ -342,7 +342,7 @@ func (app *BotApp) startRediscover(c tb.Context, platform string, args []string,
 			return nil
 		}
 		previousToken = previous.Token
-		err = app.showSongSearch(context.Background(), api, previous, message.ID, progress)
+		err = app.showSongSearchRefresh(context.Background(), previous, message.ID)
 		app.rediscoverMu.Unlock()
 	} else if args[0] == "find" && api != nil {
 		// Legacy result buttons carry no card token. Leave their message
@@ -467,9 +467,6 @@ func discoveryRecommendationCard(card discovery.Card, page int) (string, *tb.Rep
 	}
 	if album := strings.TrimSpace(track.Album); album != "" {
 		fmt.Fprintf(&text, "专辑: %s\n", utils.EscapeHTML(utils.TruncateString(album, 32)))
-	}
-	if duration := rediscoverDuration(track.Duration); duration != "" {
-		fmt.Fprintf(&text, "时长: %s\n", duration)
 	}
 	if track.Plays > 0 {
 		fmt.Fprintf(&text, "次数: %d次\n", track.Plays)

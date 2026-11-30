@@ -16,7 +16,10 @@ import (
 
 const (
 	aiPlaylistSessionTTL      = 20 * time.Minute
-	aiPlaylistPreviewLimit    = 10
+	aiPlaylistPreviewLimit    = 5
+	aiPlaylistDetailPageSize  = 5
+	aiPlaylistTrackLineRunes  = 18
+	aiPlaylistWebPreviewLimit = 10
 	aiPlaylistRequestMaxRunes = 500
 	aiPlaylistCallbackUnique  = "ai_playlist"
 )
@@ -41,6 +44,8 @@ type pendingAIPlaylistSession struct {
 	request          string
 	excludedIDs      []string
 	draft            *aiPlaylistDraft
+	previewDetails   bool
+	previewPage      int
 	awaitingInput    bool
 	awaitingSeed     bool
 	confirmingDelete bool
@@ -249,6 +254,49 @@ func (app *BotApp) HandleAIPlaylistCallback(c tb.Context) error {
 	}
 
 	switch action {
+	case "details":
+		if len(args) != 2 {
+			return c.Respond(&tb.CallbackResponse{Text: "曲目详情操作无效", ShowAlert: true})
+		}
+		updated, ok := app.setAIPlaylistPreviewView(token, true, 0)
+		if !ok {
+			return c.Respond(&tb.CallbackResponse{Text: "预览已过期，请重新生成", ShowAlert: true})
+		}
+		if err := c.Respond(); err != nil {
+			return err
+		}
+		return c.Edit(formatAIPlaylistSession(updated), aiPlaylistSessionMarkup(updated))
+
+	case "detail_page":
+		if len(args) != 3 {
+			return c.Respond(&tb.CallbackResponse{Text: "曲目页码无效", ShowAlert: true})
+		}
+		page, err := strconv.Atoi(args[2])
+		if err != nil || page < 0 {
+			return c.Respond(&tb.CallbackResponse{Text: "曲目页码无效", ShowAlert: true})
+		}
+		updated, ok := app.setAIPlaylistPreviewView(token, true, page)
+		if !ok {
+			return c.Respond(&tb.CallbackResponse{Text: "曲目详情已过期或页码无效", ShowAlert: true})
+		}
+		if err := c.Respond(); err != nil {
+			return err
+		}
+		return c.Edit(formatAIPlaylistSession(updated), aiPlaylistSessionMarkup(updated))
+
+	case "summary":
+		if len(args) != 2 {
+			return c.Respond(&tb.CallbackResponse{Text: "返回预览操作无效", ShowAlert: true})
+		}
+		updated, ok := app.setAIPlaylistPreviewView(token, false, 0)
+		if !ok {
+			return c.Respond(&tb.CallbackResponse{Text: "预览已过期，请重新生成", ShowAlert: true})
+		}
+		if err := c.Respond(); err != nil {
+			return err
+		}
+		return c.Edit(formatAIPlaylistSession(updated), aiPlaylistSessionMarkup(updated))
+
 	case "new":
 		if len(args) != 2 || session.target.ID != "" || session.creating {
 			return c.Respond(&tb.CallbackResponse{Text: "当前不能开始新建歌单", ShowAlert: true})
@@ -1247,6 +1295,8 @@ func (app *BotApp) claimAIPlaylistSession(token, request string, excluded []stri
 		return pendingAIPlaylistSession{}, false
 	}
 	session.processing = true
+	session.previewDetails = false
+	session.previewPage = 0
 	session.awaitingInput = false
 	session.awaitingSeed = false
 	session.confirmingDelete = false
@@ -1387,6 +1437,28 @@ func (app *BotApp) updateAIPlaylistSession(session pendingAIPlaylistSession) {
 	if _, exists := app.aiPlaylistSessions[session.token]; exists {
 		app.aiPlaylistSessions[session.token] = cloneAIPlaylistSession(session)
 	}
+}
+
+func (app *BotApp) setAIPlaylistPreviewView(token string, details bool, page int) (pendingAIPlaylistSession, bool) {
+	app.aiPlaylistSessionMu.Lock()
+	defer app.aiPlaylistSessionMu.Unlock()
+	app.ensureAIPlaylistSessionMapsLocked()
+	app.purgeAIPlaylistSessionsLocked(time.Now())
+	session, ok := app.aiPlaylistSessions[token]
+	if !ok || session.processing || session.pendingWrite || session.draft == nil {
+		return pendingAIPlaylistSession{}, false
+	}
+	if details {
+		pageCount := (len(session.draft.Plan.Playlist) + aiPlaylistDetailPageSize - 1) / aiPlaylistDetailPageSize
+		if page < 0 || page >= pageCount {
+			return pendingAIPlaylistSession{}, false
+		}
+	}
+	session.previewDetails = details
+	session.previewPage = page
+	session.expiresAt = time.Now().Add(aiPlaylistSessionTTL)
+	app.aiPlaylistSessions[token] = session
+	return cloneAIPlaylistSession(session), true
 }
 
 func (app *BotApp) cancelAIPlaylistSession(token string) bool {
@@ -1666,44 +1738,7 @@ func formatAIPlaylistSession(session pendingAIPlaylistSession) string {
 		return text.String()
 	}
 	if session.draft != nil {
-		text.WriteString("歌单预览")
-		playlistName := session.target.Name
-		if session.creating {
-			playlistName = session.newPlaylistName
-		}
-		fmt.Fprintf(&text, "\n\n%s", aiPlaylistDisplayValue(playlistName, 80))
-		if request := aiPlaylistDisplayValue(session.request, 140); request != "" {
-			fmt.Fprintf(&text, "\n要求：%s", request)
-		}
-		if description := aiPlaylistDisplayValue(session.draft.Description, 160); description != "" {
-			fmt.Fprintf(&text, "\n检索主题：%s", description)
-		}
-		if intro := aiPlaylistDisplayValue(session.draft.Plan.Intro, 160); intro != "" {
-			text.WriteString("\n\n")
-			text.WriteString(intro)
-		}
-		for index, item := range session.draft.Plan.Playlist {
-			if index >= aiPlaylistPreviewLimit {
-				break
-			}
-			candidate := findAIPlaylistCandidate(session.draft.Candidates, item.ID)
-			fmt.Fprintf(&text, "\n\n%d. %s", index+1, aiPlaylistDisplayValue(candidate.Title, 40))
-			if artist := aiPlaylistDisplayValue(candidate.Artist, 40); artist != "" {
-				fmt.Fprintf(&text, "\n%s", artist)
-			}
-			if reason := aiPlaylistDisplayValue(item.Reason, 40); reason != "" {
-				fmt.Fprintf(&text, "\n%s", reason)
-			}
-		}
-		if session.draft.UsedFallback {
-			text.WriteString("\n\n这次没用模型编排，按相关度排了。")
-		}
-		if session.notice != "" {
-			text.WriteString("\n\n")
-			text.WriteString(session.notice)
-		}
-		text.WriteString(aiPlaylistPreviewFooter(session))
-		return text.String()
+		return formatAIPlaylistDraft(session)
 	}
 	text.WriteString("生成歌单")
 	fmt.Fprintf(&text, "\n\n%s", aiPlaylistDisplayValue(session.target.Name, 80))
@@ -1718,6 +1753,74 @@ func formatAIPlaylistSession(session pendingAIPlaylistSession) string {
 	}
 	writeAIPlaylistNotice(&text, session)
 	return text.String()
+}
+
+func formatAIPlaylistDraft(session pendingAIPlaylistSession) string {
+	var text strings.Builder
+	text.WriteString("歌单预览")
+	playlistName := session.target.Name
+	if session.creating {
+		playlistName = session.newPlaylistName
+	}
+	fmt.Fprintf(&text, "\n\n%s", aiPlaylistDisplayValue(playlistName, 80))
+	if request := aiPlaylistDisplayValue(session.request, 80); request != "" {
+		fmt.Fprintf(&text, "\n要求：%s", request)
+	}
+	if session.previewDetails {
+		formatAIPlaylistTrackDetails(&text, session)
+	} else {
+		for index, item := range session.draft.Plan.Playlist {
+			if index >= aiPlaylistPreviewLimit {
+				break
+			}
+			candidate := findAIPlaylistCandidate(session.draft.Candidates, item.ID)
+			fmt.Fprintf(&text, "\n%s", aiPlaylistCompactTrackLine(index, candidate))
+		}
+	}
+	if session.draft.UsedFallback {
+		text.WriteString("\n\n这次没用模型编排，按相关度排了。")
+	}
+	if session.notice != "" {
+		text.WriteString("\n\n")
+		text.WriteString(session.notice)
+	}
+	text.WriteString(aiPlaylistPreviewFooter(session))
+	return text.String()
+}
+
+func aiPlaylistCompactTrackLine(index int, candidate aiPlaylistCandidate) string {
+	line := fmt.Sprintf("%d. %s", index+1, aiPlaylistDisplayValue(candidate.Title, 0))
+	if artist := aiPlaylistDisplayValue(candidate.Artist, 0); artist != "" {
+		line += " · " + artist
+	}
+	return aiPlaylistDisplayValue(line, aiPlaylistTrackLineRunes)
+}
+
+func formatAIPlaylistTrackDetails(text *strings.Builder, session pendingAIPlaylistSession) {
+	total := len(session.draft.Plan.Playlist)
+	pageCount := (total + aiPlaylistDetailPageSize - 1) / aiPlaylistDetailPageSize
+	page := min(session.previewPage, max(pageCount-1, 0))
+	if description := aiPlaylistDisplayValue(session.draft.Description, 160); description != "" {
+		fmt.Fprintf(text, "\n检索主题：%s", description)
+	}
+	if intro := aiPlaylistDisplayValue(session.draft.Plan.Intro, 160); intro != "" {
+		text.WriteString("\n\n")
+		text.WriteString(intro)
+	}
+	fmt.Fprintf(text, "\n\n曲目详情 · 第 %d / %d 页 · 共 %d 首", page+1, max(pageCount, 1), total)
+	start := page * aiPlaylistDetailPageSize
+	end := min(start+aiPlaylistDetailPageSize, total)
+	for index := start; index < end; index++ {
+		item := session.draft.Plan.Playlist[index]
+		candidate := findAIPlaylistCandidate(session.draft.Candidates, item.ID)
+		fmt.Fprintf(text, "\n\n%d. %s", index+1, aiPlaylistDisplayValue(candidate.Title, 120))
+		if artist := aiPlaylistDisplayValue(candidate.Artist, 120); artist != "" {
+			fmt.Fprintf(text, "\n%s", artist)
+		}
+		if reason := aiPlaylistDisplayValue(item.Reason, 40); reason != "" {
+			fmt.Fprintf(text, "\n%s", reason)
+		}
+	}
 }
 
 func writeAIPlaylistThemeLead(text *strings.Builder, session pendingAIPlaylistSession, create bool) {
@@ -1800,6 +1903,20 @@ func aiPlaylistSessionMarkup(session pendingAIPlaylistSession) *tb.ReplyMarkup {
 		return markup
 	}
 	if session.draft != nil {
+		if session.previewDetails {
+			pageCount := (len(session.draft.Plan.Playlist) + aiPlaylistDetailPageSize - 1) / aiPlaylistDetailPageSize
+			navigation := tb.Row{}
+			if session.previewPage > 0 {
+				navigation = append(navigation, markup.Data("◀ 上一页", aiPlaylistCallbackUnique, "detail_page", session.token, strconv.Itoa(session.previewPage-1)))
+			}
+			navigation = append(navigation, markup.Data("收起详情", aiPlaylistCallbackUnique, "summary", session.token))
+			if session.previewPage+1 < pageCount {
+				navigation = append(navigation, markup.Data("下一页 ▶", aiPlaylistCallbackUnique, "detail_page", session.token, strconv.Itoa(session.previewPage+1)))
+			}
+			rows = append(rows, navigation)
+		} else if len(session.draft.Plan.Playlist) > 0 {
+			rows = append(rows, markup.Row(markup.Data("查看曲目详情", aiPlaylistCallbackUnique, "details", session.token)))
+		}
 		rows = append(rows, markup.Row(
 			markup.Data("✏️ 调整要求", aiPlaylistCallbackUnique, "refine", session.token),
 			markup.Data("🔄 换一版", aiPlaylistCallbackUnique, "reroll", session.token),
@@ -1899,22 +2016,15 @@ func aiPlaylistPreviewFooter(session pendingAIPlaylistSession) string {
 	shown := min(aiPlaylistPreviewLimit, total)
 	var text strings.Builder
 	switch {
-	case session.creating && total > shown:
-		fmt.Fprintf(&text, "\n\n确认后才会创建这张歌单，并写入全部 %d 首。上面先展示 %d 首。", total, shown)
 	case session.creating:
-		fmt.Fprintf(&text, "\n\n确认后才会创建这张歌单，并写入这 %d 首。", total)
-	case len(session.draft.ExistingSongIDs) > 0 && total > shown:
-		fmt.Fprintf(&text, "\n\n确认后会替换当前 %d 首，并写入全部 %d 首。上面先展示 %d 首。", len(session.draft.ExistingSongIDs), total, shown)
+		fmt.Fprintf(&text, "\n\n确认后才会创建这张歌单，并写入全部 %d 首。", total)
 	case len(session.draft.ExistingSongIDs) > 0:
-		fmt.Fprintf(&text, "\n\n确认后会替换当前 %d 首，并写入这 %d 首。", len(session.draft.ExistingSongIDs), total)
-	case total > shown:
-		fmt.Fprintf(&text, "\n\n这是空歌单。确认后写入全部 %d 首。上面先展示 %d 首。", total, shown)
+		fmt.Fprintf(&text, "\n\n确认后会替换当前 %d 首，并写入全部 %d 首。", len(session.draft.ExistingSongIDs), total)
 	default:
-		fmt.Fprintf(&text, "\n\n这是空歌单。确认后写入这 %d 首。", total)
+		fmt.Fprintf(&text, "\n\n这是空歌单。确认后写入全部 %d 首。", total)
 	}
-	text.WriteString("\n换一版会避开这批歌。")
-	if session.creating {
-		text.WriteString("\n改名会放弃这份预览。")
+	if !session.previewDetails && total > shown {
+		fmt.Fprintf(&text, "\n预览前 %d 首，曲目详情可查看全部。", shown)
 	}
 	return text.String()
 }

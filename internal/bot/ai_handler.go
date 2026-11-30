@@ -411,7 +411,7 @@ func (app *BotApp) HandleAICandidateCallback(c tb.Context) error {
 		if markup == nil {
 			return app.expireCandidateMarkup(c)
 		}
-		if err = c.Respond(&tb.CallbackResponse{Text: "已换一首"}); err != nil {
+		if err = c.Respond(); err != nil {
 			return err
 		}
 		return c.Edit(text, tb.ModeHTML, markup)

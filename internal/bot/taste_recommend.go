@@ -253,7 +253,7 @@ func (app *BotApp) tasteProgressMessage(c tb.Context, previous *discovery.Card) 
 	if previous == nil {
 		return c.Bot().Send(c.Chat(), text)
 	}
-	if err := c.Respond(&tb.CallbackResponse{Text: "正在找歌…"}); err != nil {
+	if err := c.Respond(); err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -264,7 +264,7 @@ func (app *BotApp) tasteProgressMessage(c tb.Context, previous *discovery.Card) 
 	if err != nil || card.Kind != discovery.TasteCardKind || card.View == "closed" || c.Message() == nil {
 		return nil, nil
 	}
-	return c.Message(), app.showSongSearch(ctx, c.Bot(), card, c.Message().ID, text)
+	return c.Message(), app.showSongSearchRefresh(ctx, card, c.Message().ID)
 }
 
 func tasteResultSource(result discovery.TasteResult) string {

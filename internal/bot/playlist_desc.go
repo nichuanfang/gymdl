@@ -203,7 +203,7 @@ func (app *BotApp) HandlePlaylistDescCallback(c tb.Context) error {
 		session.editingID = ""
 		session.clear = nil
 		app.savePlaylistDesc(session)
-		if err := c.Respond(&tb.CallbackResponse{Text: "已换页"}); err != nil {
+		if err := c.Respond(); err != nil {
 			return err
 		}
 		text, markup := formatPlaylistDesc(session, "")
@@ -415,7 +415,7 @@ func (app *BotApp) syncPlaylistDesc(c tb.Context, session pendingPlaylistDesc) e
 	if !app.playlistDescCommandMu.TryLock() {
 		return c.Respond(&tb.CallbackResponse{Text: "正在处理上一条请求", ShowAlert: true})
 	}
-	if err := c.Respond(&tb.CallbackResponse{Text: "正在同步歌单列表…"}); err != nil {
+	if err := c.Respond(); err != nil {
 		app.playlistDescCommandMu.Unlock()
 		return err
 	}

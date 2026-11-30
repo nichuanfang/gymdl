@@ -509,6 +509,9 @@ func TestPlaylistDescSyncLeavesTheUpdateLoop(t *testing.T) {
 	if err = app.syncPlaylistDesc(ctx, session); err != nil {
 		t.Fatal(err)
 	}
+	if len(ctx.alerts) != 0 {
+		t.Fatalf("sync progress should only appear in the card, got callback text %q", ctx.alerts)
+	}
 	if time.Since(startedAt) > time.Second {
 		t.Fatalf("sync handler blocked the update loop for %s", time.Since(startedAt))
 	}

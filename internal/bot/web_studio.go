@@ -312,9 +312,9 @@ func webPreviewSongs(draft aiPlaylistDraft) []web.AIPreviewSong {
 	for _, candidate := range draft.Candidates {
 		byID[candidate.ID] = candidate
 	}
-	songs := make([]web.AIPreviewSong, 0, aiPlaylistPreviewLimit)
+	songs := make([]web.AIPreviewSong, 0, aiPlaylistWebPreviewLimit)
 	for _, item := range draft.Plan.Playlist {
-		if len(songs) >= aiPlaylistPreviewLimit {
+		if len(songs) >= aiPlaylistWebPreviewLimit {
 			break
 		}
 		candidate := byID[item.ID]
