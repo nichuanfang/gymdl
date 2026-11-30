@@ -52,6 +52,9 @@ telegram:
     - ""
   webhook_url: ""  # Webhook 地址 (mode=2 时必填)
   webhook_port: 9000  # Webhook 模式下监听端口
+  accompaniment:
+    enable: false # 启用 MVSep 免费档伴奏提取
+    api_key: "" # MVSep API token
 
 # qq音乐api配置
 qq_music_api:

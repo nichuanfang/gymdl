@@ -70,6 +70,7 @@ func helpText() string {
 /ai_playlist 生成 AI 歌单或检查普通歌单
 
 <b>曲库</b>
+/accompaniment 实时选歌，或附上找歌描述，确认后排队提取伴奏
 /audio_check 逐首处理低码率、损坏、疑似缺尾和重复录音
 /empty_trash 预览后清空回收站
 会删除歌曲文件，并清理 MusicRAG 状态与 Pinecone 向量
@@ -361,6 +362,7 @@ func botCommands() []tb.Command {
 		{Text: "recommend", Description: "个性化推荐"},
 		{Text: "favorites", Description: "收藏同步"},
 		{Text: "audio_check", Description: "曲库体检"},
+		{Text: "accompaniment", Description: "提取伴奏"},
 		{Text: "empty_trash", Description: "清空回收站"},
 		{Text: "status", Description: "服务状态"},
 		{Text: "help", Description: "使用帮助"},

@@ -138,7 +138,7 @@ cd webui && npm run dev
 - **`/rediscover` 找回遗珠**：每次从曲库缺少的已听或已收藏歌曲里挑一首。可在「更多设置」切换网易云、QQ 音乐或 YouTube。候选来自 Last.fm 历史和已绑定收藏，优先收藏、反复播放但很久没听的歌。歌名可打开平台试听，再决定入库或设为不再推荐。
 - 遗珠和个性化推荐的「换一首」会在原卡继续找歌。「上一首」「下一首」可回看本次已经找到的歌及其入库状态。入库、待确认、重试和详情在原卡查看和处理。新歌曲卡片上的按钮有效期为 7 天，待办和异常可从 `/favorites` 查看。
 - **`/favorites`**：在授权私聊中绑定网易云、QQ 和 YouTube 收藏。先用 CookieCloud 登录网易云／YouTube，QQ 使用 `/qq_login`；选择来源后先核对账号和完整收藏数量，确认才建立基线。也可使用 `/favorites bind netease`、`/favorites bind qq`、`/favorites bind youtube`。
-- **首次接入不会批量下载已有收藏**。历史收藏通过“预览历史收藏”进入推荐后选择下载；设置 `favorites.enable: true` 并重启后，后台默认每 10 分钟检查新喜欢。手机菜单顺序为 `/ai` → `/mode` → `/clear` → `/assign_playlist` → `/playlist_desc` → `/ai_playlist` → `/rediscover` → `/recommend` → `/favorites` → `/audio_check` → `/empty_trash` → `/status` → `/help`。`/qq_login` 仍可在私聊手动发送，不出现在菜单里。
+- **首次接入不会批量下载已有收藏**。历史收藏通过“预览历史收藏”进入推荐后选择下载；设置 `favorites.enable: true` 并重启后，后台默认每 10 分钟检查新喜欢。手机菜单顺序为 `/ai` → `/mode` → `/clear` → `/assign_playlist` → `/playlist_desc` → `/ai_playlist` → `/rediscover` → `/recommend` → `/favorites` → `/audio_check` → `/accompaniment` → `/empty_trash` → `/status` → `/help`。`/qq_login` 仍可在私聊手动发送，不出现在菜单里。
 - CarPlay 中在音乐 App 点“喜欢／收藏”即可触发后续同步，无需分享到 TG；车辆有收藏按钮不代表支持 Siri 语音收藏。YouTube 与 YouTube Music 合并相同视频 ID；普通视频点赞会过滤非音乐内容，身份不明确的歌曲留待确认。
 - 优先原平台下载；跨平台仅接受明确的同歌手、同版本候选。现场、翻唱、混音不自动互换。不确定项可在 `/favorites` 核对原链接后确认或跳过。取消喜欢不删除曲库文件。
 - 某一轮读不到完整收藏时保留原基线，只把原因写入日志，不暂停来源，也不推送告警；下一轮到点会再试。账号变化不会改写基线，需要重新预览绑定。手动暂停的来源保持停止，其未开始的自动任务也保持暂停，不会被自动打开。旧版自动暂停会在下一轮恢复；历史快照仍保留。收藏卡片分开显示“同步异常”和“入库异常”。
@@ -224,6 +224,9 @@ telegram:
     - '' # 用户白名单列表 (Telegram 用户 ID)
   webhook_url: '' # Webhook 地址 (mode=2 时必填)
   webhook_port: 9000 # Webhook 模式下监听端口
+  accompaniment:
+    enable: false # 启用 MVSep 免费档伴奏提取
+    api_key: '' # MVSep API token
 
 # qq音乐api配置
 qq_music_api:
@@ -357,6 +360,8 @@ n8n_config:
 > 📚 **歌单配置**：连接信息归属 `playlist_organizer`。歌单名称和描述只保存在 SQLite。每天 04:10 从 Navidrome 同步名称，已有描述保持不变；新歌单的第一句描述来自 Navidrome 备注。用 `/playlist_desc` 或控制台修改描述。
 
 > 🎼 **歌单整理**：`/assign_playlist` 默认逐首手动确认。每首歌先展示歌曲卡片；开启 AI 建议后，WebSearch 和分类完成时才显示长期使用的 Nginx 歌单选择页面，确保 AI 匹配能作为默认勾选项。等待期间可跳过本首或结束整理；AI 不可用时仍可手动选择。整理过程中随时可点卡片底部的「⚡ 自动整理剩余歌曲」切到半自动：AI 选中歌单就直接归档并继续下一首，只有 AI 匹配不到歌单或调用失败时才停下等你选；点「✋ 改为手动确认」可切回。把 `playlist_organizer.auto_assign` 设为 `true` 则从第一首起就半自动。两种方式都需要开启 `playlist_organizer.playlist_assist` 和 `ai.enable`，会使用歌曲来源备注协助核验。MusicRAG 仍消费 n8n `music_rag` 表；请配置 `n8n_config.n8n_base_url`、有数据表行读取/新增/删除权限的 `n8n_config.api_key` 和 `n8n_config.music_rag_table_id`。未配置时歌单仍会更新，但机器人会明确提示 MusicRAG 状态未同步；`/empty_trash` 必须配置状态表桥接后才会执行。
+- **`/accompaniment` 提取伴奏**：注册 [MVSep 免费账户](https://mvsep.com/en/plans)，取得 API token，关闭账户里的付费积分消费，然后配置 `telegram.accompaniment.enable` 和 `telegram.accompaniment.api_key`。在 [@BotFather](https://t.me/BotFather) 用 `/setinline` 启用机器人的 Inline Mode，再用 `/setinlinefeedback` 设为 100%，点选后即可自动弹出私聊确认。未开启反馈时，可点所选结果下方的「在机器人私聊确认」。授权私聊里发送 `/accompaniment`，点「搜索曲库」，按歌名、歌手或专辑筛选。也可在指令后用自然语言找歌，例如 `/accompaniment 周杰伦那首歌词有故事的小黄花的歌`。Gymdl 会用 AI 和现有找歌能力核对真实曲目，再按匹配度展示已入库的版本。AI 不可用时按曲库关键词筛选。选中歌曲后在机器人私聊确认上传，任务进入 SQLite 队列并逐首处理。MVSep 使用 BS RoFormer 124 bands，完成后在私聊通知并回传 320 kbps MP3。免费档最多 50 次/天，单文件上限 100 MB、10 分钟。
+
 > 🤖 **AI 智能歌单**：`/ai_playlist` 在 gymdl 中直接调用 AI、Pinecone 和 Navidrome，可从已有的 `[AI]` 歌单中选择空歌单或已有曲目的歌单。文本模型复用 `ai.base_url`、`ai.api_key` 和 `ai.model`；Embedding 可单独设置 `embedding_base_url`、`embedding_api_key` 与服务返回的模型 ID。Embedding 模型、namespace 和 1536 维索引必须与 MusicRAG 入库配置一致；检索意图和歌单编排模型可通过 `query_model` / `playlist_model` 覆盖。
 
 ### 歌单与回收站流程

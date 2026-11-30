@@ -82,13 +82,20 @@ type LogConfig struct {
 }
 
 type TelegramConfig struct {
-	Enable       bool     `yaml:"enable"`        // 是否启用该服务
-	Mode         int      `yaml:"mode"`          // 运行模式: 1长轮询, 2Webhook   开发环境推荐1,生产环境推荐2
-	ChatID       string   `yaml:"chat_id"`       // chat_id 机器人ID
-	BotToken     string   `yaml:"bot_token"`     // telegram机器人token
-	AllowedUsers []string `yaml:"allowed_users"` // 白名单列表 填用户ID
-	WebhookURL   string   `yaml:"webhook_url"`   // webhook地址 运行模式为2时必填
-	WebhookPort  int      `yaml:"webhook_port"`  // webhook模式监听的端口
+	Enable        bool                 `yaml:"enable"`        // 是否启用该服务
+	Mode          int                  `yaml:"mode"`          // 运行模式: 1长轮询, 2Webhook   开发环境推荐1,生产环境推荐2
+	ChatID        string               `yaml:"chat_id"`       // chat_id 机器人ID
+	BotToken      string               `yaml:"bot_token"`     // telegram机器人token
+	AllowedUsers  []string             `yaml:"allowed_users"` // 白名单列表 填用户ID
+	WebhookURL    string               `yaml:"webhook_url"`   // webhook地址 运行模式为2时必填
+	WebhookPort   int                  `yaml:"webhook_port"`  // webhook模式监听的端口
+	Accompaniment *AccompanimentConfig `yaml:"accompaniment"` // MVSep accompaniment extraction
+}
+
+// AccompanimentConfig enables free-tier MVSep requests from Telegram.
+type AccompanimentConfig struct {
+	Enable bool   `yaml:"enable"`
+	APIKey string `yaml:"api_key"`
 }
 
 type LrcAPIConfig struct {

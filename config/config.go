@@ -180,6 +180,9 @@ func (c *Config) setDefaults() {
 			Mode:   1,
 		}
 	}
+	if c.Telegram.Accompaniment == nil {
+		c.Telegram.Accompaniment = &AccompanimentConfig{}
+	}
 	if c.QQMusicApiConfig == nil {
 		c.QQMusicApiConfig = &QQMusicApiConfig{
 			Enable: false,

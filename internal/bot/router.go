@@ -32,6 +32,10 @@ func (app *BotApp) registerHandlers() {
 	app.bot.Handle("/recommend", app.RecommendCommand)
 	app.bot.Handle("/favorites", app.FavoritesCommand)
 	app.bot.Handle("/audio_check", app.AudioCheckCommand)
+	app.bot.Handle("/accompaniment", app.AccompanimentCommand)
+	app.bot.Handle(tb.OnQuery, app.HandleAccompanimentQuery)
+	app.bot.Handle(tb.OnInlineResult, app.HandleAccompanimentChoice)
+	app.bot.Handle(&accompanimentEndpoint, app.HandleAccompanimentCallback)
 	app.bot.Handle(&discoveryEndpoint, app.HandleDiscoveryCallback)
 	app.bot.Handle(&audioCheckEndpoint, app.HandleAudioCheckCallback)
 

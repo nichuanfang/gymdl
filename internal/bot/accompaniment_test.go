@@ -1,0 +1,389 @@
+package bot
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nichuanfang/gymdl/config"
+	"github.com/nichuanfang/gymdl/core"
+	"github.com/nichuanfang/gymdl/internal/aichat"
+	"github.com/nichuanfang/gymdl/internal/gin/controller/web"
+	"github.com/sashabaranov/go-openai"
+	tb "gopkg.in/telebot.v4"
+)
+
+func TestAccompanimentInlineSelectionAndQueue(t *testing.T) {
+	type request struct {
+		method string
+		body   map[string]json.RawMessage
+	}
+	requests := make(chan request, 20)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload map[string]json.RawMessage
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		method := filepath.Base(r.URL.Path)
+		requests <- request{method, payload}
+		if method == "sendMessage" || method == "editMessageText" {
+			fmt.Fprint(w, `{"ok":true,"result":{"message_id":43,"chat":{"id":10,"type":"private"}}}`)
+		} else {
+			fmt.Fprint(w, `{"ok":true,"result":true}`)
+		}
+	}))
+	defer server.Close()
+	bot, err := tb.NewBot(tb.Settings{Offline: true, Synchronous: true, Token: "1:test", URL: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	for _, song := range []string{"Artist/Album/First.flac", "Other/Different/Second.flac"} {
+		file := filepath.Join(root, song)
+		if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte("audio fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	queue, err := openAccompanimentQueue(filepath.Join(t.TempDir(), "queue.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer queue.db.Close()
+	app := &BotApp{bot: bot, cfg: &config.Config{
+		Tidy: &config.TidyConfig{Mode: 1, DistDir: root},
+		Telegram: &config.TelegramConfig{AllowedUsers: []string{"10", "11"},
+			Accompaniment: &config.AccompanimentConfig{Enable: true, APIKey: "test-key"}},
+	}}
+	app.accompaniment.queue = queue
+	bot.Use(app.AuthMiddleware)
+	bot.Handle("/accompaniment", app.AccompanimentCommand)
+	bot.Handle(tb.OnQuery, app.HandleAccompanimentQuery)
+	bot.Handle(tb.OnInlineResult, app.HandleAccompanimentChoice)
+	bot.Handle(&accompanimentEndpoint, app.HandleAccompanimentCallback)
+
+	next := func(method string) map[string]json.RawMessage {
+		t.Helper()
+		select {
+		case result := <-requests:
+			if result.method != method {
+				t.Fatalf("got %s, want %s", result.method, method)
+			}
+			return result.body
+		default:
+			t.Fatalf("missing %s", method)
+			return nil
+		}
+	}
+	markup := func(body map[string]json.RawMessage) tb.ReplyMarkup {
+		t.Helper()
+		var keyboard string
+		var result tb.ReplyMarkup
+		if err := json.Unmarshal(body["reply_markup"], &keyboard); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal([]byte(keyboard), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	user := &tb.User{ID: 10}
+	chat := &tb.Chat{ID: 10, Type: tb.ChatPrivate}
+	bot.ProcessUpdate(tb.Update{Message: &tb.Message{ID: 1, Sender: user, Chat: chat, Text: "/accompaniment"}})
+	if b := markup(next("sendMessage")).InlineKeyboard[0][0]; b.InlineQueryChat != accompanimentPrefix {
+		t.Fatalf("missing inline search trigger: %+v", b)
+	}
+	query := func(user *tb.User, chatType, text string) json.RawMessage {
+		bot.ProcessUpdate(tb.Update{Query: &tb.Query{ID: "q", Sender: user, ChatType: chatType, Text: text}})
+		response := next("answerInlineQuery")
+		if string(response["is_personal"]) != "true" {
+			t.Fatal("inline query must be personal")
+		}
+		return response["results"]
+	}
+	if got := string(query(&tb.User{ID: 12}, "private", "伴奏 First")); got != "[]" {
+		t.Fatalf("unapproved user received results: %s", got)
+	}
+	if got := string(query(user, "group", "伴奏 First")); got != "[]" {
+		t.Fatalf("group search received results: %s", got)
+	}
+	bot.ProcessUpdate(tb.Update{Message: &tb.Message{ID: 2, Sender: user, Chat: chat, Text: "/accompaniment First"}})
+	if b := markup(next("sendMessage")).InlineKeyboard[0][0]; !strings.Contains(b.Text, "First") {
+		t.Fatalf("keyword fallback selected the wrong song: %+v", b)
+	}
+
+	// The command uses the configured model and skills, then renders only real
+	// files. The model has neither write tools nor any library path.
+	var modelCalls int
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		modelCalls++
+		var req openai.ChatCompletionRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+		}
+		if len(req.Messages) != 2 || !strings.Contains(req.Messages[0].Content, "音乐推荐") ||
+			req.Messages[1].Content != "想找小时候听过的那一首" || len(req.Tools) != 0 {
+			t.Error("unexpected request to find an accompaniment candidate")
+		}
+		writeJSON(t, w, openai.ChatCompletionResponse{Choices: []openai.ChatCompletionChoice{{
+			Message: openai.ChatCompletionMessage{Content: `{"songs":[{"title":"Second"},{"title":"First","artist":"Artist"}]}`},
+		}}})
+	}))
+	defer model.Close()
+	modelConfig := openai.DefaultConfig("test-key")
+	modelConfig.BaseURL = model.URL
+	oldAI := core.GlobalAI
+	t.Cleanup(func() { core.GlobalAI = oldAI })
+	core.GlobalAI = &core.AI{Client: openai.NewClientWithConfig(modelConfig)}
+	app.cfg.AI = &config.AIConfig{Enable: true, Model: "test-model"}
+	app.aiSkills = aichat.NewSkillRegistry([]string{"../../skills"}, []string{"music-recommendation"})
+	bot.ProcessUpdate(tb.Update{Message: &tb.Message{ID: 3, Sender: user, Chat: chat, Text: "/accompaniment 想找小时候听过的那一首"}})
+	next("sendMessage")
+	ranked := next("editMessageText")
+	rankedRows := markup(ranked).InlineKeyboard
+	if len(rankedRows) != 2 || !strings.HasPrefix(rankedRows[0][0].Text, "First") ||
+		!bytes.Contains(ranked["text"], []byte("按匹配度排序")) || modelCalls != 1 {
+		t.Fatalf("natural-language search: %v", ranked)
+	}
+	if _, _, err := queue.next(t.Context()); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("search auto-enqueued a song: %v", err)
+	}
+	var results []struct {
+		ID, Title   string
+		ReplyMarkup tb.ReplyMarkup `json:"reply_markup"`
+	}
+	if err := json.Unmarshal(query(user, "private", "伴奏 First Album"), &results); err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || results[0].Title != "First" {
+		t.Fatalf("filtered results: %+v", results)
+	}
+	choice := tb.Update{InlineResult: &tb.InlineResult{ResultID: results[0].ID, Sender: user, MessageID: "inline"}}
+	bot.ProcessUpdate(choice)
+	confirmation := next("sendMessage")
+	if !bytes.Contains(confirmation["text"], []byte("上传完整音频到 MVSep")) {
+		t.Fatalf("missing upload disclosure: %s", confirmation["text"])
+	}
+	if _, _, err := queue.next(t.Context()); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("selection enqueued before confirmation: %v", err)
+	}
+	bot.ProcessUpdate(choice)
+	if len(requests) != 0 {
+		t.Fatal("replayed selection sent another confirmation")
+	}
+	confirm := markup(confirmation).InlineKeyboard[0][0].Data
+	click := func(data string, sender *tb.User, msg int) json.RawMessage {
+		t.Helper()
+		if len(data) > 64 {
+			t.Fatal("callback exceeds Telegram byte limit")
+		}
+		bot.ProcessUpdate(tb.Update{Callback: &tb.Callback{ID: "callback", Sender: sender,
+			Data: data, Message: &tb.Message{ID: msg, Chat: chat}}})
+		return next("answerCallbackQuery")["text"]
+	}
+	if got := click(confirm, &tb.User{ID: 11}, 43); !bytes.Contains(got, []byte("不属于你")) {
+		t.Fatalf("wrong user: %s", got)
+	}
+	if got := click(confirm, user, 42); !bytes.Contains(got, []byte("确认消息")) {
+		t.Fatalf("wrong message: %s", got)
+	}
+	if got := click(confirm, user, 43); !bytes.Contains(got, []byte("已加入提取队列")) {
+		t.Fatalf("queue acknowledgment: %s", got)
+	}
+	if got := next("editMessageText")["text"]; !bytes.Contains(got, []byte("已加入提取队列")) {
+		t.Fatalf("queued card: %s", got)
+	}
+	if got := click(confirm, user, 43); !bytes.Contains(got, []byte("已过期")) {
+		t.Fatalf("duplicate confirmation: %s", got)
+	}
+	job, mode, err := queue.next(t.Context())
+	if err != nil || mode != 1 || job.file.Path != "Artist/Album/First.flac" || job.user != 10 || job.message != 43 {
+		t.Fatalf("queued job: %+v mode=%d err=%v", job, mode, err)
+	}
+}
+
+func TestAccompanimentResumesPollingWithoutResubmittingAndDeliversAudio(t *testing.T) {
+	ctx := t.Context()
+	dbPath := filepath.Join(t.TempDir(), "queue.sqlite")
+	queue, err := openAccompanimentQueue(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := web.FileEntry{Path: "Artist/Album/Song.flac", Name: "Song.flac"}
+	if added, err := queue.enqueue(ctx, "first", 10, 40, file, 2); err != nil || !added {
+		t.Fatalf("enqueue = %v, %v", added, err)
+	}
+	if added, err := queue.enqueue(ctx, "duplicate", 10, 41, file, 2); err != nil || added {
+		t.Fatalf("active duplicate = %v, %v", added, err)
+	}
+	job, _, err := queue.next(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job.hash, job.started = "remote-hash", time.Now().Unix()
+	if err := queue.change(ctx, job, "polling"); err != nil {
+		t.Fatal(err)
+	}
+	if err := queue.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	queue, err = openAccompanimentQueue(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer queue.db.Close()
+	job, mode, err := queue.next(ctx)
+	if err != nil || mode != 2 || job.hash != "remote-hash" || job.state != "polling" {
+		t.Fatalf("reopened queue: %+v, mode=%d, %v", job, mode, err)
+	}
+	sent := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/sendAudio") {
+			if err := r.ParseMultipartForm(1 << 20); err != nil {
+				t.Error(err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			f, _, err := r.FormFile("audio")
+			if err != nil {
+				t.Error(err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			defer f.Close()
+			body, _ := io.ReadAll(f)
+			sent <- r.FormValue("chat_id") + ":" + string(body)
+		}
+		fmt.Fprint(w, `{"ok":true,"result":{"message_id":43,"chat":{"id":10,"type":"private"}}}`)
+	}))
+	defer server.Close()
+	bot, err := tb.NewBot(tb.Settings{Offline: true, Token: "1:test", URL: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &BotApp{bot: bot}
+	app.accompaniment.queue = queue
+	client := &mockAccompaniment{t: t}
+	if err := app.extractQueuedAccompaniment(ctx, &job, mode, client); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-sent:
+		if got != "10:instrumental" {
+			t.Fatalf("audio = %q", got)
+		}
+	default:
+		t.Fatal("no audio notification")
+	}
+	job, _, err = queue.next(ctx)
+	if err != nil || job.state != "delivering" {
+		t.Fatalf("pre-delivery state was not persisted: %+v, %v", job, err)
+	}
+	if err := app.processAccompanimentJob(ctx, job, mode); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent) != 0 {
+		t.Fatal("recovered an uncertain delivery by sending the audio a second time")
+	}
+	if _, _, err := queue.next(ctx); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("finished job still in queue: %v", err)
+	}
+}
+
+type mockAccompaniment struct{ t *testing.T }
+
+func (m *mockAccompaniment) Submit(context.Context, string) (string, error) {
+	m.t.Error("resumed job was submitted twice")
+	return "", errors.New("unexpected submit")
+}
+
+func (m *mockAccompaniment) Result(_ context.Context, hash string) (string, error) {
+	if hash != "remote-hash" {
+		m.t.Errorf("incorrect poll hash: %s", hash)
+	}
+	return "https://mvsep.com/result.mp3", nil
+}
+
+func (m *mockAccompaniment) Download(_ context.Context, _ string, dst io.Writer) error {
+	_, err := io.WriteString(dst, "instrumental")
+	return err
+}
+
+func TestAccompanimentRanksTheRequestedRecording(t *testing.T) {
+	files := []web.FileEntry{
+		{Name: "别的歌手 - 晴天.flac"},
+		{Name: "周杰伦 - 晴天（Live）.flac", Artist: "周杰伦", Album: "演唱会"},
+		{Name: "周杰伦 - 晴天.flac", Artist: "周杰伦", Album: "叶惠美"},
+	}
+	hints := []accompanimentSongHint{{Title: "晴天", Artist: "周杰倫"}}
+	got := rankAccompanimentSongs(files, hints)
+	if len(got) != 2 || got[0] != files[2] || got[1] != files[1] {
+		t.Fatalf("recording order: %+v", got)
+	}
+	hints[0].Title = "晴天（Live）"
+	got = rankAccompanimentSongs(files, hints)
+	if len(got) != 1 || got[0] != files[1] {
+		t.Fatalf("live recording: %+v", got)
+	}
+}
+
+func TestAccompanimentInvalidAINeverQueues(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "Artist/Album/First.flac")
+	if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("audio fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	queue, err := openAccompanimentQueue(filepath.Join(t.TempDir(), "queue.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer queue.db.Close()
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(t, w, openai.ChatCompletionResponse{Choices: []openai.ChatCompletionChoice{{
+			Message: openai.ChatCompletionMessage{Content: `not json`},
+		}}})
+	}))
+	defer model.Close()
+	modelConfig := openai.DefaultConfig("test-key")
+	modelConfig.BaseURL = model.URL
+	oldAI := core.GlobalAI
+	t.Cleanup(func() { core.GlobalAI = oldAI })
+	core.GlobalAI = &core.AI{Client: openai.NewClientWithConfig(modelConfig)}
+	app := &BotApp{cfg: &config.Config{
+		Tidy: &config.TidyConfig{Mode: 1, DistDir: root},
+		AI:   &config.AIConfig{Enable: true, Model: "test-model"},
+	}}
+	app.accompaniment.queue = queue
+	files, more, err := app.searchAccompaniment("First", 0, accompanimentCandidateLimit, time.Second)
+	if err != nil || more || len(files) != 1 {
+		t.Fatalf("keyword fallback = %+v, more=%v, %v", files, more, err)
+	}
+	hints := app.accompanimentSongHints(t.Context(), core.GlobalAI.Client, "First")
+	if hints != nil {
+		t.Fatalf("invalid AI JSON returned hints: %+v", hints)
+	}
+	if _, _, err := queue.next(t.Context()); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("invalid AI response enqueued a job: %v", err)
+	}
+	if got := rankAccompanimentSongs(files, []accompanimentSongHint{{Title: "Different"}}); len(got) != 0 {
+		t.Fatalf("unmatched AI candidate returned a library file: %+v", got)
+	}
+}

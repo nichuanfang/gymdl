@@ -46,6 +46,7 @@ type BotApp struct {
 	activeMusicKeys            map[string]struct{}
 	musicActionMu              sync.Mutex
 	musicActions               map[string]pendingMusicAction
+	accompaniment              accompanimentState
 	audioCheckMu               sync.Mutex
 	audioCheckCardMu           sync.Mutex
 	audioCheckTrashMu          sync.Mutex
@@ -94,7 +95,7 @@ func NewBotApp(cfg *config.Config) (*BotApp, error) {
 	botSettings := tb.Settings{
 		Token: cfg.Telegram.BotToken,
 		// 默认使用 polling，后面可切换
-		Poller: &tb.LongPoller{Timeout: 10},
+		Poller: &tb.LongPoller{Timeout: 10, AllowedUpdates: tb.AllowedUpdates},
 	}
 
 	// 检查是否启用代理配置
@@ -109,6 +110,7 @@ func NewBotApp(cfg *config.Config) (*BotApp, error) {
 			}
 			// 配置 HTTP 客户端，使用代理
 			botSettings.Client = &http.Client{
+				Timeout: time.Minute,
 				Transport: &http.Transport{
 					Proxy: http.ProxyURL(&url.URL{
 						Scheme: cfg.ProxyConfig.Scheme,
@@ -125,7 +127,8 @@ func NewBotApp(cfg *config.Config) (*BotApp, error) {
 
 	if cfg.Telegram.Mode == 2 {
 		webhook := &tb.Webhook{
-			Listen: ":" + fmt.Sprint(cfg.Telegram.WebhookPort),
+			Listen:         ":" + fmt.Sprint(cfg.Telegram.WebhookPort),
+			AllowedUpdates: tb.AllowedUpdates,
 			Endpoint: &tb.WebhookEndpoint{
 				PublicURL: cfg.Telegram.WebhookURL,
 			},
@@ -166,6 +169,7 @@ func NewBotApp(cfg *config.Config) (*BotApp, error) {
 	web.SetPlaylistAssignmentSelectionHandler(app.HandlePlaylistAssignmentWebAppSelection)
 	app.initAI()
 	app.initDiscovery()
+	app.initAccompaniment()
 	app.initPlaylistCatalog()
 	app.registerWebStudio()
 	//注册处理器
@@ -212,6 +216,7 @@ func signalWebhookStop(stop chan struct{}) {
 // Start 启动机器人
 func (app *BotApp) Start() {
 	app.restoreAudioChecks(app.bot)
+	app.startAccompanimentWorker()
 	if app.discovery != nil {
 		ctx, cancel := context.WithCancel(context.Background())
 		app.discoveryCancel = cancel
@@ -252,6 +257,7 @@ func (app *BotApp) syncCommandMenu() {
 
 // Stop 关闭机器人
 func (app *BotApp) Stop() {
+	app.stopAccompaniment()
 	app.stopAudioCheck()
 	if app.discoveryCancel != nil {
 		app.discoveryCancel()
