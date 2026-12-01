@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nichuanfang/gymdl/core"
+	"github.com/nichuanfang/gymdl/internal/gin/controller/web"
 	"github.com/nichuanfang/gymdl/processor/music"
 	"github.com/nichuanfang/gymdl/utils"
 	tb "gopkg.in/telebot.v4"
@@ -24,24 +25,25 @@ const (
 var musicActionCallbackEndpoint = tb.InlineButton{Unique: musicActionCallbackUnique}
 
 type pendingMusicAction struct {
-	userID        int64
-	chatID        int64
-	path          string
-	localPath     string
-	title         string
-	artist        string
-	album         string
-	extension     string
-	size          int64
-	sourceURL     string
-	busy          bool
-	choice        string
-	confirmSource bool
-	storage       string
-	expiresAt     time.Time
-	origin        *tb.Message
-	markup        *tb.ReplyMarkup
-	deleting      bool
+	userID              int64
+	chatID              int64
+	path                string
+	localPath           string
+	title               string
+	artist              string
+	album               string
+	extension           string
+	size                int64
+	sourceURL           string
+	busy                bool
+	choice              string
+	confirmSource       bool
+	storage             string
+	expiresAt           time.Time
+	origin              *tb.Message
+	markup              *tb.ReplyMarkup
+	deleting            bool
+	accompanimentSource *web.FileEntry
 	// checkToken points back at the health-check card that opened this action,
 	// so the source/confirm cards can offer a 返回体检 button.
 	checkToken string

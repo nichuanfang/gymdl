@@ -68,6 +68,15 @@ func WarmLibraryThumbnail(ctx context.Context, cfg *config.PlaylistOrganizerConf
 	return err
 }
 
+// ReadLibraryArtwork retrieves the library cover at the size used for audio tags.
+func ReadLibraryArtwork(ctx context.Context, cfg *config.PlaylistOrganizerConfig, id string) ([]byte, error) {
+	body, _, err := navidromeCover(ctx, cfg, libraryPreviewClient, id, musiccover.Size)
+	if err != nil {
+		return nil, err
+	}
+	return encodePreviewJPEG(body, musiccover.Size)
+}
+
 func cacheLibraryThumbnail(ctx context.Context, cfg *config.PlaylistOrganizerConfig, id string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()

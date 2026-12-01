@@ -1,8 +1,11 @@
 package bot
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
+	"image"
 	"io"
 	"os"
 	"path"
@@ -11,13 +14,50 @@ import (
 
 	"github.com/nichuanfang/gymdl/config"
 	"github.com/nichuanfang/gymdl/core"
+	"github.com/nichuanfang/gymdl/internal/gin/controller/web"
 	"github.com/nichuanfang/gymdl/processor/music"
 	"github.com/nichuanfang/gymdl/utils"
+	"go.senan.xyz/taglib"
 )
+
+func (app *BotApp) accompanimentArtwork(ctx context.Context, file *web.FileEntry) []byte {
+	if file == nil {
+		return nil
+	}
+	if library := app.accompanimentLibrary(); library != nil {
+		id := library.Covers[libraryCoverPath(file.Path)]
+		if web.ValidLibraryCoverID(id) {
+			if cover, err := web.ReadLibraryArtwork(ctx, app.cfg.PlaylistOrganizer, id); err == nil {
+				return cover
+			}
+		}
+	}
+	// Some library files have embedded artwork before Navidrome indexes them.
+	if _, err := web.CurrentLibraryAudioPathContext(ctx, app.cfg, *file); err != nil {
+		return nil
+	}
+	source, cleanup, err := web.MaterializeLibraryAudio(ctx, app.cfg, *file)
+	if err != nil {
+		return nil
+	}
+	if cleanup != nil {
+		defer cleanup()
+	}
+	raw, err := taglib.ReadImage(source)
+	if err != nil || len(raw) == 0 || len(raw) > 10<<20 {
+		return nil
+	}
+	dim, _, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil || dim.Width <= 0 || dim.Height <= 0 || int64(dim.Width)*int64(dim.Height) > 16_000_000 {
+		return nil
+	}
+	cover, _ := utils.ResizeMusicCover(raw)
+	return cover
+}
 
 // storeAccompanimentAudio copies the delivered track into the configured
 // library. The original staging file remains available if storage fails.
-func storeAccompanimentAudio(cfg *config.Config, song *music.SongInfo, source string) (destination string, deferred bool, err error) {
+func storeAccompanimentAudio(cfg *config.Config, song *music.SongInfo, source string, cover []byte) (destination string, deferred bool, err error) {
 	if cfg == nil || cfg.Tidy == nil || song == nil {
 		return "", false, fmt.Errorf("整理配置不可用")
 	}
@@ -25,6 +65,24 @@ func storeAccompanimentAudio(cfg *config.Config, song *music.SongInfo, source st
 		return "", false, fmt.Errorf("伴奏文件不存在")
 	}
 	name := accompanimentLibraryFileName(song)
+	// Keep the playable result intact while preparing tags and the final file name.
+	dir, err := os.MkdirTemp(filepath.Dir(source), "ingest-")
+	if err != nil {
+		return "", false, err
+	}
+	defer os.RemoveAll(dir)
+	namedSource := filepath.Join(dir, name)
+	if err := copyAccompanimentFile(source, namedSource); err != nil {
+		return "", false, err
+	}
+	if err := music.WriteTags(song, namedSource); err != nil {
+		return "", false, err
+	}
+	if len(cover) > 0 {
+		if err := taglib.WriteImage(namedSource, cover); err != nil {
+			return "", false, err
+		}
+	}
 	switch cfg.Tidy.Mode {
 	case 1:
 		if strings.TrimSpace(cfg.Tidy.DistDir) == "" {
@@ -34,23 +92,13 @@ func storeAccompanimentAudio(cfg *config.Config, song *music.SongInfo, source st
 			return "", false, fmt.Errorf("创建曲库目录失败: %w", err)
 		}
 		dst := filepath.Join(cfg.Tidy.DistDir, name)
-		if err := copyAccompanimentFile(source, dst); err != nil {
+		if err := copyAccompanimentFile(namedSource, dst); err != nil {
 			return "", false, err
 		}
 		return dst, false, nil
 	case 2:
 		if core.GlobalWebDAV == nil {
 			return "", false, fmt.Errorf("WebDAV 未初始化")
-		}
-		// WebDAV uses the local basename for both direct and deferred uploads.
-		dir, err := os.MkdirTemp(filepath.Dir(source), "ingest-")
-		if err != nil {
-			return "", false, err
-		}
-		defer os.RemoveAll(dir)
-		namedSource := filepath.Join(dir, name)
-		if err := copyAccompanimentFile(source, namedSource); err != nil {
-			return "", false, err
 		}
 		remoteDir := path.Join(accompanimentDirectoryPart(song.SongArtists), accompanimentDirectoryPart(song.SongAlbum))
 		item, err := core.GlobalWebDAV.UploadOrStage(namedSource, remoteDir)

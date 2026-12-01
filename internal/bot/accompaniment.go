@@ -14,7 +14,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/nichuanfang/gymdl/internal/gin/controller/web"
 	"github.com/nichuanfang/gymdl/internal/musiccover"
-	"github.com/nichuanfang/gymdl/processor"
 	"github.com/nichuanfang/gymdl/processor/music"
 	"github.com/nichuanfang/gymdl/utils"
 	"golang.org/x/sync/singleflight"
@@ -377,13 +376,15 @@ func (app *BotApp) ingestAccompanimentFile(c tb.Context, token string, action pe
 		return c.Respond(&tb.CallbackResponse{Text: "伴奏缺少标题或艺人信息，无法入库。", ShowAlert: true})
 	}
 	_ = c.Respond(&tb.CallbackResponse{Text: "正在入库伴奏…"})
+	coverCtx, cancelCover := context.WithTimeout(context.Background(), 15*time.Second)
+	cover := app.accompanimentArtwork(coverCtx, action.accompanimentSource)
+	cancelCover()
 	song := &music.SongInfo{
-		SongName: title, SongArtists: artist, SongAlbum: album,
-		FileExt: action.extension, MusicSize: action.size,
-		SourceURL: action.sourceURL, MusicPath: action.localPath,
-		Tidy: processor.DetermineTidyType(app.cfg),
+		SongName: strings.TrimPrefix(title, artist+" - "), SongArtists: artist, SongAlbum: album,
+		Lyric: "[00:00.00]此歌曲为没有填词的纯音乐，请您欣赏",
+		Genre: "纯音乐",
 	}
-	dest, pending, err := storeAccompanimentAudio(app.cfg, song, action.localPath)
+	dest, pending, err := storeAccompanimentAudio(app.cfg, song, action.localPath, cover)
 	if err != nil {
 		utils.WarnWithFormat("[Telegram] Could not store the accompaniment file")
 		return c.Edit("伴奏入库失败。可重试入库，或重新提取后再试。", cloneMusicActionMarkup(action.markup))
@@ -399,5 +400,8 @@ func (app *BotApp) ingestAccompanimentFile(c tb.Context, token string, action pe
 	text := heading + "\n\n🎵 <b>" + utils.EscapeHTML(utils.TruncateString(title, 80)) +
 		"</b>\n🎤 " + utils.EscapeHTML(utils.TruncateString(artist, 80)) +
 		"\n📁 " + utils.EscapeHTML(dest)
+	if len(cover) == 0 {
+		text += "\n未能读取原曲封面。"
+	}
 	return c.Edit(text, tb.ModeHTML, &tb.ReplyMarkup{})
 }

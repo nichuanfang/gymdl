@@ -43,23 +43,23 @@ type Processor interface {
 /* ---------------------- 音乐结构体定义 ---------------------- */
 // SongInfo 音乐信息
 type SongInfo struct {
-	SongName        string // 音乐名称
-	SongArtists     string // 艺术家
-	SongAlbum       string // 专辑
-	SongAlbumArtist string // 专辑艺术家
-	FileExt         string // 格式
-	MusicSize       int64  // 音乐大小
-	Bitrate         string // 码率
-	Duration        int    // 时长
-	Url             string `json:"-"` // 下载地址，仅在下载流程中使用
-	SourceURL       string // 公开歌曲页
-	MusicPath       string // 音乐文件路径
-	PicUrl          string // 封面图url
+	SongName        string             // 音乐名称
+	SongArtists     string             // 艺术家
+	SongAlbum       string             // 专辑
+	SongAlbumArtist string             // 专辑艺术家
+	FileExt         string             // 格式
+	MusicSize       int64              // 音乐大小
+	Bitrate         string             // 码率
+	Duration        int                // 时长
+	Url             string             `json:"-"` // 下载地址，仅在下载流程中使用
+	SourceURL       string             // 公开歌曲页
+	MusicPath       string             // 音乐文件路径
+	PicUrl          string             // 封面图url
 	Lyric           string             // 歌词
 	LyricEvidence   lyricmeta.Evidence `json:"lyric_evidence,omitempty"` // 可用于判重的歌词证据
 	Year            int                // 年份
-	Genre           string // 流派
-	Tidy            string // 入库方式(默认/webdav)
+	Genre           string             // 流派
+	Tidy            string             // 入库方式(默认/webdav)
 }
 
 type imageResult struct {
@@ -311,6 +311,9 @@ func songTags(song *SongInfo) map[string][]string {
 	}
 	if source := strings.TrimSpace(song.SourceURL); source != "" {
 		tags[taglib.Comment] = []string{source}
+	}
+	if genre := strings.TrimSpace(song.Genre); genre != "" {
+		tags[taglib.Genre] = []string{genre}
 	}
 	return tags
 }

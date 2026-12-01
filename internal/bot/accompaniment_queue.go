@@ -337,6 +337,11 @@ func (app *BotApp) updateAccompanimentReady(job accompanimentJob, message *tb.Me
 	text := "🎼 <b>" + utils.EscapeHTML(utils.TruncateString(accompanimentTitle(job.file), 80)) +
 		"（伴奏）已提取</b>\n\n可点「播放」试听，或将伴奏入库。"
 	app.setMusicActionMessages([]string{token}, message, markup, job.user, job.user)
+	app.musicActionMu.Lock()
+	action := app.musicActions[token]
+	action.accompanimentSource = &job.file
+	app.musicActions[token] = action
+	app.musicActionMu.Unlock()
 	if _, err := app.bot.Edit(message, text, tb.ModeHTML, markup); err != nil {
 		app.musicActionMu.Lock()
 		delete(app.musicActions, token)

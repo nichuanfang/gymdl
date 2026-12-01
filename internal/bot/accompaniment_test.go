@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -23,6 +25,7 @@ import (
 	"github.com/nichuanfang/gymdl/processor/music"
 	"github.com/sashabaranov/go-openai"
 	"github.com/studio-b12/gowebdav"
+	"go.senan.xyz/taglib"
 	"go.uber.org/zap"
 	tb "gopkg.in/telebot.v4"
 )
@@ -519,7 +522,9 @@ func TestAccompanimentInvalidAINeverQueues(t *testing.T) {
 
 func TestStoreAccompanimentAudioCopiesWithoutMovingTelegramSource(t *testing.T) {
 	source := filepath.Join(t.TempDir(), "accompaniment.mp3")
-	if err := os.WriteFile(source, []byte("instrumental"), 0600); err != nil {
+	writeAudioCheckFixture(t, source, "-c:a", "libmp3lame")
+	original, err := os.ReadFile(source)
+	if err != nil {
 		t.Fatal(err)
 	}
 	cfg := &config.Config{Tidy: &config.TidyConfig{Mode: 1, DistDir: t.TempDir()}}
@@ -527,21 +532,21 @@ func TestStoreAccompanimentAudioCopiesWithoutMovingTelegramSource(t *testing.T) 
 		SongName: "Example (伴奏)", SongArtists: "Artist", SongAlbum: "Album",
 		FileExt: "mp3", MusicPath: source,
 	}
-	dest, pending, err := storeAccompanimentAudio(cfg, song, source)
+	dest, pending, err := storeAccompanimentAudio(cfg, song, source, nil)
 	if err != nil || pending {
 		t.Fatalf("local storage: pending=%v, err=%v", pending, err)
 	}
 	if filepath.Base(dest) != "Artist - Example（伴奏）.mp3" {
 		t.Fatalf("stored accompaniment name = %q", filepath.Base(dest))
 	}
-	data, err := os.ReadFile(dest)
-	if err != nil || string(data) != "instrumental" {
-		t.Fatalf("stored accompaniment = %q, %v", data, err)
+	stored, err := music.ReadTags(dest)
+	if err != nil || stored.SongName != song.SongName {
+		t.Fatalf("stored accompaniment = %+v, %v", stored, err)
 	}
-	if _, err := os.Stat(source); err != nil {
-		t.Fatalf("source removed before delivery completed: %v", err)
+	if data, err := os.ReadFile(source); err != nil || !bytes.Equal(data, original) {
+		t.Fatalf("staging source changed: %v", err)
 	}
-	if _, _, err := storeAccompanimentAudio(cfg, song, source); err == nil {
+	if _, _, err := storeAccompanimentAudio(cfg, song, source, nil); err == nil {
 		t.Fatal("an existing destination was overwritten")
 	}
 }
@@ -553,9 +558,7 @@ func TestAccompanimentIngestThroughCompletionCard(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := filepath.Join(staging, "accompaniment.mp3")
-	if err := os.WriteFile(source, []byte("instrumental"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	writeAudioCheckFixture(t, source, "-c:a", "libmp3lame")
 	bot, calls := checkTestBot(t)
 	app := checkTestApp(t, bot)
 	app.cfg.Telegram.AllowedUsers = []string{"7", "8"}
@@ -568,8 +571,22 @@ func TestAccompanimentIngestThroughCompletionCard(t *testing.T) {
 	app.accompaniment.queue = queue
 	app.registerHandlers()
 	job := accompanimentJob{user: 7, message: 42, file: web.FileEntry{
-		Name: "Artist - Song & Title.flac", Artist: "Artist", Album: "Album",
+		Path: "Artist/Album/Song.flac", Name: "Artist - Song & Title.flac", Artist: "Artist", Album: "Album",
 	}}
+	navidrome := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/rest/getCoverArt.view" || r.URL.Query().Get("id") != "mf-original" || r.URL.Query().Get("size") != "500" {
+			t.Errorf("unexpected library artwork request: %s", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "image/png")
+		if err := png.Encode(w, image.NewRGBA(image.Rect(0, 0, 64, 32))); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer navidrome.Close()
+	app.cfg.PlaylistOrganizer = &config.PlaylistOrganizerConfig{
+		NavidromeURL: navidrome.URL, NavidromeUsername: "test", NavidromePassword: "test",
+	}
+	app.accompaniment.library = &accompanimentLibrarySnapshot{Covers: map[string]string{job.file.Path: "mf-original"}}
 	card := &tb.Message{ID: job.message, Chat: &tb.Chat{ID: job.user, Type: tb.ChatPrivate}}
 	if err := app.updateAccompanimentReady(job, card, source); err != nil {
 		t.Fatal(err)
@@ -602,12 +619,22 @@ func TestAccompanimentIngestThroughCompletionCard(t *testing.T) {
 	completed := checkWait(t, calls, "editMessageText", nil)
 	if completed.messageID != "42" || completed.parseMode != tb.ModeHTML ||
 		!strings.Contains(completed.text, "伴奏入库成功") || !strings.Contains(completed.text, "Song &amp; Title") ||
-		strings.Contains(completed.markup, "入库伴奏") {
+		strings.Contains(completed.markup, "入库伴奏") || strings.Contains(completed.text, "未能读取原曲封面") {
 		t.Fatalf("ingest response = %+v", completed)
 	}
 	file := filepath.Join(app.cfg.Tidy.DistDir, "Artist - Song & Title（伴奏）.mp3")
-	if body, err := os.ReadFile(file); err != nil || string(body) != "instrumental" {
-		t.Fatalf("library file = %q, err=%v", body, err)
+	info, err := music.ReadTags(file)
+	if err != nil || info.SongName != "Song & Title（伴奏）" || info.SongArtists != "Artist" || info.SongAlbum != "Album" ||
+		info.Genre != "纯音乐" || info.Lyric != "[00:00.00]此歌曲为没有填词的纯音乐，请您欣赏" {
+		t.Fatalf("library tags = %+v, err=%v", info, err)
+	}
+	cover, err := taglib.ReadImage(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dim, format, err := image.DecodeConfig(bytes.NewReader(cover))
+	if err != nil || format != "jpeg" || dim.Width != 500 || dim.Height != 500 {
+		t.Fatalf("embedded cover = %+v, %q, err=%v", dim, format, err)
 	}
 	if _, err := os.Stat(source); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("staging source was not cleaned: %v", err)
@@ -619,12 +646,40 @@ func TestAccompanimentIngestThroughCompletionCard(t *testing.T) {
 	}
 }
 
+func TestAccompanimentArtworkReadsEmbeddedOriginalCover(t *testing.T) {
+	root := t.TempDir()
+	original := filepath.Join(root, "Song.mp3")
+	writeAudioCheckFixture(t, original, "-c:a", "libmp3lame")
+	var artwork bytes.Buffer
+	if err := png.Encode(&artwork, image.NewRGBA(image.Rect(0, 0, 64, 32))); err != nil {
+		t.Fatal(err)
+	}
+	if err := taglib.WriteImage(original, artwork.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &BotApp{cfg: &config.Config{Tidy: &config.TidyConfig{Mode: 1, DistDir: root}}}
+	file := &web.FileEntry{Path: "Song.mp3", Size: info.Size(), ModTime: info.ModTime()}
+	cover := app.accompanimentArtwork(t.Context(), file)
+	dim, format, err := image.DecodeConfig(bytes.NewReader(cover))
+	if err != nil || format != "jpeg" || dim.Width != 500 || dim.Height != 500 {
+		t.Fatalf("fallback cover = %+v, %q, err=%v", dim, format, err)
+	}
+	file.Size++
+	if cover := app.accompanimentArtwork(t.Context(), file); len(cover) != 0 {
+		t.Fatal("used artwork from a changed source file")
+	}
+}
+
 func TestStoreAccompanimentAudioUsesNamedWebDAVPayload(t *testing.T) {
 	for _, deferred := range []bool{false, true} {
 		t.Run(fmt.Sprintf("deferred=%t", deferred), func(t *testing.T) {
 			const name = "Artist - Song（伴奏）.mp3"
 			const destination = "Artist/Album/" + name
-			uploaded := make(chan string, 1)
+			uploaded := make(chan []byte, 1)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.Method {
 				case http.MethodOptions:
@@ -638,7 +693,7 @@ func TestStoreAccompanimentAudioUsesNamedWebDAVPayload(t *testing.T) {
 					if r.URL.Path != "/music/"+destination || err != nil {
 						t.Errorf("unexpected upload: %s (%v)", r.URL.Path, err)
 					}
-					uploaded <- string(body)
+					uploaded <- body
 					w.WriteHeader(http.StatusCreated)
 				default:
 					t.Errorf("unexpected WebDAV method %s", r.Method)
@@ -654,11 +709,17 @@ func TestStoreAccompanimentAudioUsesNamedWebDAVPayload(t *testing.T) {
 			core.GlobalWebDAV.Client = gowebdav.NewClient(server.URL, "", "")
 			core.GlobalWebDAV.Outbox = core.NewWebDAVOutbox(t.TempDir())
 			source := filepath.Join(t.TempDir(), "accompaniment.mp3")
-			if err := os.WriteFile(source, []byte("instrumental"), 0600); err != nil {
+			writeAudioCheckFixture(t, source, "-c:a", "libmp3lame")
+			original, err := os.ReadFile(source)
+			if err != nil {
 				t.Fatal(err)
 			}
-			song := &music.SongInfo{SongName: "Artist - Song（伴奏）", SongArtists: "Artist", SongAlbum: "Album"}
-			dest, pending, err := storeAccompanimentAudio(&config.Config{Tidy: &config.TidyConfig{Mode: 2}}, song, source)
+			song := &music.SongInfo{SongName: "Artist - Song（伴奏）", SongArtists: "Artist", SongAlbum: "Album", Lyric: "[00:00.00]纯音乐"}
+			var artwork bytes.Buffer
+			if err := png.Encode(&artwork, image.NewRGBA(image.Rect(0, 0, 32, 32))); err != nil {
+				t.Fatal(err)
+			}
+			dest, pending, err := storeAccompanimentAudio(&config.Config{Tidy: &config.TidyConfig{Mode: 2}}, song, source, artwork.Bytes())
 			if dest != destination || pending != deferred || err != nil {
 				t.Fatalf("WebDAV storage: %q, pending=%v, err=%v", dest, pending, err)
 			}
@@ -666,18 +727,30 @@ func TestStoreAccompanimentAudioUsesNamedWebDAVPayload(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			var payload string
 			if deferred {
 				if len(items) != 1 || items[0].FileName != name || items[0].Title != song.SongName || len(uploaded) != 0 {
 					t.Fatalf("unexpected upload queue: %+v", items)
 				}
-				if body, err := os.ReadFile(items[0].PayloadPath); err != nil || string(body) != "instrumental" {
-					t.Fatalf("deferred file = %q, err=%v", body, err)
+				payload = items[0].PayloadPath
+			} else {
+				if len(items) != 0 || len(uploaded) != 1 {
+					t.Fatal("expected one direct upload and no deferred files")
 				}
-			} else if len(items) != 0 || len(uploaded) != 1 || <-uploaded != "instrumental" {
-				t.Fatal("expected one direct upload and no deferred files")
+				payload = filepath.Join(t.TempDir(), name)
+				if err := os.WriteFile(payload, <-uploaded, 0600); err != nil {
+					t.Fatal(err)
+				}
 			}
-			if body, err := os.ReadFile(source); err != nil || string(body) != "instrumental" {
-				t.Fatalf("source file = %q, err=%v", body, err)
+			tags, err := music.ReadTags(payload)
+			if err != nil || tags.Lyric != song.Lyric {
+				t.Fatalf("WebDAV tags = %+v, err=%v", tags, err)
+			}
+			if cover, err := taglib.ReadImage(payload); err != nil || !bytes.Equal(cover, artwork.Bytes()) {
+				t.Fatalf("WebDAV cover size = %d, err=%v", len(cover), err)
+			}
+			if body, err := os.ReadFile(source); err != nil || !bytes.Equal(body, original) {
+				t.Fatalf("staging source changed: %v", err)
 			}
 		})
 	}
