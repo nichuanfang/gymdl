@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"crypto/md5"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,9 +16,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/nichuanfang/gymdl/config"
 	"github.com/nichuanfang/gymdl/internal/musiccover"
+	"github.com/nichuanfang/gymdl/utils"
 )
 
-func validLibraryID(value string) bool {
+func ValidLibraryCoverID(value string) bool {
 	if value == "" || len(value) > 128 {
 		return false
 	}
@@ -33,29 +35,57 @@ func validLibraryID(value string) bool {
 // The song ID is not a credential, and the handler never forwards the caller's
 // URL to Navidrome.
 func HandleLibraryCover(c *gin.Context) {
+	serveLibraryCover(c, c.Param("id"))
+}
+
+func serveLibraryCover(c *gin.Context, id string) {
+	if !ValidLibraryCoverID(id) {
+		c.Status(http.StatusBadRequest)
+		return
+	}
 	cfg := GetWebConfig()
 	if cfg == nil || cfg.PlaylistOrganizer == nil {
 		c.Status(http.StatusNotFound)
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 8*time.Second)
-	defer cancel()
-	client := &http.Client{Timeout: 8 * time.Second}
-	body, contentType, err := navidromeCover(ctx, cfg.PlaylistOrganizer, client, c.Param("id"), musiccover.LibraryPreviewSize)
+	body, err := cacheLibraryThumbnail(c.Request.Context(), cfg.PlaylistOrganizer, id)
 	if err != nil {
 		c.Status(http.StatusNotFound)
 		return
 	}
-	c.Header("Cache-Control", "public, max-age=86400")
-	c.Header("X-Content-Type-Options", "nosniff")
-	c.Data(http.StatusOK, contentType, body)
+	servePreviewJPEG(c, body)
+}
+
+var libraryPreviewClient = &http.Client{
+	Timeout: 4 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+}
+
+func WarmLibraryThumbnail(ctx context.Context, cfg *config.PlaylistOrganizerConfig, id string) error {
+	_, err := cacheLibraryThumbnail(ctx, cfg, id)
+	return err
+}
+
+func cacheLibraryThumbnail(ctx context.Context, cfg *config.PlaylistOrganizerConfig, id string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	key := fmt.Sprintf("%x:%s", sha256.Sum256([]byte(cfg.NavidromeURL+"\x00"+cfg.NavidromeUsername)), id)
+	return libraryPreviewImages.get(ctx, key, musiccover.LibraryPreviewSize, func(ctx context.Context) ([]byte, error) {
+		body, _, err := navidromeCover(ctx, cfg, libraryPreviewClient, id, musiccover.LibraryPreviewSize)
+		if err != nil && ctx.Err() == nil {
+			utils.DebugWithFormat("[Discovery] Navidrome thumbnail unavailable")
+		}
+		return body, err
+	})
 }
 
 func navidromeCover(ctx context.Context, cfg *config.PlaylistOrganizerConfig, client *http.Client, id string, size int) ([]byte, string, error) {
 	if cfg == nil || strings.TrimSpace(cfg.NavidromeURL) == "" || cfg.NavidromeUsername == "" || cfg.NavidromePassword == "" {
 		return nil, "", fmt.Errorf("navidrome is not configured")
 	}
-	if !validLibraryID(id) || size < 64 || size > 1000 {
+	if !ValidLibraryCoverID(id) || size < 64 || size > 1000 {
 		return nil, "", fmt.Errorf("invalid cover request")
 	}
 	if client == nil {

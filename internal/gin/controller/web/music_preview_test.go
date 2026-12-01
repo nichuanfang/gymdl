@@ -83,7 +83,7 @@ func TestHandleNeteaseMusicPreview(t *testing.T) {
 	for _, want := range []string{
 		`<meta property="og:site_name" content="网易云音乐">`,
 		`<meta property="og:description" content="">`,
-		cover + "?param=500y500",
+		`https://example.com/api/discovery/music-preview?id=109951165566379710&amp;image=netease`,
 		`<meta property="og:image:width" content="500">`,
 		`<meta property="og:image:height" content="500">`,
 		`<meta name="twitter:card" content="summary_large_image">`,

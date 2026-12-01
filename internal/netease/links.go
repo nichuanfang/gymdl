@@ -4,6 +4,7 @@ import (
 	"crypto/md5"
 	"encoding/base64"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 
@@ -77,6 +78,29 @@ func PreviewCoverURL(raw string) string {
 	}
 	u.RawQuery = "param=" + previewDimension()
 	return u.String()
+}
+
+// PreviewPictureID returns the numeric ID of a canonical CDN image. Checking
+// the whole path prevents the image proxy from forwarding caller-supplied URLs.
+func PreviewPictureID(raw string) string {
+	u, ok := neteaseArtwork(raw, true)
+	if !ok {
+		return ""
+	}
+	name := path.Base(u.Path)
+	id := strings.TrimSuffix(name, ".jpg")
+	if id == name {
+		return ""
+	}
+	n, err := strconv.ParseInt(id, 10, 64)
+	if err != nil {
+		return ""
+	}
+	canonical, ok := neteaseArtwork(CoverURLFromPictureID(n), true)
+	if !ok || canonical.Path != u.Path || strconv.FormatInt(n, 10) != id {
+		return ""
+	}
+	return id
 }
 
 func ValidSongID(id string) bool {

@@ -108,7 +108,10 @@ func TestAccompanimentInlineSelectionAndQueue(t *testing.T) {
 	user := &tb.User{ID: 10}
 	chat := &tb.Chat{ID: 10, Type: tb.ChatPrivate}
 	bot.ProcessUpdate(tb.Update{Message: &tb.Message{ID: 1, Sender: user, Chat: chat, Text: "/accompaniment"}})
-	if b := markup(next("sendMessage")).InlineKeyboard[0][0]; b.InlineQueryChat != accompanimentPrefix {
+	if got := next("sendMessage"); !bytes.Contains(got["text"], []byte("正在读取曲库")) {
+		t.Fatalf("missing cold start status: %v", got)
+	}
+	if b := markup(next("editMessageText")).InlineKeyboard[0][0]; b.InlineQueryChat != accompanimentPrefix {
 		t.Fatalf("missing inline search trigger: %+v", b)
 	}
 	query := func(user *tb.User, chatType, text string) json.RawMessage {
@@ -181,13 +184,14 @@ func TestAccompanimentInlineSelectionAndQueue(t *testing.T) {
 		t.Fatalf("a missing Navidrome path should leave the thumbnail empty: %q", results[0].ThumbURL)
 	}
 	app.accompaniment.mu.Lock()
-	app.accompaniment.libraryCovers = map[string]string{"Artist/Album/First.flac": "song-1"}
-	app.accompaniment.coversExpires = time.Now().Add(time.Minute)
+	app.accompaniment.library = &accompanimentLibrarySnapshot{
+		Files: app.accompaniment.library.Files, Covers: map[string]string{"Artist/Album/First.flac": "song-1"},
+	}
 	app.accompaniment.mu.Unlock()
 	if err := json.Unmarshal(query(user, "private", "伴奏 First Album"), &results); err != nil {
 		t.Fatal(err)
 	}
-	if len(results) != 1 || results[0].ThumbURL != "https://webapp.example.com/api/discovery/library-cover/song-1" {
+	if len(results) != 1 || results[0].ThumbURL != "https://webapp.example.com/api/discovery/music-preview?id=song-1&image=library" {
 		t.Fatalf("resolved thumbnail: %+v", results)
 	}
 	choice := tb.Update{InlineResult: &tb.InlineResult{ResultID: results[0].ID, Sender: user, MessageID: "inline"}}

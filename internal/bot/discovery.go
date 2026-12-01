@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -961,6 +962,9 @@ func discoveryTrackPreviewURL(track discovery.Track, webAppURL string, compact b
 	query := base.Query()
 	query.Set("platform", track.Platform)
 	query.Set(idKey, track.ID)
+	if track.Platform == "netease" && netease.PreviewPictureID(cover) != "" {
+		query.Set("v", "2")
+	}
 	if cover != "" {
 		query.Set("cover", cover)
 	}
@@ -1047,8 +1051,14 @@ func discoveryLinkPreview(previewURL string) map[string]any {
 	if previewURL == "" {
 		return map[string]any{"is_disabled": true}
 	}
-	// Leave the media size unset so Telegram renders the normal card preview.
-	return map[string]any{"url": previewURL}
+	options := map[string]any{"url": previewURL}
+	if u, err := url.Parse(previewURL); err == nil && u.Path == "/api/discovery/music-preview" {
+		query := u.Query()
+		if query.Get("platform") == "netease" && netease.PreviewPictureID(query.Get("cover")) != "" {
+			options["prefer_large_media"] = true
+		}
+	}
+	return options
 }
 
 func editDiscoveryText(bot tb.API, message tb.Editable, text string, markup *tb.ReplyMarkup, html bool, previewURL string) error {

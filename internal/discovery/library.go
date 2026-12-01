@@ -328,7 +328,7 @@ func (l *NavidromeLibrary) logger() *zap.Logger {
 
 type NavidromeAudio struct {
 	ID, Title, Artist, Album string
-	Path, Suffix             string
+	Path, Suffix, CoverArt   string
 	Duration                 float64
 	BitRate                  int
 	Size                     int64
@@ -337,25 +337,6 @@ type NavidromeAudio struct {
 func ReadNavidromeAudio(ctx context.Context, c *config.PlaylistOrganizerConfig, client *http.Client) ([]NavidromeAudio, error) {
 	audio, _, err := readNavidromeAudio(ctx, c, client)
 	return audio, err
-}
-
-type NavidromeSongRef struct {
-	ID   string `json:"id"`
-	Path string `json:"path"`
-}
-
-// ReadNavidromeSongRefs returns song IDs and relative paths for cover lookups.
-// It uses the cached library reader and never changes the search index.
-func ReadNavidromeSongRefs(ctx context.Context, c *config.PlaylistOrganizerConfig, client *http.Client) ([]NavidromeSongRef, error) {
-	audio, err := ReadNavidromeAudio(ctx, c, client)
-	if err != nil {
-		return nil, err
-	}
-	songs := make([]NavidromeSongRef, 0, len(audio))
-	for _, song := range audio {
-		songs = append(songs, NavidromeSongRef{ID: song.ID, Path: song.Path})
-	}
-	return songs, nil
 }
 
 type navidromeReadStats struct {

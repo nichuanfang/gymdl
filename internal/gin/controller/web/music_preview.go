@@ -13,6 +13,7 @@ import (
 	"github.com/nichuanfang/gymdl/internal/musiccover"
 	"github.com/nichuanfang/gymdl/internal/netease"
 	"github.com/nichuanfang/gymdl/internal/qqmusic"
+	"github.com/nichuanfang/gymdl/utils"
 )
 
 const musicPreviewTemplateSource = `<!doctype html>
@@ -66,6 +67,28 @@ type musicPreviewPageData struct {
 }
 
 func HandleMusicPreview(c *gin.Context) {
+	query, err := url.ParseQuery(c.Request.URL.RawQuery)
+	if err != nil {
+		c.Status(http.StatusBadRequest)
+		return
+	}
+	// Images use this same path so Telegram can reach them through the public
+	// WebApp reverse proxy, which forwards this exact path to gymdl.
+	if query.Has("image") {
+		if len(query) != 2 || len(query["image"]) != 1 || len(query["id"]) != 1 {
+			c.Status(http.StatusBadRequest)
+			return
+		}
+		switch query.Get("image") {
+		case "netease":
+			handleNeteasePreviewImage(c, query.Get("id"))
+		case "library":
+			serveLibraryCover(c, query.Get("id"))
+		default:
+			c.Status(http.StatusBadRequest)
+		}
+		return
+	}
 	c.Header("Cache-Control", "public, max-age=3600")
 	c.Header("Referrer-Policy", "no-referrer")
 	c.Header("X-Content-Type-Options", "nosniff")
@@ -73,19 +96,19 @@ func HandleMusicPreview(c *gin.Context) {
 	c.Header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 	c.Header("Content-Type", "text/html; charset=utf-8")
 
-	query, err := url.ParseQuery(c.Request.URL.RawQuery)
-	if err != nil {
-		c.Status(http.StatusBadRequest)
-		return
-	}
 	for key, values := range query {
 		switch key {
 		case "platform", "id", "mid", "cover", "title", "artist", "album", "duration", "compact":
 			if len(values) == 1 {
 				continue
 			}
+		case "v":
+			if len(values) == 1 && values[0] == "2" {
+				continue
+			}
 		}
 		c.Status(http.StatusBadRequest)
+		logMusicPreviewRejection(query.Get("platform"), "invalid_query")
 		return
 	}
 
@@ -114,13 +137,16 @@ func HandleMusicPreview(c *gin.Context) {
 			id := query.Get("id")
 			data.Platform = "网易云音乐"
 			data.CoverURL = netease.CoverURL(query.Get("cover"))
+			if pictureID := netease.PreviewPictureID(data.CoverURL); pictureID != "" {
+				data.CoverURL = musicPreviewImageURL(c, "netease", pictureID)
+			}
 			data.AppURL = netease.SongAppLink(id)
 			data.WebURL = netease.SongPageURL(id, "")
 		}
 	case "library":
-		if !query.Has("mid") && validLibraryID(query.Get("id")) {
+		if !query.Has("mid") && ValidLibraryCoverID(query.Get("id")) {
 			data.Platform = "曲库"
-			data.CoverURL = libraryCoverURL(c, query.Get("id"))
+			data.CoverURL = musicPreviewImageURL(c, "library", query.Get("id"))
 			data.CoverSize = musiccover.LibraryPreviewSize
 		}
 	}
@@ -134,6 +160,7 @@ func HandleMusicPreview(c *gin.Context) {
 	album, albumOK := musicPreviewText(query.Get("album"), 960)
 	if (query.Has("cover") && data.CoverURL == "") || (platform != "library" && data.AppURL == "") || !titleOK || !artistOK || !albumOK || title == "" || artist == "" {
 		c.Status(http.StatusBadRequest)
+		logMusicPreviewRejection(platform, "invalid_metadata")
 		return
 	}
 
@@ -142,6 +169,7 @@ func HandleMusicPreview(c *gin.Context) {
 		seconds, err := strconv.Atoi(rawDuration)
 		if err != nil || seconds <= 0 || seconds > 24*60*60 {
 			c.Status(http.StatusBadRequest)
+			logMusicPreviewRejection(platform, "invalid_duration")
 			return
 		}
 		duration = musicPreviewDuration(seconds)
@@ -182,10 +210,20 @@ func musicPreviewDuration(seconds int) string {
 	return fmt.Sprintf("%d:%02d", seconds/60, seconds%60)
 }
 
-func libraryCoverURL(c *gin.Context, id string) string {
+func logMusicPreviewRejection(platform, reason string) {
+	switch platform {
+	case "qq", "netease", "library":
+	default:
+		platform = "unknown"
+	}
+	utils.DebugWithFormat("[Discovery] Music preview rejected: platform=%s reason=%s", platform, reason)
+}
+
+func musicPreviewImageURL(c *gin.Context, image, id string) string {
 	host := strings.ToLower(c.Request.Host)
 	if host == "" {
 		return ""
 	}
-	return (&url.URL{Scheme: "https", Host: host, Path: "/api/discovery/library-cover/" + id}).String()
+	query := url.Values{"image": {image}, "id": {id}}
+	return (&url.URL{Scheme: "https", Host: host, Path: "/api/discovery/music-preview", RawQuery: query.Encode()}).String()
 }

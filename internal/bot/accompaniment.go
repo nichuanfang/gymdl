@@ -6,16 +6,14 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nichuanfang/gymdl/internal/discovery"
 	"github.com/nichuanfang/gymdl/internal/gin/controller/web"
-	"github.com/nichuanfang/gymdl/internal/mvsep"
+	"github.com/nichuanfang/gymdl/internal/musiccover"
 	"github.com/nichuanfang/gymdl/processor"
 	"github.com/nichuanfang/gymdl/processor/music"
 	"github.com/nichuanfang/gymdl/utils"
@@ -38,13 +36,12 @@ type accompanimentState struct {
 	wake    chan struct{}
 	queueMu sync.Mutex
 
-	mu            sync.Mutex
-	index         []web.FileEntry
-	libraryCovers map[string]string
-	coversExpires time.Time
-	indexExpires  time.Time
-	indexFlight   singleflight.Group
-	selections    map[string]accompanimentSelection
+	mu          sync.Mutex
+	library     *accompanimentLibrarySnapshot
+	libraryCtx  context.Context
+	libraryDone chan struct{}
+	indexFlight singleflight.Group
+	selections  map[string]accompanimentSelection
 }
 
 type accompanimentSelection struct {
@@ -61,86 +58,72 @@ func (app *BotApp) accompanimentEnabled() bool {
 }
 
 func (app *BotApp) AccompanimentCommand(c tb.Context) error {
+	return app.showAccompanimentLibrary(c, strings.TrimSpace(c.Message().Payload))
+}
+
+func (app *BotApp) showAccompanimentLibrary(c tb.Context, query string) error {
 	if c.Sender() == nil || c.Chat() == nil || c.Chat().Type != tb.ChatPrivate || c.Chat().ID != c.Sender().ID {
 		return c.Send("请在机器人私聊中使用 /accompaniment。")
 	}
 	if !app.accompanimentEnabled() || app.accompaniment.queue == nil {
 		return c.Send("伴奏提取尚未启用，请配置 MVSep 免费账户的 API token。")
 	}
-	query := strings.TrimSpace(c.Message().Payload)
 	if query == "" {
 		markup := &tb.ReplyMarkup{}
 		markup.Inline(markup.Row(markup.QueryChat("搜索曲库", accompanimentPrefix)))
-		app.accompanimentIndexRefresh()
-		return c.Send("提取伴奏\n按歌名、歌手或专辑搜索曲库。也可以在 /accompaniment 后描述想找的歌。", markup)
+		text := "提取伴奏\n按歌名、歌手或专辑搜索曲库。也可以在 /accompaniment 后描述想找的歌。"
+		if app.accompanimentLibrary() != nil {
+			return c.Send(text, markup)
+		}
+		status, err := c.Bot().Send(c.Chat(), "正在读取曲库，完成后会在这条消息显示搜索按钮。")
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), accompanimentIndexTimeout)
+		defer cancel()
+		if _, err := app.waitAccompanimentLibrary(ctx); err != nil {
+			text, markup = accompanimentLibraryError, &tb.ReplyMarkup{}
+		}
+		_, err = c.Bot().Edit(status, text, markup)
+		return err
 	}
 	return app.sendAccompanimentSearch(c, query)
 }
 
-func (app *BotApp) accompanimentIndexRefresh() <-chan singleflight.Result {
-	state := &app.accompaniment
-	return state.indexFlight.DoChan("library", func() (any, error) {
-		state.mu.Lock()
-		index, expires := state.index, state.indexExpires
-		state.mu.Unlock()
-		if time.Now().Before(expires) {
-			return index, nil
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		files, incomplete, err := web.ListAllLibraryAudio(ctx, app.cfg)
-		if err != nil || incomplete {
-			return nil, errors.New("accompaniment library index unavailable")
-		}
-		files = slices.DeleteFunc(files, func(file web.FileEntry) bool {
-			return file.Size <= 0 || file.Size > mvsep.MaxSourceBytes
-		})
-		sort.Slice(files, func(i, j int) bool {
-			if !files[i].ModTime.Equal(files[j].ModTime) {
-				return files[i].ModTime.After(files[j].ModTime)
-			}
-			return files[i].Path < files[j].Path
-		})
-		state.mu.Lock()
-		state.index, state.indexExpires = files, time.Now().Add(3*time.Minute)
-		state.mu.Unlock()
-		return files, nil
-	})
+func (app *BotApp) searchAccompaniment(query string, offset, limit int, wait time.Duration) ([]web.FileEntry, bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	library, err := app.waitAccompanimentLibrary(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	files, more := matchAccompanimentFiles(library.Files, query, offset, limit)
+	return files, more, nil
 }
 
-func (app *BotApp) searchAccompaniment(query string, offset, limit int, wait time.Duration) ([]web.FileEntry, bool, error) {
+func matchAccompanimentFiles(files []web.FileEntry, query string, offset, limit int) ([]web.FileEntry, bool) {
 	if offset < 0 || offset > 100000 {
-		return nil, false, nil
-	}
-	timer := time.NewTimer(wait)
-	defer timer.Stop()
-	var files []web.FileEntry
-	select {
-	case result := <-app.accompanimentIndexRefresh():
-		if result.Err != nil {
-			return nil, false, result.Err
-		}
-		files = result.Val.([]web.FileEntry)
-	case <-timer.C:
-		return nil, false, context.DeadlineExceeded
+		return nil, false
 	}
 	words := strings.Fields(strings.ToLower(query))
 	matched := make([]web.FileEntry, 0, limit)
 	for _, file := range files {
-		haystack := strings.ToLower(file.Name + " " + file.Artist + " " + file.Album)
-		if slices.ContainsFunc(words, func(word string) bool { return !strings.Contains(haystack, word) }) {
-			continue
+		if len(words) != 0 {
+			haystack := strings.ToLower(file.Name + " " + file.Artist + " " + file.Album)
+			if slices.ContainsFunc(words, func(word string) bool { return !strings.Contains(haystack, word) }) {
+				continue
+			}
 		}
 		if offset > 0 {
 			offset--
 			continue
 		}
 		if len(matched) == limit {
-			return matched, true, nil
+			return matched, true
 		}
 		matched = append(matched, file)
 	}
-	return matched, false, nil
+	return matched, false
 }
 
 func (app *BotApp) HandleAccompanimentQuery(c tb.Context) error {
@@ -157,12 +140,12 @@ func (app *BotApp) HandleAccompanimentQuery(c tb.Context) error {
 	}
 	offset, _ := strconv.Atoi(q.Offset)
 	query := strings.TrimSpace(strings.TrimPrefix(q.Text, strings.TrimSpace(accompanimentPrefix)))
-	files, more, err := app.searchAccompaniment(query, offset, accompanimentPageSize, 2*time.Second)
-	if err != nil {
-		resp.Results = append(resp.Results, &tb.ArticleResult{Title: "曲库暂未就绪", Description: "稍后继续输入，或使用 /accompaniment 关键词",
-			ResultBase: tb.ResultBase{Content: &tb.InputTextMessageContent{Text: "曲库暂未就绪，请稍后重试。"}}})
+	library := app.accompanimentLibrary()
+	if library == nil {
+		resp.Button = &tb.QueryResponseButton{Text: "打开伴奏曲库", Start: "accompaniment"}
+		return c.Answer(resp)
 	}
-	covers := app.accompanimentCoverURLs()
+	files, more := matchAccompanimentFiles(library.Files, query, offset, accompanimentPageSize)
 	for _, file := range files {
 		token := app.newAccompanimentSelection(c.Sender().ID, file, true)
 		markup := &tb.ReplyMarkup{}
@@ -172,62 +155,14 @@ func (app *BotApp) HandleAccompanimentQuery(c tb.Context) error {
 			ResultBase: tb.ResultBase{ID: token, ReplyMarkup: markup,
 				Content: &tb.InputTextMessageContent{Text: "已选择一首歌曲。请在机器人私聊确认提取。"}},
 			Title: title, Description: accompanimentDescription(file),
-			ThumbURL:   app.accompanimentCoverURL(file, covers),
-			ThumbWidth: 300, ThumbHeight: 300,
+			ThumbURL:   app.accompanimentCoverURL(file, library.Covers),
+			ThumbWidth: musiccover.LibraryPreviewSize, ThumbHeight: musiccover.LibraryPreviewSize,
 		})
 	}
 	if more {
 		resp.NextOffset = strconv.Itoa(offset + accompanimentPageSize)
 	}
 	return c.Answer(resp)
-}
-
-// accompanimentCoverURLs resolves library file paths to Navidrome cover IDs.
-// A missing or ambiguous path simply omits the thumbnail.
-func (app *BotApp) accompanimentCoverURLs() map[string]string {
-	state := &app.accompaniment
-	state.mu.Lock()
-	covers, expires := state.libraryCovers, state.coversExpires
-	state.mu.Unlock()
-	if time.Now().Before(expires) {
-		return covers
-	}
-	if app.cfg == nil || app.cfg.PlaylistOrganizer == nil {
-		return covers
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-	defer cancel()
-	songs, err := discovery.ReadNavidromeSongRefs(ctx, app.cfg.PlaylistOrganizer, nil)
-	if err != nil {
-		state.mu.Lock()
-		state.coversExpires = time.Now().Add(30 * time.Second)
-		state.mu.Unlock()
-		return covers
-	}
-	byPath := make(map[string][]string, len(songs))
-	for _, song := range songs {
-		key := libraryCoverPath(song.Path)
-		if strings.TrimSpace(song.ID) == "" || key == "" {
-			continue
-		}
-		byPath[key] = append(byPath[key], song.ID)
-	}
-	resolved := make(map[string]string, len(songs))
-	for _, song := range songs {
-		key := libraryCoverPath(song.Path)
-		if len(byPath[key]) == 1 {
-			resolved[key] = song.ID
-		}
-	}
-	state.mu.Lock()
-	state.libraryCovers, state.coversExpires = resolved, time.Now().Add(3*time.Minute)
-	state.mu.Unlock()
-	return resolved
-}
-
-func libraryCoverPath(value string) string {
-	value = strings.ReplaceAll(strings.TrimSpace(value), "\\", "/")
-	return strings.TrimPrefix(value, "/")
 }
 
 func (app *BotApp) accompanimentCoverURL(file web.FileEntry, covers map[string]string) string {
@@ -239,7 +174,11 @@ func (app *BotApp) accompanimentCoverURL(file web.FileEntry, covers map[string]s
 	if err != nil || id == "" {
 		return ""
 	}
-	base.Path = "/api/discovery/library-cover/" + id
+	base.Path = "/api/discovery/music-preview"
+	query := base.Query()
+	query.Set("image", "library")
+	query.Set("id", id)
+	base.RawQuery = query.Encode()
 	return base.String()
 }
 

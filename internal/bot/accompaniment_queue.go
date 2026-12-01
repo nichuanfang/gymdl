@@ -47,6 +47,9 @@ CREATE TABLE IF NOT EXISTS accompaniment_jobs (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS accompaniment_active_file
 	ON accompaniment_jobs(user_id, path) WHERE state != 'finished';
+CREATE TABLE IF NOT EXISTS accompaniment_library_cache (
+	id INTEGER PRIMARY KEY CHECK(id = 1), source TEXT NOT NULL, snapshot BLOB NOT NULL
+);
 `)
 	if err != nil {
 		_ = db.Close()
@@ -116,6 +119,7 @@ func (app *BotApp) initAccompaniment() {
 	}
 	app.accompaniment.queue = queue
 	app.accompaniment.wake = make(chan struct{}, 1)
+	app.restoreAccompanimentLibrary()
 }
 
 func purgeAccompanimentStaging(root string, cutoff time.Time) {
@@ -143,6 +147,12 @@ func (app *BotApp) startAccompanimentWorker() {
 	ctx, cancel := context.WithCancel(context.Background())
 	state.cancel = cancel
 	state.done = make(chan struct{})
+	state.libraryCtx = ctx
+	state.libraryDone = make(chan struct{})
+	go func() {
+		defer close(state.libraryDone)
+		app.runAccompanimentLibrary(ctx)
+	}()
 	go func() {
 		defer close(state.done)
 		ticker := time.NewTicker(15 * time.Second)
@@ -176,6 +186,7 @@ func (app *BotApp) stopAccompaniment() {
 	if state.cancel != nil {
 		state.cancel()
 		<-state.done
+		<-state.libraryDone
 	}
 	if state.queue != nil {
 		_ = state.queue.db.Close()

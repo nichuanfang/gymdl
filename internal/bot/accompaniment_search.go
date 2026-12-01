@@ -52,17 +52,14 @@ func (app *BotApp) sendAccompanimentSearch(c tb.Context, query string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), accompanimentSearchTimeout)
 	defer cancel()
-	index := app.accompanimentIndexRefresh()
+	if app.accompanimentLibrary() == nil {
+		app.refreshAccompanimentLibrary(false)
+	}
 	hints := app.accompanimentSongHints(ctx, ai.Client, query)
 	var files []web.FileEntry
-	select {
-	case result := <-index:
-		if result.Err == nil {
-			files = result.Val.([]web.FileEntry)
-		}
-		err = result.Err
-	case <-ctx.Done():
-		err = ctx.Err()
+	library, err := app.waitAccompanimentLibrary(ctx)
+	if err == nil {
+		files = library.Files
 	}
 
 	matches := rankAccompanimentSongs(files, hints)
@@ -219,7 +216,7 @@ func accompanimentFileIdentity(file web.FileEntry) (title, artist string) {
 func (app *BotApp) accompanimentSearchCard(user int64, files []web.FileEntry, more, interpreted bool, err error) (string, *tb.ReplyMarkup) {
 	markup := &tb.ReplyMarkup{}
 	if err != nil {
-		return "曲库暂未就绪，请稍后重试。", markup
+		return accompanimentLibraryError, markup
 	}
 	if len(files) == 0 {
 		return "曲库没有匹配的歌曲。试试补充歌名、歌手或专辑。", markup

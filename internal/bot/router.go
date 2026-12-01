@@ -10,7 +10,12 @@ func (app *BotApp) registerHandlers() {
 	app.bot.Use(app.AuthMiddleware)
 
 	// 欢迎语
-	app.bot.Handle("/start", StartCommand)
+	app.bot.Handle("/start", func(c tb.Context) error {
+		if c.Message().Payload == "accompaniment" {
+			return app.showAccompanimentLibrary(c, "")
+		}
+		return StartCommand(c)
+	})
 
 	// 帮助信息
 	app.bot.Handle("/help", HelpCommand)

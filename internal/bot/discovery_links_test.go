@@ -79,7 +79,7 @@ func TestDiscoveryCardPreviewUsesYouTubeWatchPage(t *testing.T) {
 
 func TestDiscoveryCardPreviewUsesNeteasePreviewPage(t *testing.T) {
 	const base = "https://webapp.example.com"
-	const cover = "https://p2.music.126.net/example/123.jpg"
+	const cover = "https://p2.music.126.net/ZGffiDQZrGj5s_hnR1CNbg==/109951165566379710.jpg"
 	card := discovery.Card{Tracks: []discovery.Track{{
 		Platform: "netease", ID: "186016", Title: "我的回忆不是我的", Artist: "张悬",
 		URL: "https://music.163.com/song?id=186016", CoverURL: cover,
@@ -88,7 +88,7 @@ func TestDiscoveryCardPreviewUsesNeteasePreviewPage(t *testing.T) {
 	parsed, err := url.Parse(preview)
 	if err != nil || parsed.Host != "webapp.example.com" || parsed.Path != "/api/discovery/music-preview" ||
 		parsed.Query().Get("platform") != "netease" || parsed.Query().Get("id") != "186016" ||
-		parsed.Query().Get("cover") != cover+"?param=500y500" || parsed.Query().Get("compact") != "1" {
+		parsed.Query().Get("cover") != cover+"?param=500y500" || parsed.Query().Get("compact") != "1" || parsed.Query().Get("v") != "2" {
 		t.Fatalf("NetEase preview = %q", preview)
 	}
 	card.Tracks[0].ID = "186016 "
@@ -100,7 +100,7 @@ func TestDiscoveryCardPreviewUsesNeteasePreviewPage(t *testing.T) {
 	}
 	options := discoveryLinkPreview(preview)
 	if options["is_disabled"] == true || options["url"] != preview || options["prefer_small_media"] != nil ||
-		options["prefer_large_media"] != nil {
+		options["prefer_large_media"] != true {
 		t.Fatalf("NetEase preview options = %#v", options)
 	}
 }
