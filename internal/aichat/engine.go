@@ -253,7 +253,8 @@ func (e *Engine) candidates(ctx context.Context, in TurnInput, collector *Collec
 		token := strings.ReplaceAll(uuid.NewString(), "-", "")
 		candidate := Candidate{
 			Token: token, Title: item.Name, Artist: item.Artists, Album: item.Album,
-			Platform: item.Platform, URL: item.URL, Name: item.Name,
+			Platform: item.Platform, SongID: candidatePlatformID(item), CoverURL: item.CoverURL,
+			Duration: item.DurationSec, URL: item.URL, Name: item.Name,
 			Grounded: true, IsVIP: item.IsVIP, ExpiresAt: time.Now().Add(candidateTTL),
 		}
 		if e.owned != nil {
@@ -273,6 +274,17 @@ func (e *Engine) candidates(ctx context.Context, in TurnInput, collector *Collec
 		return nil, err
 	}
 	return out, nil
+}
+
+// candidatePlatformID is the id the cover preview can verify. QQ previews use
+// the song MID; other platforms use their own song id.
+func candidatePlatformID(item SearchResult) string {
+	if strings.EqualFold(strings.TrimSpace(item.Platform), "qq") {
+		if mid := strings.TrimSpace(item.SongMID); mid != "" {
+			return mid
+		}
+	}
+	return strings.TrimSpace(item.SongID)
 }
 
 // filterMentioned keeps hits whose title appears in the model's final answer.

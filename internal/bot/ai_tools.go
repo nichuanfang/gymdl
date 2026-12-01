@@ -111,7 +111,7 @@ func (app *BotApp) aiTools() []aichat.Tool {
 						if collector := aichat.CollectorFrom(ctx); collector != nil {
 							collector.Add([]aichat.SearchResult{{
 								Platform: item.Platform, SongID: item.SongID, SongMID: item.SongMID,
-								Name: item.Name, Artists: item.Artists, Album: item.Album,
+								Name: item.Name, Artists: item.Artists, Album: item.Album, CoverURL: item.CoverURL,
 								DurationSec: item.DurationSec, URL: item.URL, IsVIP: item.IsVIP,
 							}})
 						}

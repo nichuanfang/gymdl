@@ -13,6 +13,7 @@ import (
 	"github.com/nichuanfang/gymdl/core/linkparser"
 	"github.com/nichuanfang/gymdl/internal/aichat"
 	"github.com/nichuanfang/gymdl/internal/bot/dispatch"
+	"github.com/nichuanfang/gymdl/internal/discovery"
 	"github.com/nichuanfang/gymdl/internal/gin/controller/web"
 	"github.com/nichuanfang/gymdl/processor/music"
 	"github.com/nichuanfang/gymdl/utils"
@@ -204,12 +205,14 @@ func (app *BotApp) runAITurn(c tb.Context, text string) error {
 	cardText, cardMarkup := candidateSongCard(out.Candidates, 0, true)
 	if cardMarkup != nil {
 		// The card is the whole answer. A long write-up would repeat the song
-		// and push the buttons below a wall of text.
-		if _, editErr := c.Bot().Edit(msg, cardText, tb.ModeHTML, cardMarkup); editErr != nil {
+		// and push the buttons below a wall of text. The listen link must not
+		// become the preview: platform pages advertise the app instead of the cover.
+		preview := app.aiCandidatePreviewURL(firstVisibleCandidate(out.Candidates))
+		if editErr := editDiscoveryText(c.Bot(), msg, cardText, cardMarkup, true, preview); editErr != nil {
 			utils.WarnWithFormat("[AI] 编辑推荐卡片失败，改为新消息发送: %v", editErr)
-			if _, sendErr := c.Bot().Send(c.Chat(), cardText, tb.ModeHTML, cardMarkup); sendErr != nil {
+			if _, sendErr := sendDiscoveryText(c.Bot(), c.Chat().ID, cardText, cardMarkup, true, preview); sendErr != nil {
 				utils.WarnWithFormat("[AI] 发送推荐卡片失败: %v", sendErr)
-				_, _ = c.Bot().Edit(msg, "❌ 回复发送失败，请重试。")
+				_, _ = c.Bot().Edit(msg, "❌ 回复发送失败，请重试。", tb.NoPreview)
 				return nil
 			}
 			_ = c.Bot().Delete(msg)
@@ -222,32 +225,27 @@ func (app *BotApp) runAITurn(c tb.Context, text string) error {
 		// own message, so none of these chunks carry the keyboard.
 		for index, chunk := range chunks {
 			if index == 0 {
-				if _, editErr := c.Bot().Edit(msg, chunk, tb.ModeHTML); editErr != nil {
-					if _, sendErr := c.Bot().Send(c.Chat(), chunk, tb.ModeHTML); sendErr != nil {
+				if _, editErr := c.Bot().Edit(msg, chunk, tb.ModeHTML, tb.NoPreview); editErr != nil {
+					if _, sendErr := c.Bot().Send(c.Chat(), chunk, tb.ModeHTML, tb.NoPreview); sendErr != nil {
 						utils.WarnWithFormat("[AI] 发送分片失败: %v", sendErr)
 					}
 				}
 				continue
 			}
-			if _, sendErr := c.Bot().Send(c.Chat(), chunk, tb.ModeHTML); sendErr != nil {
+			if _, sendErr := c.Bot().Send(c.Chat(), chunk, tb.ModeHTML, tb.NoPreview); sendErr != nil {
 				utils.WarnWithFormat("[AI] 发送分片失败: %v", sendErr)
 			}
 		}
-	} else if _, editErr := c.Bot().Edit(msg, reply, tb.ModeHTML); editErr != nil {
+	} else if _, editErr := c.Bot().Edit(msg, reply, tb.ModeHTML, tb.NoPreview); editErr != nil {
 		// Never leave the user staring at "正在理解你的需求…": fall back to a
 		// fresh message and delete the placeholder.
 		utils.WarnWithFormat("[AI] 编辑回复失败，改为新消息发送: %v", editErr)
-		if _, sendErr := c.Bot().Send(c.Chat(), reply, tb.ModeHTML); sendErr != nil {
+		if _, sendErr := c.Bot().Send(c.Chat(), reply, tb.ModeHTML, tb.NoPreview); sendErr != nil {
 			utils.WarnWithFormat("[AI] 发送回复失败: %v", sendErr)
-			_, _ = c.Bot().Edit(msg, "❌ 回复发送失败，请重试。")
+			_, _ = c.Bot().Edit(msg, "❌ 回复发送失败，请重试。", tb.NoPreview)
 			return nil
 		}
 		_ = c.Bot().Delete(msg)
-	}
-	if cardMarkup != nil {
-		if _, sendErr := c.Bot().Send(c.Chat(), cardText, tb.ModeHTML, cardMarkup); sendErr != nil {
-			utils.WarnWithFormat("[AI] 发送推荐卡片失败: %v", sendErr)
-		}
 	}
 	app.sendAIFollowUp(c, collector)
 	return nil
@@ -435,14 +433,18 @@ func (app *BotApp) HandleAICandidateCallback(c tb.Context) error {
 			return app.expireCandidateMarkup(c)
 		}
 		latest := len(items) > 0 && items[0].BatchID == token
-		text, markup := candidateSongCard(candidateModelOrder(batch), index, latest)
+		visible := visibleAICandidates(candidateModelOrder(batch))
+		text, markup := candidateSongCard(visible, index, latest)
 		if markup == nil {
 			return app.expireCandidateMarkup(c)
+		}
+		if index < 0 || index >= len(visible) {
+			index = 0
 		}
 		if err = c.Respond(); err != nil {
 			return err
 		}
-		return c.Edit(text, tb.ModeHTML, markup)
+		return editDiscoveryText(c.Bot(), c.Message(), text, markup, true, app.aiCandidatePreviewURL(visible[index]))
 	}
 	if action == "more" {
 		if len(args) != 2 || token == "" {
@@ -500,7 +502,45 @@ func (app *BotApp) HandleAICandidateCallback(c tb.Context) error {
 // clicks, instead of leaving a button that only ever shows an alert.
 func (app *BotApp) expireCandidateMarkup(c tb.Context) error {
 	markup := &tb.ReplyMarkup{}
-	return c.Edit("⌛ 这批推荐已过期，按钮失效了。请发送 /ai 并补充新的需求。", tb.ModeHTML, markup)
+	text := "⌛ 这批推荐已过期，按钮失效了。请发送 /ai 并补充新的需求。"
+	if c.Message() != nil && c.Bot() != nil {
+		return editDiscoveryText(c.Bot(), c.Message(), text, markup, true, "")
+	}
+	return c.Edit(text, tb.ModeHTML, markup, tb.NoPreview)
+}
+
+func firstVisibleCandidate(items []aichat.Candidate) aichat.Candidate {
+	visible := visibleAICandidates(items)
+	if len(visible) == 0 {
+		return aichat.Candidate{}
+	}
+	return visible[0]
+}
+
+// aiCandidatePreviewURL points Telegram at the same cover page used by
+// discovery cards. An empty result disables the preview so a platform homepage
+// cannot replace the album art.
+func (app *BotApp) aiCandidatePreviewURL(item aichat.Candidate) string {
+	if app == nil || app.cfg == nil || app.cfg.PlaylistOrganizer == nil {
+		return ""
+	}
+	return candidatePreviewURL(item, app.cfg.PlaylistOrganizer.WebAppURL)
+}
+
+func candidatePreviewURL(item aichat.Candidate, webAppURL string) string {
+	title := strings.TrimSpace(item.Title)
+	if title == "" {
+		title = strings.TrimSpace(item.Name)
+	}
+	return discoveryTrackPreviewURL(discovery.Track{
+		Platform: item.Platform,
+		ID:       item.SongID,
+		CoverURL: item.CoverURL,
+		Title:    title,
+		Artist:   item.Artist,
+		Album:    item.Album,
+		Duration: item.Duration,
+	}, webAppURL, true)
 }
 
 // startAIBatchDownload queues downloads for several candidates. limit<=0 means

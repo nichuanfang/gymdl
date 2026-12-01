@@ -2344,7 +2344,6 @@ func playlistAssignmentMarkup(assignment pendingPlaylistAssignment) *tb.ReplyMar
 	if assignment.playlistAssist && assignment.targetSong == nil {
 		rows = append(rows, markup.Row(playlistAssignmentAutoButton(markup, assignment)))
 	}
-	rows = append(rows, markup.Row(markup.QueryChat("搜索曲库", assignLibraryPrefix)))
 	markup.Inline(rows...)
 	return markup
 }

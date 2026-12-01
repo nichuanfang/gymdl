@@ -148,3 +148,20 @@ func TestCandidateMarkedOwnedOnlyAfterSuccessfulImportCallback(t *testing.T) {
 		t.Fatal("original import callback was not preserved")
 	}
 }
+
+func TestCandidatePreviewUsesAlbumCover(t *testing.T) {
+	cover := "https://y.gtimg.cn/music/photo_new/T002R500x500M000002ef2VB0Qfb30_2.jpg"
+	item := aichat.Candidate{
+		Platform: "qq", SongID: "001kG0Ys4JRmMa", CoverURL: cover,
+		Title: "不用去猜", Artist: "Jony J / 李斯丹妮", Album: "时光音乐会第四季 第8期", Duration: 215,
+		URL: "https://y.qq.com/n/ryqq/songDetail/001kG0Ys4JRmMa",
+	}
+	preview := candidatePreviewURL(item, "https://webapp.example.com")
+	if !strings.Contains(preview, "/api/discovery/music-preview") || !strings.Contains(preview, "mid=001kG0Ys4JRmMa") || !strings.Contains(preview, "compact=1") || strings.Contains(preview, "y.qq.com") {
+		t.Fatalf("preview = %s", preview)
+	}
+	item.SongID = ""
+	if got := candidatePreviewURL(item, "https://webapp.example.com"); got != "" {
+		t.Fatalf("missing song id must not preview the platform page: %s", got)
+	}
+}

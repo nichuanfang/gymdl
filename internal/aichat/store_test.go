@@ -169,7 +169,8 @@ func TestCandidateFlagsRoundTrip(t *testing.T) {
 	store := openTestStore(t)
 	if err := store.SaveCandidates(1, 1, []Candidate{{
 		Token: "flags", Name: "Song", URL: "https://example.test/song",
-		Album: "Album", Note: "适合傍晚",
+		Album: "Album", Note: "适合傍晚", SongID: "001kG0Ys4JRmMa",
+		CoverURL: "https://example.test/cover.jpg", Duration: 200,
 		Owned: true, IsVIP: true, Grounded: true,
 	}}); err != nil {
 		t.Fatal(err)
@@ -178,11 +179,11 @@ func TestCandidateFlagsRoundTrip(t *testing.T) {
 	if err != nil || got == nil {
 		t.Fatalf("lookup failed: %v", err)
 	}
-	if !got.Owned || !got.IsVIP || !got.Grounded || got.Album != "Album" || got.Note != "适合傍晚" {
-		t.Fatalf("flags lost: owned=%v vip=%v grounded=%v album=%q note=%q", got.Owned, got.IsVIP, got.Grounded, got.Album, got.Note)
+	if !got.Owned || !got.IsVIP || !got.Grounded || got.Album != "Album" || got.Note != "适合傍晚" || got.SongID != "001kG0Ys4JRmMa" || got.CoverURL != "https://example.test/cover.jpg" || got.Duration != 200 {
+		t.Fatalf("flags lost: %#v", got)
 	}
 	listed, err := store.Candidates(1, 1)
-	if err != nil || len(listed) != 1 || listed[0].Album != "Album" || listed[0].Note != "适合傍晚" {
+	if err != nil || len(listed) != 1 || listed[0].Album != "Album" || listed[0].Note != "适合傍晚" || listed[0].SongID != got.SongID || listed[0].CoverURL != got.CoverURL || listed[0].Duration != 200 {
 		t.Fatalf("list lost album or note: %#v %v", listed, err)
 	}
 }

@@ -1816,7 +1816,7 @@ func aiPlaylistSessionCard(session pendingAIPlaylistSession) (string, []any) {
 		text, markup := formatPlaylistReview(session)
 		return text, []any{markup, tb.ModeHTML, tb.NoPreview}
 	}
-	return formatAIPlaylistSession(session), []any{aiPlaylistSessionMarkup(session)}
+	return formatAIPlaylistSession(session), []any{aiPlaylistSessionMarkup(session), tb.NoPreview}
 }
 
 func formatAIPlaylistSession(session pendingAIPlaylistSession) string {

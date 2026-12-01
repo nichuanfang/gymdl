@@ -20,6 +20,9 @@ type Candidate struct {
 	Artist    string    `json:"artist"`
 	Album     string    `json:"album,omitempty"`
 	Platform  string    `json:"platform"`
+	SongID    string    `json:"song_id,omitempty"`
+	CoverURL  string    `json:"cover_url,omitempty"`
+	Duration  int       `json:"duration,omitempty"`
 	Note      string    `json:"note,omitempty"`
 	URL       string    `json:"url"`
 	Name      string    `json:"name"`
@@ -41,6 +44,7 @@ type SearchResult struct {
 	Name        string
 	Artists     string
 	Album       string
+	CoverURL    string
 	DurationSec int
 	URL         string
 	IsVIP       bool

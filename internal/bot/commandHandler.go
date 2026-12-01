@@ -65,7 +65,7 @@ func helpText() string {
 /favorites 管理收藏。开启自动同步后，新收藏会自动排队，排队中可先别下载
 
 <b>歌单</b>
-/assign_playlist 把尚未归档的歌放进已有歌单。也可以搜索曲库指定一首
+/assign_playlist 把尚未归档的歌放进已有歌单
 /playlist_desc 同步歌单并维护整理说明
 /ai_playlist 生成 AI 歌单或检查普通歌单
 

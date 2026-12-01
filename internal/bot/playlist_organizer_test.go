@@ -759,16 +759,18 @@ func TestPlaylistAssignmentCallbackDataFitsTelegramLimit(t *testing.T) {
 		selectionComplete: true,
 		selectedPlaylists: []string{"摇滚"},
 	})
-	if len(markup.InlineKeyboard) != 3 {
-		t.Fatalf("keyboard rows = %d, want actions plus library search", len(markup.InlineKeyboard))
+	if len(markup.InlineKeyboard) != 2 {
+		t.Fatalf("keyboard rows = %d, want paired actions only", len(markup.InlineKeyboard))
 	}
-	for _, row := range markup.InlineKeyboard[:2] {
+	for _, row := range markup.InlineKeyboard {
 		if len(row) != 2 {
 			t.Errorf("keyboard row has %d buttons; want paired buttons: %#v", len(row), row)
 		}
-	}
-	if markup.InlineKeyboard[2][0].Text != "搜索曲库" || markup.InlineKeyboard[2][0].InlineQueryChat != assignLibraryPrefix {
-		t.Fatalf("library search button = %#v", markup.InlineKeyboard[2][0])
+		for _, button := range row {
+			if button.Text == "搜索曲库" {
+				t.Fatalf("library search button returned: %#v", button)
+			}
+		}
 	}
 	for _, row := range markup.InlineKeyboard {
 		for _, button := range row {
@@ -791,8 +793,8 @@ func TestPlaylistAssignmentUsesLegacyWebAppForEachSong(t *testing.T) {
 		t.Fatalf("per-song selection copy = %q", text)
 	}
 	menuMarkup := playlistAssignmentMarkup(menu)
-	if got := len(menuMarkup.InlineKeyboard); got != 3 {
-		t.Fatalf("song preview rows = %d, want WebApp, secondary actions and library search", got)
+	if got := len(menuMarkup.InlineKeyboard); got != 2 {
+		t.Fatalf("song preview rows = %d, want WebApp and secondary actions", got)
 	}
 	if got := menuMarkup.InlineKeyboard[0][0].Text; got != "📂 选择歌单" || menuMarkup.InlineKeyboard[0][0].WebApp == nil || menuMarkup.InlineKeyboard[0][0].WebApp.URL != menu.webAppButtonURL {
 		t.Errorf("song should open the legacy WebApp selector, got %#v", menuMarkup.InlineKeyboard[0][0])
@@ -816,7 +818,7 @@ func TestPlaylistAssignmentUsesLegacyWebAppForEachSong(t *testing.T) {
 			labels = append(labels, button.Text)
 		}
 	}
-	if strings.Join(labels, ",") != "✅ 确认加入,重新选择,跳过本首,结束整理,搜索曲库" {
+	if strings.Join(labels, ",") != "✅ 确认加入,重新选择,跳过本首,结束整理" {
 		t.Fatalf("song controls = %#v", labels)
 	}
 	if text := formatPlaylistAssignment(menu); !strings.Contains(text, "放入 华语、摇滚") || !strings.Contains(text, "整理歌单") || strings.Contains(text, "还没选歌单") {
