@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -15,45 +16,63 @@ import (
 )
 
 // storeAccompanimentAudio copies the delivered track into the configured
-// library. The Telegram audio remains available even if this operation fails.
-func storeAccompanimentAudio(cfg *config.Config, song *music.SongInfo, source string) (string, error) {
+// library. The original staging file remains available if storage fails.
+func storeAccompanimentAudio(cfg *config.Config, song *music.SongInfo, source string) (destination string, deferred bool, err error) {
 	if cfg == nil || cfg.Tidy == nil || song == nil {
-		return "", fmt.Errorf("整理配置不可用")
+		return "", false, fmt.Errorf("整理配置不可用")
 	}
 	if source == "" {
-		return "", fmt.Errorf("伴奏文件不存在")
+		return "", false, fmt.Errorf("伴奏文件不存在")
 	}
 	name := accompanimentLibraryFileName(song)
 	switch cfg.Tidy.Mode {
 	case 1:
 		if strings.TrimSpace(cfg.Tidy.DistDir) == "" {
-			return "", fmt.Errorf("本地整理目录未配置")
+			return "", false, fmt.Errorf("本地整理目录未配置")
 		}
 		if err := os.MkdirAll(cfg.Tidy.DistDir, 0755); err != nil {
-			return "", fmt.Errorf("创建曲库目录失败: %w", err)
+			return "", false, fmt.Errorf("创建曲库目录失败: %w", err)
 		}
 		dst := filepath.Join(cfg.Tidy.DistDir, name)
 		if err := copyAccompanimentFile(source, dst); err != nil {
-			return "", err
+			return "", false, err
 		}
-		return dst, nil
+		return dst, false, nil
 	case 2:
 		if core.GlobalWebDAV == nil {
-			return "", fmt.Errorf("WebDAV 未初始化")
+			return "", false, fmt.Errorf("WebDAV 未初始化")
 		}
-		remoteDir := path.Join(utils.SanitizeFileName(song.SongArtists), utils.SanitizeFileName(song.SongAlbum))
-		pending, err := core.GlobalWebDAV.UploadOrStage(source, remoteDir)
-		if err != nil && err != core.ErrWebDAVDeferred {
-			return "", fmt.Errorf("上传伴奏失败: %w", err)
+		// WebDAV uses the local basename for both direct and deferred uploads.
+		dir, err := os.MkdirTemp(filepath.Dir(source), "ingest-")
+		if err != nil {
+			return "", false, err
 		}
-		if err == core.ErrWebDAVDeferred && pending != nil && core.GlobalWebDAV.Outbox != nil {
-			core.GlobalWebDAV.Outbox.SetPendingUploadMetadata(pending.ID, song.SongName, song.SongArtists, song.SongAlbum)
-			return path.Join(remoteDir, name), nil
+		defer os.RemoveAll(dir)
+		namedSource := filepath.Join(dir, name)
+		if err := copyAccompanimentFile(source, namedSource); err != nil {
+			return "", false, err
 		}
-		return path.Join(remoteDir, name), nil
+		remoteDir := path.Join(accompanimentDirectoryPart(song.SongArtists), accompanimentDirectoryPart(song.SongAlbum))
+		item, err := core.GlobalWebDAV.UploadOrStage(namedSource, remoteDir)
+		if errors.Is(err, core.ErrWebDAVDeferred) && item != nil {
+			core.GlobalWebDAV.Outbox.SetPendingUploadMetadata(item.ID, song.SongName, song.SongArtists, song.SongAlbum)
+			return path.Join(item.RemoteDir, item.FileName), true, nil
+		}
+		if err != nil {
+			return "", false, fmt.Errorf("上传伴奏失败: %w", err)
+		}
+		return path.Join(remoteDir, name), false, nil
 	default:
-		return "", fmt.Errorf("不支持的整理模式: %d", cfg.Tidy.Mode)
+		return "", false, fmt.Errorf("不支持的整理模式: %d", cfg.Tidy.Mode)
 	}
+}
+
+func accompanimentDirectoryPart(value string) string {
+	value = strings.TrimSpace(utils.SanitizeFileName(value))
+	if value == "." || value == ".." {
+		return "_"
+	}
+	return value
 }
 
 func accompanimentLibraryFileName(song *music.SongInfo) string {
@@ -70,19 +89,10 @@ func accompanimentLibraryFileName(song *music.SongInfo) string {
 	title = strings.TrimSuffix(title, "（伴奏）")
 	title = strings.TrimSuffix(title, "(伴奏)")
 	title = strings.TrimSpace(title)
-	name := title + "（伴奏）"
-	if artist != "" {
-		name = artist + " - " + title + "（伴奏）"
+	if artist != "" && !strings.HasPrefix(title, artist+" - ") {
+		title = artist + " - " + title
 	}
-	name = utils.SanitizeFileName(utils.TruncateString(name, 180))
-	if filepath.Ext(name) == "" {
-		ext := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(song.FileExt), "."))
-		if ext == "" {
-			ext = "mp3"
-		}
-		name += "." + ext
-	}
-	return name
+	return utils.SanitizeFileName(utils.TruncateString(title, 80)) + "（伴奏）.mp3"
 }
 
 func copyAccompanimentFile(source, destination string) error {

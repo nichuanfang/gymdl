@@ -344,49 +344,60 @@ func (app *BotApp) enqueueAccompanimentSelection(bot tb.API, token string, selec
 }
 
 func (app *BotApp) ingestAccompaniment(c tb.Context, args []string) error {
-	if len(args) != 3 || c.Chat() == nil || c.Chat().Type != tb.ChatPrivate || c.Sender() == nil || c.Chat().ID != c.Sender().ID {
+	if len(args) != 2 {
+		return c.Respond(&tb.CallbackResponse{Text: "入库按钮无效，请使用伴奏完成卡片上的按钮。", ShowAlert: true})
+	}
+	if !isAccompanimentPrivateChat(c) {
 		return c.Respond(&tb.CallbackResponse{Text: "请在机器人私聊操作伴奏", ShowAlert: true})
 	}
-	action, ok := app.getMusicAction(args[2])
+	token := args[1]
+	action, ok := app.getMusicAction(token)
 	if !ok || action.userID != c.Sender().ID || action.chatID != c.Chat().ID {
 		return c.Respond(&tb.CallbackResponse{Text: "伴奏操作已过期，请重新提取", ShowAlert: true})
 	}
 	if action.choice != "" || !sameMusicActionMessage(action.origin, c.Message()) {
 		return c.Respond(&tb.CallbackResponse{Text: "请使用伴奏完成消息中的按钮", ShowAlert: true})
 	}
-	_ = c.Respond(&tb.CallbackResponse{Text: "正在入库伴奏…"})
-	return app.ingestAccompanimentFile(c, args[2], action)
+	return app.ingestAccompanimentFile(c, token, action)
 }
 
 func (app *BotApp) ingestAccompanimentFile(c tb.Context, token string, action pendingMusicAction) error {
-	if action.localPath == "" {
-		return c.Edit("伴奏临时文件已删除，请重新提取。", &tb.ReplyMarkup{})
-	}
 	if !app.setMusicActionBusy(token, true) {
-		return c.Edit("伴奏已在入库，请稍候。", &tb.ReplyMarkup{})
+		return c.Respond(&tb.CallbackResponse{Text: "伴奏正在入库或已处理，请查看卡片。"})
 	}
 	defer app.setMusicActionBusy(token, false)
+	if action.localPath == "" {
+		return c.Respond(&tb.CallbackResponse{Text: "伴奏临时文件已删除，请重新提取。", ShowAlert: true})
+	}
 
 	title := strings.TrimSpace(action.title)
 	artist := strings.TrimSpace(action.artist)
 	album := strings.TrimSpace(action.album)
 	if title == "" || artist == "" {
-		return c.Edit("伴奏缺少标题或艺人信息，无法入库。", &tb.ReplyMarkup{})
+		return c.Respond(&tb.CallbackResponse{Text: "伴奏缺少标题或艺人信息，无法入库。", ShowAlert: true})
 	}
+	_ = c.Respond(&tb.CallbackResponse{Text: "正在入库伴奏…"})
 	song := &music.SongInfo{
 		SongName: title, SongArtists: artist, SongAlbum: album,
 		FileExt: action.extension, MusicSize: action.size,
 		SourceURL: action.sourceURL, MusicPath: action.localPath,
 		Tidy: processor.DetermineTidyType(app.cfg),
 	}
-	dest, err := storeAccompanimentAudio(app.cfg, song, action.localPath)
+	dest, pending, err := storeAccompanimentAudio(app.cfg, song, action.localPath)
 	if err != nil {
-		return c.Edit("伴奏入库失败："+utils.EscapeHTML(utils.TruncateString(err.Error(), 220)), &tb.ReplyMarkup{})
+		utils.WarnWithFormat("[Telegram] Could not store the accompaniment file")
+		return c.Edit("伴奏入库失败。可重试入库，或重新提取后再试。", cloneMusicActionMarkup(action.markup))
 	}
+	app.musicActionMu.Lock()
+	delete(app.musicActions, token)
+	app.musicActionMu.Unlock()
 	removeAccompanimentTempFile(action)
 	heading := "✅ <b>伴奏入库成功</b>"
+	if pending {
+		heading = "☁️ <b>伴奏已暂存，等待上传到曲库</b>"
+	}
 	text := heading + "\n\n🎵 <b>" + utils.EscapeHTML(utils.TruncateString(title, 80)) +
 		"</b>\n🎤 " + utils.EscapeHTML(utils.TruncateString(artist, 80)) +
 		"\n📁 " + utils.EscapeHTML(dest)
-	return c.Edit(text, &tb.ReplyMarkup{})
+	return c.Edit(text, tb.ModeHTML, &tb.ReplyMarkup{})
 }

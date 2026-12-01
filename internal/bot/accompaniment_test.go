@@ -22,6 +22,7 @@ import (
 	"github.com/nichuanfang/gymdl/internal/gin/controller/web"
 	"github.com/nichuanfang/gymdl/processor/music"
 	"github.com/sashabaranov/go-openai"
+	"github.com/studio-b12/gowebdav"
 	"go.uber.org/zap"
 	tb "gopkg.in/telebot.v4"
 )
@@ -526,9 +527,9 @@ func TestStoreAccompanimentAudioCopiesWithoutMovingTelegramSource(t *testing.T) 
 		SongName: "Example (伴奏)", SongArtists: "Artist", SongAlbum: "Album",
 		FileExt: "mp3", MusicPath: source,
 	}
-	dest, err := storeAccompanimentAudio(cfg, song, source)
-	if err != nil {
-		t.Fatal(err)
+	dest, pending, err := storeAccompanimentAudio(cfg, song, source)
+	if err != nil || pending {
+		t.Fatalf("local storage: pending=%v, err=%v", pending, err)
 	}
 	if filepath.Base(dest) != "Artist - Example（伴奏）.mp3" {
 		t.Fatalf("stored accompaniment name = %q", filepath.Base(dest))
@@ -540,53 +541,144 @@ func TestStoreAccompanimentAudioCopiesWithoutMovingTelegramSource(t *testing.T) 
 	if _, err := os.Stat(source); err != nil {
 		t.Fatalf("source removed before delivery completed: %v", err)
 	}
-	if _, err := storeAccompanimentAudio(cfg, song, source); err == nil {
+	if _, _, err := storeAccompanimentAudio(cfg, song, source); err == nil {
 		t.Fatal("an existing destination was overwritten")
 	}
 }
 
-func TestAccompanimentIngestCopiesTheActionFile(t *testing.T) {
-	source := filepath.Join(t.TempDir(), "accompaniment.mp3")
+func TestAccompanimentIngestThroughCompletionCard(t *testing.T) {
+	t.Chdir(t.TempDir())
+	staging := filepath.Join(accompanimentTempRoot, "job-test")
+	if err := os.MkdirAll(staging, 0700); err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(staging, "accompaniment.mp3")
 	if err := os.WriteFile(source, []byte("instrumental"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	library := t.TempDir()
-	app := &BotApp{
-		cfg: &config.Config{
-			Tidy: &config.TidyConfig{Mode: 1, DistDir: library},
-			Telegram: &config.TelegramConfig{
-				Accompaniment: &config.AccompanimentConfig{Enable: true, APIKey: "test-key"},
-			},
-		},
-		musicActions: make(map[string]pendingMusicAction),
-	}
-	const token = "action123"
-	actionCard := &tb.Message{ID: 43, Sender: &tb.User{ID: 1}, Chat: &tb.Chat{ID: 10, Type: tb.ChatPrivate}}
-	user := &tb.User{ID: 10}
-	actionCard.Sender = user
-	app.storeMusicAction(token, pendingMusicAction{
-		userID: 10, chatID: 10, title: "伴奏示例", artist: "歌手", album: "专辑",
-		extension: "mp3", size: int64(len("instrumental")), storage: "LOCAL",
-		localPath: source, path: source, expiresAt: time.Now().Add(time.Minute),
-		origin: actionCard,
-	})
-	ctx := &discoveryCallbackContext{
-		sender: user, chat: actionCard.Chat,
-		callback: &tb.Callback{ID: "callback", Sender: user, Data: "ingest|" + token, Message: actionCard},
-		message:  actionCard,
-	}
-	action, ok := app.getMusicAction(token)
-	if !ok {
-		t.Fatal("missing action")
-	}
-	if err := app.ingestAccompanimentFile(ctx, token, action); err != nil {
+	bot, calls := checkTestBot(t)
+	app := checkTestApp(t, bot)
+	app.cfg.Telegram.AllowedUsers = []string{"7", "8"}
+	app.cfg.Telegram.Accompaniment = &config.AccompanimentConfig{Enable: true, APIKey: "test-key"}
+	queue, err := openAccompanimentQueue(filepath.Join(t.TempDir(), "queue.sqlite"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(ctx.edited, "伴奏入库成功") {
-		t.Fatalf("ingest response = %s", ctx.edited)
+	defer queue.db.Close()
+	app.accompaniment.queue = queue
+	app.registerHandlers()
+	job := accompanimentJob{user: 7, message: 42, file: web.FileEntry{
+		Name: "Artist - Song & Title.flac", Artist: "Artist", Album: "Album",
+	}}
+	card := &tb.Message{ID: job.message, Chat: &tb.Chat{ID: job.user, Type: tb.ChatPrivate}}
+	if err := app.updateAccompanimentReady(job, card, source); err != nil {
+		t.Fatal(err)
 	}
-	files, err := os.ReadDir(app.cfg.Tidy.DistDir)
-	if err != nil || len(files) != 1 {
-		t.Fatalf("library files = %+v, err=%v", files, err)
+	ready := checkWait(t, calls, "editMessageText", nil)
+	var markup tb.ReplyMarkup
+	if err := json.Unmarshal([]byte(ready.markup), &markup); err != nil {
+		t.Fatal(err)
+	}
+	button := findAudioCheckButton(&markup, "✅ 入库伴奏")
+	if button == nil || !strings.HasPrefix(button.Data, "\facc|ingest|") || len(button.Data) > 64 {
+		t.Fatalf("unexpected serialized ingest button: %#v", button)
+	}
+	click := func(id int64, message *tb.Message) string {
+		t.Helper()
+		bot.ProcessUpdate(tb.Update{Callback: &tb.Callback{
+			ID: "callback", Sender: &tb.User{ID: id}, Data: button.Data, Message: message,
+		}})
+		return checkWait(t, calls, "answerCallbackQuery", nil).text
+	}
+	if got := click(8, &tb.Message{ID: 42, Chat: &tb.Chat{ID: 8, Type: tb.ChatPrivate}}); !strings.Contains(got, "已过期") {
+		t.Fatalf("wrong user got %q", got)
+	}
+	if got := click(7, &tb.Message{ID: 41, Chat: card.Chat}); !strings.Contains(got, "完成消息") {
+		t.Fatalf("wrong message got %q", got)
+	}
+	if got := click(7, card); !strings.Contains(got, "正在入库") {
+		t.Fatalf("ingest acknowledgment = %q", got)
+	}
+	completed := checkWait(t, calls, "editMessageText", nil)
+	if completed.messageID != "42" || completed.parseMode != tb.ModeHTML ||
+		!strings.Contains(completed.text, "伴奏入库成功") || !strings.Contains(completed.text, "Song &amp; Title") ||
+		strings.Contains(completed.markup, "入库伴奏") {
+		t.Fatalf("ingest response = %+v", completed)
+	}
+	file := filepath.Join(app.cfg.Tidy.DistDir, "Artist - Song & Title（伴奏）.mp3")
+	if body, err := os.ReadFile(file); err != nil || string(body) != "instrumental" {
+		t.Fatalf("library file = %q, err=%v", body, err)
+	}
+	if _, err := os.Stat(source); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("staging source was not cleaned: %v", err)
+	}
+	for range 2 {
+		if got := click(7, card); !strings.Contains(got, "已过期") || len(calls) != 0 {
+			t.Fatalf("replayed callback changed the completed card: %q", got)
+		}
+	}
+}
+
+func TestStoreAccompanimentAudioUsesNamedWebDAVPayload(t *testing.T) {
+	for _, deferred := range []bool{false, true} {
+		t.Run(fmt.Sprintf("deferred=%t", deferred), func(t *testing.T) {
+			const name = "Artist - Song（伴奏）.mp3"
+			const destination = "Artist/Album/" + name
+			uploaded := make(chan string, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method {
+				case http.MethodOptions:
+					if deferred {
+						w.WriteHeader(http.StatusServiceUnavailable)
+					}
+				case "MKCOL":
+					w.WriteHeader(http.StatusCreated)
+				case http.MethodPut:
+					body, err := io.ReadAll(r.Body)
+					if r.URL.Path != "/music/"+destination || err != nil {
+						t.Errorf("unexpected upload: %s (%v)", r.URL.Path, err)
+					}
+					uploaded <- string(body)
+					w.WriteHeader(http.StatusCreated)
+				default:
+					t.Errorf("unexpected WebDAV method %s", r.Method)
+					w.WriteHeader(http.StatusBadRequest)
+				}
+			}))
+			defer server.Close()
+			oldDAV := core.GlobalWebDAV
+			t.Cleanup(func() { core.GlobalWebDAV = oldDAV })
+			core.InitWebDAV(&config.WebDAVConfig{
+				WebDAVUrl: server.URL, WebDAVDir: "/music", WebDAVUser: "test", WebDAVPass: "test",
+			})
+			core.GlobalWebDAV.Client = gowebdav.NewClient(server.URL, "", "")
+			core.GlobalWebDAV.Outbox = core.NewWebDAVOutbox(t.TempDir())
+			source := filepath.Join(t.TempDir(), "accompaniment.mp3")
+			if err := os.WriteFile(source, []byte("instrumental"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			song := &music.SongInfo{SongName: "Artist - Song（伴奏）", SongArtists: "Artist", SongAlbum: "Album"}
+			dest, pending, err := storeAccompanimentAudio(&config.Config{Tidy: &config.TidyConfig{Mode: 2}}, song, source)
+			if dest != destination || pending != deferred || err != nil {
+				t.Fatalf("WebDAV storage: %q, pending=%v, err=%v", dest, pending, err)
+			}
+			items, err := core.GlobalWebDAV.Outbox.List()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if deferred {
+				if len(items) != 1 || items[0].FileName != name || items[0].Title != song.SongName || len(uploaded) != 0 {
+					t.Fatalf("unexpected upload queue: %+v", items)
+				}
+				if body, err := os.ReadFile(items[0].PayloadPath); err != nil || string(body) != "instrumental" {
+					t.Fatalf("deferred file = %q, err=%v", body, err)
+				}
+			} else if len(items) != 0 || len(uploaded) != 1 || <-uploaded != "instrumental" {
+				t.Fatal("expected one direct upload and no deferred files")
+			}
+			if body, err := os.ReadFile(source); err != nil || string(body) != "instrumental" {
+				t.Fatalf("source file = %q, err=%v", body, err)
+			}
+		})
 	}
 }
