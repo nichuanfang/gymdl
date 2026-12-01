@@ -243,3 +243,53 @@ func (app *BotApp) accompanimentSearchCard(user int64, files []web.FileEntry, mo
 	}
 	return message + "\n\n" + accompanimentUploadNotice, markup
 }
+
+func (app *BotApp) searchAIPlaylistSeeds(query string) ([]aiPlaylistSeedChoice, bool, error) {
+	files, more, err := app.matchAIPlaylistSeedFiles(strings.TrimSpace(query))
+	if err != nil {
+		return nil, false, err
+	}
+	return aiPlaylistSeedChoices(files), more, nil
+}
+
+func (app *BotApp) matchAIPlaylistSeedFiles(query string) ([]web.FileEntry, bool, error) {
+	ai := core.GlobalAI
+	if app.cfg == nil || app.cfg.AI == nil || !app.cfg.AI.Enable || ai == nil || ai.Client == nil {
+		return app.searchAccompaniment(query, 0, accompanimentCandidateLimit, 8*time.Second)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), accompanimentSearchTimeout)
+	defer cancel()
+	if app.accompanimentLibrary() == nil {
+		app.refreshAccompanimentLibrary(false)
+	}
+	hints := app.accompanimentSongHints(ctx, ai.Client, query)
+	library, err := app.waitAccompanimentLibrary(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	matches := rankAccompanimentSongs(library.Files, hints)
+	if len(matches) == 0 && len(hints) > 0 && ctx.Err() == nil {
+		matches = rankAccompanimentSongs(library.Files, app.resolveAccompanimentHints(ctx, hints))
+	}
+	if len(matches) == 0 {
+		return app.searchAccompaniment(query, 0, accompanimentCandidateLimit, 2*time.Second)
+	}
+	more := len(matches) > accompanimentCandidateLimit
+	if more {
+		matches = matches[:accompanimentCandidateLimit]
+	}
+	return matches, more, nil
+}
+
+func aiPlaylistSeedChoices(files []web.FileEntry) []aiPlaylistSeedChoice {
+	choices := make([]aiPlaylistSeedChoice, 0, len(files))
+	for _, file := range files {
+		title, artist := accompanimentFileIdentity(file)
+		choice := aiPlaylistSeedChoice{Title: strings.TrimSpace(title), Artist: strings.TrimSpace(artist), Album: strings.TrimSpace(file.Album)}
+		if choice.Title == "" && choice.Artist == "" && choice.Album == "" {
+			continue
+		}
+		choices = append(choices, choice)
+	}
+	return choices
+}

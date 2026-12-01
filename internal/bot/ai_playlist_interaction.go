@@ -48,6 +48,9 @@ type pendingAIPlaylistSession struct {
 	previewPage      int
 	awaitingInput    bool
 	awaitingSeed     bool
+	seedRequest      string
+	seedChoices      []aiPlaylistSeedChoice
+	seedMore         bool
 	confirmingDelete bool
 	processing       bool
 	pendingWrite     bool
@@ -360,6 +363,9 @@ func (app *BotApp) HandleAIPlaylistCallback(c tb.Context) error {
 		}
 		_ = c.Respond()
 		return c.Edit(formatAIPlaylistSession(updated), aiPlaylistSessionMarkup(updated))
+
+	case "seed_pick", "seed_text":
+		return app.chooseAIPlaylistSeed(c, session, args)
 
 	case "themes":
 		if len(args) != 2 {
@@ -1011,6 +1017,9 @@ func (app *BotApp) handleAIPlaylistText(c tb.Context) (bool, error) {
 		}
 		return true, c.Send(hint)
 	}
+	if session.awaitingSeed {
+		return true, app.offerAIPlaylistSeedChoices(c, session, request)
+	}
 	if len([]rune(request)) > aiPlaylistRequestMaxRunes {
 		app.showAIPlaylistNotice(session, "⚠️ 生成要求最多 500 个字符，请精简后再发送。")
 		return true, nil
@@ -1300,6 +1309,7 @@ func (app *BotApp) claimAIPlaylistSession(token, request string, excluded []stri
 	session.awaitingInput = false
 	session.awaitingSeed = false
 	session.confirmingDelete = false
+	clearAIPlaylistSeedSearch(&session)
 	session.request = request
 	session.excludedIDs = append([]string(nil), excluded...)
 	session.notice = ""
@@ -1322,6 +1332,7 @@ func (app *BotApp) setAIPlaylistAwaitingSeed(token string) (pendingAIPlaylistSes
 	session.awaitingSeed = true
 	session.awaitingInput = true
 	session.confirmingDelete = false
+	clearAIPlaylistSeedSearch(&session)
 	session.notice = aiPlaylistSeedNotice()
 	session.expiresAt = time.Now().Add(aiPlaylistSessionTTL)
 	app.aiPlaylistSessions[token] = session
@@ -1338,9 +1349,8 @@ func (app *BotApp) clearAIPlaylistAwaitingSeed(token string) (pendingAIPlaylistS
 	}
 	session.awaitingSeed = false
 	session.confirmingDelete = false
-	if session.notice == aiPlaylistSeedNotice() {
-		session.notice = ""
-	}
+	clearAIPlaylistSeedSearch(&session)
+	session.notice = ""
 	session.awaitingInput = true
 	session.expiresAt = time.Now().Add(aiPlaylistSessionTTL)
 	app.aiPlaylistSessions[token] = session
@@ -1520,6 +1530,7 @@ func cloneAIPlaylistSession(session pendingAIPlaylistSession) pendingAIPlaylistS
 		session.createIntents[index].SongIDs = append([]string(nil), session.createIntents[index].SongIDs...)
 	}
 	session.excludedIDs = append([]string(nil), session.excludedIDs...)
+	session.seedChoices = append([]aiPlaylistSeedChoice(nil), session.seedChoices...)
 	plans := session.resumePlans
 	session.resumePlans = make(map[string]aiPlaylistResumePlan, len(plans))
 	for id, plan := range plans {
@@ -1612,6 +1623,147 @@ func findAIPlaylistPreset(id string) (aiPlaylistPreset, bool) {
 		}
 	}
 	return aiPlaylistPreset{}, false
+}
+
+type aiPlaylistSeedChoice struct {
+	Title  string
+	Artist string
+	Album  string
+}
+
+func clearAIPlaylistSeedSearch(session *pendingAIPlaylistSession) {
+	session.seedRequest = ""
+	session.seedChoices = nil
+	session.seedMore = false
+}
+
+func (app *BotApp) offerAIPlaylistSeedChoices(c tb.Context, session pendingAIPlaylistSession, request string) error {
+	if len([]rune(request)) > aiPlaylistRequestMaxRunes {
+		app.showAIPlaylistNotice(session, "⚠️ 生成要求最多 500 个字符，请精简后再发送。")
+		return nil
+	}
+	composed := composeAIPlaylistFollowup(session, request)
+	if len([]rune(composed)) > aiPlaylistRequestMaxRunes {
+		app.showAIPlaylistNotice(session, "⚠️ 本次生成要求合计最多 500 个字符，请精简后再发送。")
+		return nil
+	}
+	choices, more, err := app.searchAIPlaylistSeeds(aiPlaylistSeedSearchQuery(composed))
+	notice := ""
+	if err != nil {
+		choices, more = nil, false
+		notice = accompanimentLibraryError
+	} else if len(choices) == 0 {
+		notice = "曲库没有匹配的歌曲。试试补充歌名、歌手或专辑。"
+	}
+	updated, ok := app.rememberAIPlaylistSeedSearch(session.token, composed, notice, choices, more)
+	if !ok {
+		return c.Send("AI 歌单会话已过期，请重新发送 /ai_playlist。")
+	}
+	app.editAIPlaylistSessionMessage(updated, formatAIPlaylistSession(updated), aiPlaylistSessionMarkup(updated))
+	return nil
+}
+
+func (app *BotApp) rememberAIPlaylistSeedSearch(token, request, notice string, choices []aiPlaylistSeedChoice, more bool) (pendingAIPlaylistSession, bool) {
+	app.aiPlaylistSessionMu.Lock()
+	defer app.aiPlaylistSessionMu.Unlock()
+	app.ensureAIPlaylistSessionMapsLocked()
+	session, ok := app.aiPlaylistSessions[token]
+	if !ok || session.processing || session.pendingWrite || session.draft != nil || !session.awaitingSeed {
+		return pendingAIPlaylistSession{}, false
+	}
+	session.seedRequest = request
+	session.seedChoices = append([]aiPlaylistSeedChoice(nil), choices...)
+	session.seedMore = more
+	session.awaitingSeed = true
+	session.awaitingInput = true
+	session.notice = notice
+	session.expiresAt = time.Now().Add(aiPlaylistSessionTTL)
+	app.aiPlaylistSessions[token] = session
+	return cloneAIPlaylistSession(session), true
+}
+
+func (app *BotApp) chooseAIPlaylistSeed(c tb.Context, session pendingAIPlaylistSession, args []string) error {
+	if !session.awaitingSeed || session.draft != nil || session.pendingWrite || strings.TrimSpace(session.seedRequest) == "" {
+		return c.Respond(&tb.CallbackResponse{Text: "请重新搜索曲库版本", ShowAlert: true})
+	}
+	request := session.seedRequest
+	switch args[0] {
+	case "seed_text":
+		if len(args) != 2 {
+			return c.Respond(&tb.CallbackResponse{Text: "请重新搜索曲库版本", ShowAlert: true})
+		}
+	case "seed_pick":
+		if len(args) != 3 {
+			return c.Respond(&tb.CallbackResponse{Text: "请重新搜索曲库版本", ShowAlert: true})
+		}
+		index, err := strconv.Atoi(args[2])
+		if err != nil || index < 0 || index >= len(session.seedChoices) {
+			return c.Respond(&tb.CallbackResponse{Text: "请重新搜索曲库版本", ShowAlert: true})
+		}
+		request = aiPlaylistSeedPickRequest(session.seedChoices[index], session.seedRequest)
+	default:
+		return c.Respond(&tb.CallbackResponse{Text: "请重新搜索曲库版本", ShowAlert: true})
+	}
+	if len([]rune(request)) > aiPlaylistRequestMaxRunes {
+		return c.Respond(&tb.CallbackResponse{Text: "生成要求最多 500 个字符", ShowAlert: true})
+	}
+	return app.beginAIPlaylistGeneration(c, session, request, nil)
+}
+
+func aiPlaylistSeedSearchQuery(composed string) string {
+	seed, ok := splitPlaylistSeed(composed)
+	if !ok {
+		return strings.TrimSpace(composed)
+	}
+	query := strings.TrimSpace(seed.Title)
+	if artist := strings.TrimSpace(seed.Artist); artist != "" {
+		if query != "" {
+			query += " " + artist
+		} else {
+			query = artist
+		}
+	}
+	if query == "" {
+		return strings.TrimSpace(composed)
+	}
+	return query
+}
+
+func aiPlaylistSeedPickRequest(choice aiPlaylistSeedChoice, composed string) string {
+	theme := ""
+	if seed, ok := splitPlaylistSeed(composed); ok {
+		theme = strings.TrimSpace(seed.Theme)
+	}
+	line := canonicalSeedLine(choice.Title, choice.Artist)
+	if line == "" {
+		return composed
+	}
+	if theme == "" {
+		return line
+	}
+	return line + "\n" + theme
+}
+
+func aiPlaylistSeedChoiceLabel(choice aiPlaylistSeedChoice) string {
+	label := strings.TrimSpace(choice.Title)
+	if artist := strings.TrimSpace(choice.Artist); artist != "" {
+		if label != "" {
+			label += " · " + artist
+		} else {
+			label = artist
+		}
+	}
+	if album := strings.TrimSpace(choice.Album); album != "" {
+		if label != "" {
+			label += " · " + album
+		} else {
+			label = album
+		}
+	}
+	if label == "" {
+		label = "未命名"
+	}
+	return aiPlaylistDisplayValue(label, 64)
 }
 
 func composeAIPlaylistFollowup(session pendingAIPlaylistSession, incoming string) string {
@@ -1825,7 +1977,14 @@ func formatAIPlaylistTrackDetails(text *strings.Builder, session pendingAIPlayli
 
 func writeAIPlaylistThemeLead(text *strings.Builder, session pendingAIPlaylistSession, create bool) {
 	if session.awaitingSeed {
-		text.WriteString("\n\n发送歌名，或「歌名 - 歌手」。\n例如：晴天 - 周杰伦")
+		if len(session.seedChoices) > 0 {
+			text.WriteString("\n\n选择要作为种子的曲库版本。")
+			if session.seedMore {
+				text.WriteString("\n还有其他结果，可以补充歌手、专辑或版本。")
+			}
+		} else {
+			text.WriteString("\n\n发送歌名，或「歌名 - 歌手」。会列出曲库版本。\n例如：晴天 - 周杰伦")
+		}
 		if create {
 			text.WriteString("\n确认后才会创建。")
 		}
@@ -1978,6 +2137,12 @@ func appendAIPlaylistThemeRows(markup *tb.ReplyMarkup, rows []tb.Row, session pe
 		}
 		rows = append(rows, markup.Row(markup.Data("取消", aiPlaylistCallbackUnique, "cancel", session.token)))
 		return rows
+	}
+	for index, choice := range session.seedChoices {
+		rows = append(rows, markup.Row(markup.Data(aiPlaylistSeedChoiceLabel(choice), aiPlaylistCallbackUnique, "seed_pick", session.token, strconv.Itoa(index))))
+	}
+	if strings.TrimSpace(session.seedRequest) != "" {
+		rows = append(rows, markup.Row(markup.Data("仍按这段文字继续", aiPlaylistCallbackUnique, "seed_text", session.token)))
 	}
 	rows = append(rows, markup.Row(markup.Data("返回主题", aiPlaylistCallbackUnique, "themes", session.token)))
 	rows = append(rows, markup.Row(
