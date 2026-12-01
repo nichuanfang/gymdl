@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -365,6 +366,9 @@ func CurrentLibraryAudioPath(cfg *config.Config, file FileEntry) (string, error)
 	return CurrentLibraryAudioPathContext(context.Background(), cfg, file)
 }
 
+// ErrLibraryAudioChanged means the current file differs from the scanned version.
+var ErrLibraryAudioChanged = errors.New("文件版本已变化")
+
 func CurrentLibraryAudioPathContext(ctx context.Context, cfg *config.Config, file FileEntry) (string, error) {
 	var source string
 	var info os.FileInfo
@@ -393,7 +397,7 @@ func CurrentLibraryAudioPathContext(ctx context.Context, cfg *config.Config, fil
 		}
 	}
 	if !info.Mode().IsRegular() || info.Size() != file.Size || !info.ModTime().Equal(file.ModTime) {
-		return "", fmt.Errorf("文件版本已变化")
+		return "", ErrLibraryAudioChanged
 	}
 	return source, nil
 }

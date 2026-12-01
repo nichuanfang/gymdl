@@ -300,6 +300,67 @@ func TestAudioCheckTrashActionOpensConfirmation(t *testing.T) {
 	})
 }
 
+func TestAudioCheckTrashMissingWebDAVFileUpdatesOriginalCard(t *testing.T) {
+	t.Chdir(t.TempDir())
+	dav := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "PROPFIND" || r.URL.Path != "/music/Artist/Song.m4a" {
+			t.Errorf("unexpected WebDAV request: %s %s", r.Method, r.URL.Path)
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer dav.Close()
+	api, calls := checkTestBot(t)
+	app := checkTestApp(t, api)
+	app.cfg.Tidy.Mode = 2
+	app.cfg.WebDAV = &config.WebDAVConfig{WebDAVUrl: dav.URL, WebDAVDir: "music"}
+	oldDAV := core.GlobalWebDAV
+	core.GlobalWebDAV = &core.WebDAV{Config: app.cfg.WebDAV, Client: gowebdav.NewClient(dav.URL, "", "")}
+	t.Cleanup(func() { core.GlobalWebDAV = oldDAV })
+	library, err := audioCheckLibrary(app.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := &tb.User{ID: 7}
+	message := &tb.Message{ID: 42, Chat: &tb.Chat{ID: 7, Type: tb.ChatPrivate}}
+	app.setAudioCheckSession(audioCheckSession{
+		token: "confirm-token", expires: time.Now().Add(time.Minute), owner: user.ID,
+		message: message, library: library, confirmTrash: "source",
+		report: audioCheckReport{total: 1, checked: 1, findings: []audioCheckFinding{{
+			file:   web.FileEntry{Path: "/Artist/Song.m4a", Name: "Song.m4a", Size: 100},
+			Result: audioquality.Result{Title: "Song", Artist: "Artist", Codec: "aac", Bitrate: 96},
+		}}},
+	})
+	api.Handle(&audioCheckEndpoint, app.HandleAudioCheckCallback)
+	confirm := func() {
+		api.ProcessUpdate(tb.Update{Callback: &tb.Callback{
+			ID: "callback", Data: "\faudio_check|confirm|confirm-token", Sender: user, Message: message,
+		}})
+	}
+	confirm()
+	for _, method := range []string{"answerCallbackQuery", "editMessageText"} {
+		select {
+		case call := <-calls:
+			if call.method != method {
+				t.Fatalf("got %s, want %s", call.method, method)
+			}
+			if method == "editMessageText" && (call.messageID != "42" || !strings.Contains(call.text, "已找不到原文件") ||
+				!strings.Contains(call.markup, "跳过并继续") || strings.Contains(call.markup, "确认加入回收站")) {
+				t.Fatalf("unexpected recovery card: %+v", call)
+			}
+		default:
+			t.Fatalf("missing %s", method)
+		}
+	}
+	confirm()
+	checkWait(t, calls, "answerCallbackQuery", nil)
+	if len(calls) != 0 {
+		t.Fatal("replaying the old confirmation changed the card")
+	}
+	if current, _ := app.liveAudioCheckBinding(7); current.processed != 0 || len(current.trashed) != 0 {
+		t.Fatalf("missing file was marked as trashed: %+v", current)
+	}
+}
+
 func TestTrashAudioCheckCopyAddsAndVerifiesTheSong(t *testing.T) {
 	songID := "song-1"
 	added := false

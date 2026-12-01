@@ -287,6 +287,9 @@ func dropRemovedDuplicateTracks(report audiodupe.Report, removed []string) audio
 	return report
 }
 
+// ErrNavidromeAudioUnmatched means the index has no unique match for the file.
+var ErrNavidromeAudioUnmatched = errors.New("Navidrome 曲库索引没有唯一匹配")
+
 // LookupNavidromeAudioID resolves an unambiguous Navidrome song by its library path.
 func LookupNavidromeAudioID(ctx context.Context, cfg *config.PlaylistOrganizerConfig, relPath string) (string, error) {
 	if cfg == nil {
@@ -322,11 +325,18 @@ func LookupNavidromeAudioID(ctx context.Context, cfg *config.PlaylistOrganizerCo
 		return "", errors.New("曲库编号还对不上，没有删除")
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", errors.New("曲库编号还对不上，没有删除")
 	}
-	return chooseNavidromeSongID(parseNavidromeSongs(body), relPath)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return "", errors.New("读取 Navidrome 曲库索引失败")
+	}
+	songs := parseNavidromeSongs(body)
+	if songs == nil {
+		return "", errors.New("Navidrome 曲库索引响应无效")
+	}
+	return chooseNavidromeSongID(songs, relPath)
 }
 
 func chooseNavidromeSongID(songs []navidromeSongRef, relPath string) (string, error) {
@@ -366,7 +376,7 @@ func chooseNavidromeSongID(songs []navidromeSongRef, relPath string) (string, er
 		matched = suffix
 	}
 	if len(matched) != 1 {
-		return "", fmt.Errorf("曲库索引里对不上「%s」，没有删除", filepathBase(want))
+		return "", fmt.Errorf("曲库索引里对不上「%s」，没有删除: %w", filepathBase(want), ErrNavidromeAudioUnmatched)
 	}
 	return matched[0], nil
 }

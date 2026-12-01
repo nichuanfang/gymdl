@@ -188,20 +188,23 @@ func (app *BotApp) handleAudioCheckDuplicate(c tb.Context, session audioCheckSes
 	defer store.Close()
 	for _, file := range []web.FileEntry{finding.file, other.file} {
 		if _, err := audioCheckCurrentFile(ctx, cfg, session, file); err != nil {
-			return c.Send("其中一个文件已变化或暂不可读，请跳过后继续。")
+			if action == "keep" {
+				return c.Send("其中一个文件已变化或暂不可读，请跳过后继续。")
+			}
+			return app.showAudioCheckTrashFileFailure(c.Bot(), session, err)
 		}
 	}
 	if action == "confirm" {
 		app.audioCheckTrashMu.Lock()
-		defer app.audioCheckTrashMu.Unlock()
 		file, keep := finding.file, other.file
 		if session.confirmTrash == "B" {
 			file, keep = keep, file
 		}
 		if err := trashAudioCheckCopy(ctx, cfg, file, &keep); err != nil {
-			utils.WarnWithFormat("[AudioCheck] 加入回收站失败: %v", err)
-			return c.Send("暂时无法确认已加入回收站，请重试。")
+			app.audioCheckTrashMu.Unlock()
+			return app.showAudioCheckTrashPlaylistFailure(c.Bot(), session, err)
 		}
+		defer app.audioCheckTrashMu.Unlock()
 		review.TrashedPath = file.Path
 	}
 	err = store.SaveDuplicateReview(ctx, session.library, session.owner, review)

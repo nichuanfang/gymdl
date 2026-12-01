@@ -2,8 +2,11 @@ package bot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
+	"net/http"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -17,6 +20,7 @@ import (
 	"github.com/nichuanfang/gymdl/internal/gin/controller/web"
 	"github.com/nichuanfang/gymdl/internal/storage"
 	"github.com/nichuanfang/gymdl/utils"
+	"github.com/studio-b12/gowebdav"
 	tb "gopkg.in/telebot.v4"
 )
 
@@ -501,6 +505,7 @@ func (app *BotApp) HandleAudioCheckCallback(c tb.Context) error {
 	switch action {
 	case "trash":
 		session.confirmTrash = "source"
+		session.notice = ""
 		_ = c.Respond()
 		return app.presentAudioCheck(c.Bot(), session)
 	case "skip":
@@ -537,6 +542,7 @@ func (app *BotApp) HandleAudioCheckCallback(c tb.Context) error {
 		return app.openAudioCheckFile(c, session, finding, action == "sources")
 	case "back":
 		session.confirmTrash = ""
+		session.notice = ""
 		_ = c.Respond()
 		return app.presentAudioCheck(c.Bot(), session)
 	case "confirm":
@@ -555,14 +561,14 @@ func (app *BotApp) trashAudioCheckFinding(c tb.Context, session audioCheckSessio
 	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 	defer cancel()
 	app.audioCheckTrashMu.Lock()
-	_, err := audioCheckCurrentFile(ctx, cfg, session, finding.file)
-	if err == nil {
-		err = trashAudioCheckCopy(ctx, cfg, finding.file, nil)
+	if _, err := audioCheckCurrentFile(ctx, cfg, session, finding.file); err != nil {
+		app.audioCheckTrashMu.Unlock()
+		return app.showAudioCheckTrashFileFailure(c.Bot(), session, err)
 	}
+	err := trashAudioCheckCopy(ctx, cfg, finding.file, nil)
 	app.audioCheckTrashMu.Unlock()
 	if err != nil {
-		utils.WarnWithFormat("[AudioCheck] 无法确认曲库文件已加入回收站")
-		return c.Send("无法确认已加入回收站。请核对文件和 Navidrome 回收站后重试。")
+		return app.showAudioCheckTrashPlaylistFailure(c.Bot(), session, err)
 	}
 	if session.trashed == nil {
 		session.trashed = make(map[audioquality.FileVersion]struct{})
@@ -574,6 +580,36 @@ func (app *BotApp) trashAudioCheckFinding(c tb.Context, session audioCheckSessio
 	}
 	session.notice = "已加入 Navidrome 回收站歌单。"
 	return app.advanceAudioCheck(c, session)
+}
+
+func (app *BotApp) showAudioCheckTrashFileFailure(api tb.API, session audioCheckSession, err error) error {
+	var status gowebdav.StatusError
+	reason := "unavailable"
+	switch {
+	case errors.Is(err, os.ErrNotExist), errors.As(err, &status) && status.Status == http.StatusNotFound:
+		reason = "missing"
+		session.confirmTrash = ""
+		session.notice = "曲库中已找不到原文件。可以跳过并继续体检。"
+	case errors.Is(err, web.ErrLibraryAudioChanged):
+		reason = "changed"
+		session.confirmTrash = ""
+		session.notice = "文件已变化，当前检查结果已过期。可以跳过并继续体检。"
+	default:
+		session.notice = "暂时无法访问曲库文件，请稍后重试。"
+	}
+	utils.WarnWithFormat("[AudioCheck] Recycle bin file check failed: reason=%s", reason)
+	return app.presentAudioCheck(api, session)
+}
+
+func (app *BotApp) showAudioCheckTrashPlaylistFailure(api tb.API, session audioCheckSession, err error) error {
+	reason := "playlist"
+	session.notice = "暂时无法确认回收站歌单的状态，请稍后重试。"
+	if errors.Is(err, web.ErrNavidromeAudioUnmatched) {
+		reason = "index_unmatched"
+		session.notice = "Navidrome 曲库里找不到唯一对应的文件。若是刚入库的歌曲，可以等扫描后重试，也可以返回并跳过。"
+	}
+	utils.WarnWithFormat("[AudioCheck] Recycle bin update failed: reason=%s", reason)
+	return app.presentAudioCheck(api, session)
 }
 
 func currentAudioCheckFinding(session audioCheckSession) (audioCheckFinding, bool) {
