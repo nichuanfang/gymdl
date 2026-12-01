@@ -195,6 +195,7 @@ func (app *BotApp) runAITurn(c tb.Context, text string) error {
 		_, _ = c.Bot().Edit(msg, "🤖 "+stage)
 	}
 	ctx := aichat.WithProgress(aichat.WithCollector(context.Background(), collector), progress)
+	ctx = withAITelegram(ctx, c)
 	out, err := engine.Respond(ctx, aichat.TurnInput{UserID: userID, ChatID: chatID, Text: text})
 	if err != nil {
 		return fail(err)
@@ -211,6 +212,7 @@ func (app *BotApp) runAITurn(c tb.Context, text string) error {
 			}
 			_ = c.Bot().Delete(msg)
 		}
+		app.sendAIFollowUp(c, collector)
 		return nil
 	}
 	if chunks := aichat.SplitMessage(reply); len(chunks) > 1 {
@@ -245,7 +247,18 @@ func (app *BotApp) runAITurn(c tb.Context, text string) error {
 			utils.WarnWithFormat("[AI] 发送推荐卡片失败: %v", sendErr)
 		}
 	}
+	app.sendAIFollowUp(c, collector)
 	return nil
+}
+
+func (app *BotApp) sendAIFollowUp(c tb.Context, collector *aichat.Collector) {
+	note, followMarkup := app.aiFollowUpCard(collector)
+	if followMarkup == nil || c.Chat() == nil {
+		return
+	}
+	if _, sendErr := c.Bot().Send(c.Chat(), note, followMarkup); sendErr != nil {
+		utils.WarnWithFormat("[AI] 发送确认按钮失败: %v", sendErr)
+	}
 }
 
 // friendlyAIError keeps provider internals out of the chat while still telling

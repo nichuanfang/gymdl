@@ -1591,7 +1591,7 @@ func TestCompletedRecommendationOffersTheIngestedCard(t *testing.T) {
 	tasteTrack := track
 	tasteTrack.CardAction = discovery.Completed
 	_, tasteMarkup := discoveryRecommendationCard(discovery.Card{Token: "card", Kind: discovery.TasteCardKind, Taste: &discovery.TasteCard{}, Tracks: []discovery.Track{tasteTrack}}, 0)
-	if got := buttonRowTexts(tasteMarkup); len(got) != 2 || got[0][0] != "查看歌曲" || got[1][0] != "换一首" || got[1][1] != "更多设置" {
+	if got := buttonRowTexts(tasteMarkup); len(got) != 3 || got[0][0] != "查看歌曲" || got[1][0] != "换一首" || got[1][1] != "更多设置" || got[2][0] != "像曲库这首" {
 		t.Fatalf("completed taste rows = %#v", got)
 	}
 	running := track

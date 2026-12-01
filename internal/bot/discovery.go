@@ -437,7 +437,7 @@ func discoveryRecommendationCard(card discovery.Card, page int) (string, *tb.Rep
 	if len(card.Tracks) == 0 {
 		if card.Taste != nil {
 			appendTasteActions(markup, card)
-			return "🎵 <b>个性化推荐</b>\n\n" + utils.EscapeHTML(card.Taste.Notice), markup
+			return "🎵 <b>个性化推荐</b>\n\n" + tasteSeedLine(card) + utils.EscapeHTML(card.Taste.Notice), markup
 		}
 		text := rediscoverHeading(nil)
 		if line := rediscoverShortfallLine(card); line != "" {
@@ -459,6 +459,9 @@ func discoveryRecommendationCard(card discovery.Card, page int) (string, *tb.Rep
 	}
 	fmt.Fprintf(&text, "🎵 <b>%s</b>\n", utils.EscapeHTML(heading))
 	text.WriteString("──────────────────\n")
+	if line := tasteSeedLine(card); line != "" {
+		text.WriteString(line)
+	}
 	if notice := rediscoverLibrarySnapshotNotice(card.LibraryStale, card.LibrarySnapshotAt); notice != "" {
 		fmt.Fprintf(&text, "%s\n", utils.EscapeHTML(notice))
 	}
@@ -2490,4 +2493,19 @@ func telegramReplyMarkup(markup *tb.ReplyMarkup) (string, error) {
 	}
 	raw, err := json.Marshal(cloned)
 	return string(raw), err
+}
+
+func tasteSeedLine(card discovery.Card) string {
+	if card.Taste == nil {
+		return ""
+	}
+	title := strings.TrimSpace(card.Taste.Request.SeedTitle)
+	if title == "" {
+		return ""
+	}
+	line := "种子: 《" + utils.EscapeHTML(utils.TruncateString(title, 40)) + "》"
+	if artist := strings.TrimSpace(card.Taste.Request.SeedArtist); artist != "" {
+		line += " · " + utils.EscapeHTML(utils.TruncateString(artist, 32))
+	}
+	return line + "\n"
 }

@@ -33,3 +33,10 @@ func assertSkills(t *testing.T, got []string, want ...string) {
 		}
 	}
 }
+
+func TestRouteSkillsOpensPlaylistAndAccompaniment(t *testing.T) {
+	mounted := []string{"music-ai-playlist", "music-accompaniment", "music-playlist-curation", "music-recommendation"}
+	assertSkills(t, RouteSkills("生成一张AI歌单", mounted), "music-ai-playlist")
+	assertSkills(t, RouteSkills("提取伴奏", mounted), "music-accompaniment")
+	assertSkills(t, RouteSkills("检查这张普通歌单", mounted), "music-playlist-curation")
+}

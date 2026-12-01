@@ -2,8 +2,8 @@ package bot
 
 import (
 	"context"
+	"database/sql"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -27,6 +27,10 @@ const (
 	accompanimentSelectionText = "已选择歌曲，提取进度将在机器人私聊更新。"
 	accompanimentLegacyText    = "已选择一首歌曲。请在机器人私聊确认提取。"
 	accompanimentUploadNotice  = "选中歌曲后会上传完整音频到 MVSep，使用免费额度。"
+
+	libraryPickAccompaniment = "acc"
+	libraryPickAssign        = "assign"
+	libraryPickRecommend     = "recommend"
 )
 
 var accompanimentEndpoint = tb.InlineButton{Unique: "acc"}
@@ -39,6 +43,7 @@ type accompanimentState struct {
 
 	mu          sync.Mutex
 	library     *accompanimentLibrarySnapshot
+	libraryDB   *sql.DB
 	libraryCtx  context.Context
 	libraryDone chan struct{}
 	indexFlight singleflight.Group
@@ -49,6 +54,7 @@ type accompanimentSelection struct {
 	user    int64
 	file    web.FileEntry
 	inline  bool
+	kind    string
 	expires time.Time
 }
 
@@ -91,13 +97,17 @@ func (app *BotApp) showAccompanimentLibrary(c tb.Context, query string) error {
 }
 
 func (app *BotApp) searchAccompaniment(query string, offset, limit int, wait time.Duration) ([]web.FileEntry, bool, error) {
+	return app.searchLibraryFiles(query, offset, limit, wait, libraryPickAccompaniment)
+}
+
+func (app *BotApp) searchLibraryFiles(query string, offset, limit int, wait time.Duration, kind string) ([]web.FileEntry, bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
 	library, err := app.waitAccompanimentLibrary(ctx)
 	if err != nil {
 		return nil, false, err
 	}
-	files, more := matchAccompanimentFiles(library.Files, query, offset, limit)
+	files, more := matchLibraryPickFiles(library.Files, kind, query, offset, limit)
 	return files, more, nil
 }
 
@@ -133,29 +143,23 @@ func (app *BotApp) HandleAccompanimentQuery(c tb.Context) error {
 	if q == nil || c.Sender() == nil {
 		return nil
 	}
-	if !app.accompanimentEnabled() || app.accompaniment.queue == nil ||
-		(q.ChatType != "sender" && q.ChatType != "private") ||
-		(strings.TrimSpace(q.Text) != strings.TrimSpace(accompanimentPrefix) && !strings.HasPrefix(q.Text, accompanimentPrefix)) {
+	kind, query, ok := libraryQueryKind(q.Text)
+	if !ok || (q.ChatType != "sender" && q.ChatType != "private") {
+		return c.Answer(resp)
+	}
+	if kind == libraryPickAccompaniment && (!app.accompanimentEnabled() || app.accompaniment.queue == nil) {
 		return c.Answer(resp)
 	}
 	offset, _ := strconv.Atoi(q.Offset)
-	query := strings.TrimSpace(strings.TrimPrefix(q.Text, strings.TrimSpace(accompanimentPrefix)))
 	library := app.accompanimentLibrary()
 	if library == nil {
-		resp.Button = &tb.QueryResponseButton{Text: "打开伴奏曲库", Start: "accompaniment"}
+		resp.Button = libraryPickStartButton(kind)
 		return c.Answer(resp)
 	}
-	files, more := matchAccompanimentFiles(library.Files, query, offset, accompanimentPageSize)
+	files, more := matchLibraryPickFiles(library.Files, kind, query, offset, accompanimentPageSize)
 	for _, file := range files {
-		token := app.newAccompanimentSelection(c.Sender().ID, file, true)
-		content := &tb.InputTextMessageContent{Text: accompanimentSelectionText}
-		// In the bot's own chat the posted article can also carry the token
-		// when Telegram inline feedback is unavailable.
-		if prefix := app.accompanimentSelectionLink(); prefix != "" {
-			content.Text = fmt.Sprintf(`<a href="%s">%s</a>`, prefix+token, accompanimentSelectionText)
-			content.ParseMode = tb.ModeHTML
-			content.PreviewOptions = &tb.PreviewOptions{Disabled: true}
-		}
+		token := app.newLibrarySelection(c.Sender().ID, file, true, kind)
+		content := librarySelectionContent(app, token, kind)
 		title := accompanimentTitle(file)
 		result := &tb.ArticleResult{
 			ResultBase: tb.ResultBase{ID: token, Content: content},
@@ -198,21 +202,51 @@ func (app *BotApp) accompanimentSelectionLink() string {
 }
 
 func (app *BotApp) handleAccompanimentSelectionMessage(c tb.Context) (bool, error) {
+	return app.handleLibrarySelectionMessage(c)
+}
+
+func (app *BotApp) handleLibrarySelectionMessage(c tb.Context) (bool, error) {
 	message := c.Message()
 	if message == nil || message.Via == nil || app.bot == nil || app.bot.Me == nil ||
 		app.bot.Me.ID == 0 || message.Via.ID != app.bot.Me.ID {
 		return false, nil
 	}
-	if message.Text == accompanimentSelectionText && isAccompanimentPrivateChat(c) {
-		if prefix := app.accompanimentSelectionLink(); prefix != "" {
-			for _, entity := range message.Entities {
-				if entity.Type == tb.EntityTextLink && strings.HasPrefix(entity.URL, prefix) {
-					return true, app.enqueueInlineAccompaniment(c, strings.TrimPrefix(entity.URL, prefix))
-				}
-			}
+	if !isAccompanimentPrivateChat(c) {
+		return true, nil
+	}
+	kind := librarySelectionTextKind(message.Text)
+	if kind == "" {
+		return true, nil
+	}
+	prefix := app.accompanimentSelectionLink()
+	if prefix == "" {
+		return true, nil
+	}
+	for _, entity := range message.Entities {
+		if entity.Type == tb.EntityTextLink && strings.HasPrefix(entity.URL, prefix) {
+			return true, app.finishLibrarySelection(c, strings.TrimPrefix(entity.URL, prefix), kind)
 		}
 	}
-	return true, nil
+	return true, c.Send("没有读到所选歌曲，请重新搜索曲库。")
+}
+
+func (app *BotApp) finishLibrarySelection(c tb.Context, token, kind string) error {
+	if kind == libraryPickAccompaniment && (!app.accompanimentEnabled() || app.accompaniment.queue == nil) {
+		return c.Send("伴奏提取尚未启用。")
+	}
+	selection, ok := app.claimLibrarySelection(token, c.Sender().ID, true, kind)
+	if !ok {
+		return nil
+	}
+	switch kind {
+	case libraryPickAssign:
+		return app.openLibraryAssignment(c, selection.file)
+	case libraryPickRecommend:
+		return app.openLibraryRecommendation(c, selection.file)
+	default:
+		_, err := app.enqueueAccompanimentSelection(c.Bot(), token, selection)
+		return err
+	}
 }
 
 func isAccompanimentPrivateChat(c tb.Context) bool {
@@ -228,6 +262,10 @@ func accompanimentDescription(file web.FileEntry) string {
 }
 
 func (app *BotApp) newAccompanimentSelection(user int64, file web.FileEntry, inline bool) string {
+	return app.newLibrarySelection(user, file, inline, libraryPickAccompaniment)
+}
+
+func (app *BotApp) newLibrarySelection(user int64, file web.FileEntry, inline bool, kind string) string {
 	token := strings.ReplaceAll(uuid.NewString(), "-", "")
 	state := &app.accompaniment
 	state.mu.Lock()
@@ -241,7 +279,10 @@ func (app *BotApp) newAccompanimentSelection(user int64, file web.FileEntry, inl
 	if state.selections == nil {
 		state.selections = make(map[string]accompanimentSelection)
 	}
-	state.selections[token] = accompanimentSelection{user: user, file: file, inline: inline, expires: now.Add(accompanimentSelectionTTL)}
+	if kind == "" {
+		kind = libraryPickAccompaniment
+	}
+	state.selections[token] = accompanimentSelection{user: user, file: file, inline: inline, kind: kind, expires: now.Add(accompanimentSelectionTTL)}
 	return token
 }
 
@@ -313,6 +354,10 @@ func (app *BotApp) retryAccompanimentJob(c tb.Context, id string) error {
 }
 
 func (app *BotApp) claimAccompanimentSelection(token string, user int64, inline bool) (accompanimentSelection, bool) {
+	return app.claimLibrarySelection(token, user, inline, libraryPickAccompaniment)
+}
+
+func (app *BotApp) claimLibrarySelection(token string, user int64, inline bool, kind string) (accompanimentSelection, bool) {
 	state := &app.accompaniment
 	state.mu.Lock()
 	defer state.mu.Unlock()
@@ -320,15 +365,45 @@ func (app *BotApp) claimAccompanimentSelection(token string, user int64, inline 
 	if !ok || selection.user != user || selection.inline != inline || !time.Now().Before(selection.expires) {
 		return accompanimentSelection{}, false
 	}
+	if selection.kind == "" {
+		selection.kind = libraryPickAccompaniment
+	}
+	if kind == "" {
+		kind = libraryPickAccompaniment
+	}
+	if selection.kind != kind {
+		return accompanimentSelection{}, false
+	}
 	delete(state.selections, token)
 	return selection, true
 }
 
-func (app *BotApp) HandleAccompanimentChoice(c tb.Context) error {
-	if choice := c.InlineResult(); choice != nil {
-		return app.enqueueInlineAccompaniment(c, choice.ResultID)
+func (app *BotApp) librarySelectionKind(token string, user int64) (string, bool) {
+	state := &app.accompaniment
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	selection, ok := state.selections[token]
+	if !ok || selection.user != user || !time.Now().Before(selection.expires) {
+		return "", false
 	}
-	return nil
+	if selection.kind == "" {
+		return libraryPickAccompaniment, true
+	}
+	return selection.kind, true
+}
+
+func (app *BotApp) HandleAccompanimentChoice(c tb.Context) error {
+	choice := c.InlineResult()
+	if choice == nil || c.Sender() == nil {
+		return nil
+	}
+	kind, ok := app.librarySelectionKind(choice.ResultID, c.Sender().ID)
+	// Assignment and recommendation need the inserted private message, which
+	// carries the chat. Claiming here would drop that path.
+	if !ok || kind != libraryPickAccompaniment {
+		return nil
+	}
+	return app.enqueueInlineAccompaniment(c, choice.ResultID)
 }
 
 func (app *BotApp) enqueueInlineAccompaniment(c tb.Context, token string) error {

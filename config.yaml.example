@@ -152,6 +152,8 @@ ai:
     - "music-favorite-status"
     - "music-rediscover"
     - "music-playlist-lookup"
+    - "music-ai-playlist"
+    - "music-accompaniment"
   mcp_servers:  # MCP服务列表，只暴露 allowed_tools 中的工具
     - name: ""
       url: ""

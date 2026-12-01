@@ -47,6 +47,10 @@ func (s *Service) RecommendTaste(ctx context.Context, user int64, req TasteReque
 	if err != nil {
 		return TasteResult{}, err
 	}
+	if seed := strings.TrimSpace(req.SeedArtist); seed != "" {
+		profile.artists = []tasteArtist{{name: seed}}
+		return s.recommendSeededTaste(ctx, req, profile)
+	}
 	if s.SlowNetease && req.Platform == "netease" {
 		return s.recommendPooledTaste(ctx, user, req)
 	}
@@ -179,15 +183,7 @@ func (s *Service) searchTasteChoices(ctx context.Context, req TasteRequest, prof
 			if !candidate.usable {
 				continue
 			}
-			reason := "来自你常听或收藏的艺人"
-			if candidate.artist.seed != "" {
-				reason = "与「" + candidate.artist.seed + "」风格相近"
-			}
-			if label := req.Filter.Label(); label != "" {
-				reason += "，歌曲标签符合" + label
-			} else if tag := tasteReasonTag(candidate.tags, preference); tag != "" {
-				reason += "，也符合你的「" + tag + "」偏好"
-			}
+			reason := tasteChoiceReason(req, candidate, preference)
 			choices = append(choices, tasteChoice{track: candidate.track, explore: lane == 1, reason: reason})
 		}
 	}
@@ -640,4 +636,58 @@ func tasteReasonTag(tags map[string]struct{}, preference map[string]float64) str
 		}
 	}
 	return best
+}
+
+func tasteChoiceReason(req TasteRequest, candidate tasteCandidate, preference map[string]float64) string {
+	reason := "来自你常听或收藏的艺人"
+	if candidate.artist.seed != "" {
+		reason = "与「" + candidate.artist.seed + "」风格相近"
+	}
+	if title := clipTasteSeed(req.SeedTitle); title != "" {
+		reason = "根据曲库里的《" + title + "》"
+		if candidate.artist.seed != "" {
+			reason += "，与「" + candidate.artist.seed + "」风格相近"
+		}
+	}
+	if label := req.Filter.Label(); label != "" {
+		reason += "，歌曲标签符合" + label
+	} else if tag := tasteReasonTag(candidate.tags, preference); tag != "" {
+		reason += "，也符合你的「" + tag + "」偏好"
+	}
+	return reason
+}
+
+func clipTasteSeed(value string) string {
+	value = strings.Join(strings.Fields(value), " ")
+	runes := []rune(value)
+	if len(runes) > 80 {
+		return string(runes[:80])
+	}
+	return value
+}
+
+func (s *Service) recommendSeededTaste(ctx context.Context, req TasteRequest, profile tasteProfile) (TasteResult, error) {
+	if req.Page > 5 {
+		return TasteResult{Notice: "再往下也没有更多单曲了。可以换个场景或平台。"}, nil
+	}
+	platforms := []string{req.Platform}
+	switch req.Platform {
+	case TasteBoth:
+		platforms = []string{"netease", "qq"}
+		if s.SlowNetease {
+			platforms = []string{"qq"}
+		} else if req.ExploreFirst {
+			platforms[0], platforms[1] = platforms[1], platforms[0]
+		}
+	case "qq":
+		platforms = []string{"qq"}
+	}
+	choices, notices, err := s.searchTasteChoices(ctx, req, profile, platforms)
+	if err != nil {
+		return TasteResult{}, err
+	}
+	if len(choices) > 0 {
+		return choices[0].result(notices), nil
+	}
+	return TasteResult{Notice: strings.Join(notices, " · ")}, nil
 }

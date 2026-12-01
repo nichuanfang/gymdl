@@ -20,6 +20,7 @@ import (
 	"github.com/nichuanfang/gymdl/config"
 	"github.com/nichuanfang/gymdl/core"
 	"github.com/nichuanfang/gymdl/internal/discovery"
+	"github.com/nichuanfang/gymdl/internal/gin/controller/web"
 	"github.com/nichuanfang/gymdl/internal/musiclink"
 	"github.com/nichuanfang/gymdl/internal/musicrag"
 	"github.com/nichuanfang/gymdl/internal/storage"
@@ -55,6 +56,7 @@ type pendingPlaylistAssignment struct {
 	message                 *tb.Message
 	song                    unplaylistSong
 	targetSong              *pendingMusicAction
+	jumpSong                *pendingMusicAction
 	playlists               []config.PlaylistInfo
 	selectedPlaylists       []string
 	webAppBaseURL           string
@@ -1551,8 +1553,14 @@ func (app *BotApp) preparePlaylistAssignment(token string) {
 		app.noteOliveTinUp()
 	}
 	var song unplaylistSong
-	if assignment.targetSong != nil {
-		song, err = service.findIngestedSong(ctx, *assignment.targetSong)
+	if assignment.jumpSong != nil || assignment.targetSong != nil {
+		target := assignment.targetSong
+		if assignment.jumpSong != nil {
+			target = assignment.jumpSong
+			assignment.jumpSong = nil
+			app.clearPlaylistJumpSong(token)
+		}
+		song, err = service.findIngestedSong(ctx, *target)
 		if errors.Is(err, errIngestedSongNotFound) {
 			app.failPlaylistAssignment(token, "曲库中还没找到这份文件。Navidrome 扫描后可以重试。", nil)
 			return
@@ -2336,6 +2344,7 @@ func playlistAssignmentMarkup(assignment pendingPlaylistAssignment) *tb.ReplyMar
 	if assignment.playlistAssist && assignment.targetSong == nil {
 		rows = append(rows, markup.Row(playlistAssignmentAutoButton(markup, assignment)))
 	}
+	rows = append(rows, markup.Row(markup.QueryChat("搜索曲库", assignLibraryPrefix)))
 	markup.Inline(rows...)
 	return markup
 }
@@ -2452,6 +2461,56 @@ func (app *BotApp) notifyPlaylistAssignment(chatID int64, message *tb.Message, n
 }
 
 // livePlaylistAssignment returns the user's open assignment card, if any.
+func (app *BotApp) playlistAssignmentForUser(chatID, userID int64) (pendingPlaylistAssignment, bool) {
+	app.playlistAssignmentMu.Lock()
+	defer app.playlistAssignmentMu.Unlock()
+	app.ensurePlaylistAssignmentMapsLocked()
+	app.purgePlaylistAssignmentsLocked(time.Now())
+	token, ok := app.playlistAssignmentByChat[chatID]
+	if !ok {
+		return pendingPlaylistAssignment{}, false
+	}
+	assignment, ok := app.playlistAssignments[token]
+	if !ok || assignment.userID != userID {
+		return pendingPlaylistAssignment{}, false
+	}
+	return clonePlaylistAssignment(assignment), true
+}
+
+func (app *BotApp) clearPlaylistJumpSong(token string) {
+	app.playlistAssignmentMu.Lock()
+	defer app.playlistAssignmentMu.Unlock()
+	assignment, ok := app.playlistAssignments[token]
+	if !ok {
+		return
+	}
+	assignment.jumpSong = nil
+	app.playlistAssignments[token] = assignment
+}
+
+func (app *BotApp) jumpPlaylistAssignment(assignment pendingPlaylistAssignment, file web.FileEntry) error {
+	action := libraryFileAction(app.cfg, file)
+	app.playlistAssignmentMu.Lock()
+	current, ok := app.playlistAssignments[assignment.token]
+	if !ok || current.userID != assignment.userID || current.processing {
+		app.playlistAssignmentMu.Unlock()
+		if app.bot == nil {
+			return nil
+		}
+		_, err := app.bot.Send(tb.ChatID(assignment.userID), "歌单整理正在处理，请稍后再选。")
+		return err
+	}
+	current.processing = true
+	current.jumpSong = &action
+	current.expiresAt = time.Now().Add(playlistAssignmentTTL)
+	app.playlistAssignments[assignment.token] = current
+	message := current.message
+	app.playlistAssignmentMu.Unlock()
+	_ = app.editPlaylistAssignmentMessage(message, "⌛ 正在曲库中查找《"+displaySongValue(action.title)+"》…", &tb.ReplyMarkup{})
+	go app.preparePlaylistAssignment(assignment.token)
+	return nil
+}
+
 func (app *BotApp) livePlaylistAssignment(chatID, userID int64) (pendingPlaylistAssignment, bool) {
 	app.playlistAssignmentMu.Lock()
 	defer app.playlistAssignmentMu.Unlock()

@@ -255,7 +255,7 @@ func (app *BotApp) searchAIPlaylistSeeds(query string) ([]aiPlaylistSeedChoice, 
 func (app *BotApp) matchAIPlaylistSeedFiles(query string) ([]web.FileEntry, bool, error) {
 	ai := core.GlobalAI
 	if app.cfg == nil || app.cfg.AI == nil || !app.cfg.AI.Enable || ai == nil || ai.Client == nil {
-		return app.searchAccompaniment(query, 0, accompanimentCandidateLimit, 8*time.Second)
+		return app.searchLibraryFiles(query, 0, accompanimentCandidateLimit, 8*time.Second, libraryPickAssign)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), accompanimentSearchTimeout)
 	defer cancel()
@@ -272,7 +272,7 @@ func (app *BotApp) matchAIPlaylistSeedFiles(query string) ([]web.FileEntry, bool
 		matches = rankAccompanimentSongs(library.Files, app.resolveAccompanimentHints(ctx, hints))
 	}
 	if len(matches) == 0 {
-		return app.searchAccompaniment(query, 0, accompanimentCandidateLimit, 2*time.Second)
+		return app.searchLibraryFiles(query, 0, accompanimentCandidateLimit, 2*time.Second, libraryPickAssign)
 	}
 	more := len(matches) > accompanimentCandidateLimit
 	if more {

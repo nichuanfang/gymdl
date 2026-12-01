@@ -22,8 +22,10 @@ var codeTokens = []string{
 	"music-download-failure", "music-download-plan", "music-playlist-curation",
 	"music-lyrics-search", "music-metadata-normalize",
 	"music-favorite-status", "music-rediscover", "music-playlist-lookup",
+	"music-ai-playlist", "music-accompaniment",
 	"search_music", "library_stats", "library_search", "library_lookup", "list_active_downloads", "load_skill",
 	"favorite_status", "rediscover_preview", "playlist_catalog",
+	"draft_ai_playlist", "review_playlist", "prepare_accompaniment", "recommend_library_song",
 }
 
 func init() {

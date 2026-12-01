@@ -154,7 +154,7 @@ func (s *Service) recommendQQTaste(ctx context.Context, user int64, req TasteReq
 
 // WarmQQTaste schedules a refill after Telegram successfully shows a song.
 func (s *Service) WarmQQTaste(user int64, req TasteRequest, shown Track) {
-	if req.Platform != "qq" || req.Page > 5 || user <= 0 {
+	if req.Platform != "qq" || req.Page > 5 || user <= 0 || strings.TrimSpace(req.SeedArtist) != "" {
 		return
 	}
 	pool := &s.qqTastePool

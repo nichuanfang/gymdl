@@ -184,22 +184,46 @@ func (q *accompanimentQueue) change(ctx context.Context, job accompanimentJob, s
 }
 
 func (app *BotApp) initAccompaniment() {
-	if !app.accompanimentEnabled() {
+	enabled := app.accompanimentEnabled()
+	if enabled {
+		if err := os.MkdirAll(accompanimentTempRoot, 0755); err != nil {
+			utils.WarnWithFormat("[Telegram] 伴奏暂存目录初始化失败")
+			return
+		}
+		purgeAccompanimentStaging(accompanimentTempRoot, time.Now().Add(-musicActionTTL))
+	}
+	if !enabled && !app.libraryIndexEnabled() {
 		return
 	}
-	if err := os.MkdirAll(accompanimentTempRoot, 0755); err != nil {
-		utils.WarnWithFormat("[Telegram] 伴奏暂存目录初始化失败")
-		return
-	}
-	purgeAccompanimentStaging(accompanimentTempRoot, time.Now().Add(-musicActionTTL))
 	queue, err := openAccompanimentQueue(storage.DefaultDatabasePath)
 	if err != nil {
 		utils.WarnWithFormat("[Telegram] 伴奏队列初始化失败")
 		return
 	}
-	app.accompaniment.queue = queue
-	app.accompaniment.wake = make(chan struct{}, 1)
+	if enabled {
+		app.accompaniment.queue = queue
+		app.accompaniment.wake = make(chan struct{}, 1)
+	} else {
+		app.accompaniment.libraryDB = queue.db
+	}
 	app.restoreAccompanimentLibrary()
+}
+
+func (app *BotApp) libraryIndexEnabled() bool {
+	if app.cfg == nil || app.cfg.Tidy == nil {
+		return false
+	}
+	if app.cfg.Tidy.Mode == 2 {
+		return app.cfg.WebDAV != nil && strings.TrimSpace(app.cfg.WebDAV.WebDAVUrl) != ""
+	}
+	return strings.TrimSpace(app.cfg.Tidy.DistDir) != ""
+}
+
+func (app *BotApp) accompanimentLibraryDB() *sql.DB {
+	if app.accompaniment.queue != nil {
+		return app.accompaniment.queue.db
+	}
+	return app.accompaniment.libraryDB
 }
 
 func purgeAccompanimentStaging(root string, cutoff time.Time) {
@@ -221,18 +245,23 @@ func purgeAccompanimentStaging(root string, cutoff time.Time) {
 
 func (app *BotApp) startAccompanimentWorker() {
 	state := &app.accompaniment
-	if state.queue == nil {
+	if state.queue == nil && state.libraryDB == nil {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	state.cancel = cancel
-	state.done = make(chan struct{})
 	state.libraryCtx = ctx
 	state.libraryDone = make(chan struct{})
 	go func() {
 		defer close(state.libraryDone)
 		app.runAccompanimentLibrary(ctx)
 	}()
+	if state.queue == nil || !app.accompanimentEnabled() {
+		state.done = make(chan struct{})
+		close(state.done)
+		return
+	}
+	state.done = make(chan struct{})
 	go func() {
 		defer close(state.done)
 		client := mvsep.New(app.cfg.Telegram.Accompaniment.APIKey)
@@ -270,6 +299,8 @@ func (app *BotApp) stopAccompaniment() {
 	}
 	if state.queue != nil {
 		_ = state.queue.db.Close()
+	} else if state.libraryDB != nil {
+		_ = state.libraryDB.Close()
 	}
 }
 

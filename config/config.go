@@ -354,6 +354,8 @@ func defaultMusicSkills() []string {
 		"music-favorite-status",
 		"music-rediscover",
 		"music-playlist-lookup",
+		"music-ai-playlist",
+		"music-accompaniment",
 	}
 }
 

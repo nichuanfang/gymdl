@@ -451,6 +451,14 @@ func progressLabel(tool string) string {
 		return "正在查看下载任务…"
 	case "load_skill":
 		return "正在整理回答规则…"
+	case "draft_ai_playlist":
+		return "正在准备 AI 歌单预览…"
+	case "review_playlist":
+		return "正在打开普通歌单检查…"
+	case "prepare_accompaniment":
+		return "正在曲库里找可提取的版本…"
+	case "recommend_library_song":
+		return "正在按曲库里的这首找相似歌…"
 	}
 	if strings.HasPrefix(tool, "mcp_") {
 		return "正在调用外部服务…"

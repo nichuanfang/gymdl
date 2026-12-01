@@ -384,7 +384,7 @@ func (app *BotApp) aiTools() []aichat.Tool {
 			},
 		},
 	}
-	return tools
+	return append(tools, app.aiActionTools()...)
 }
 
 func (app *BotApp) favoriteStatusTool(ctx context.Context) string {

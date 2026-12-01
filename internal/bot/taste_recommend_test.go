@@ -223,7 +223,7 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 	if jobs, err := store.Jobs(ctx, 1, false); err != nil || len(jobs) != 0 {
 		t.Fatalf("showing a recommendation created a job: %v, %v", jobs, err)
 	}
-	if got, want := buttonRows(first), [][]string{{"入库", "不再推荐"}, {"换一首", "更多设置"}}; fmt.Sprint(got) != fmt.Sprint(want) {
+	if got, want := buttonRows(first), [][]string{{"入库", "不再推荐"}, {"换一首", "更多设置"}, {"像曲库这首"}}; fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("recommendation card buttons = %v, want %v", got, want)
 	}
 	oldNext := button(first, "换一首")
@@ -274,7 +274,7 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 		t.Fatalf("settings repeated song metadata: %s", settings["text"])
 	}
 
-	if got := buttonRows(settings); len(got) != 5 || got[0][0] != "通勤" || got[1][1] != "按口味" || got[2][0] != "网易云" || got[3][0] != "自动选择（网易云 / QQ）" || got[4][0] != "返回歌曲卡片" {
+	if got := buttonRows(settings); len(got) != 6 || got[0][0] != "通勤" || got[1][1] != "按口味" || got[2][0] != "网易云" || got[3][0] != "自动选择（网易云 / QQ）" || got[4][0] != "像曲库这首" || got[5][0] != "返回歌曲卡片" {
 		t.Fatalf("recommendation settings buttons = %v", got)
 	}
 	click(1, button(settings, "返回歌曲卡片"))
@@ -282,7 +282,7 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 	if previewMID(returned) != previewMID(second) {
 		t.Fatal("returning from settings changed the current song preview")
 	}
-	if got, want := buttonRows(returned), [][]string{{"入库", "不再推荐"}, {"上一首"}, {"换一首", "更多设置"}}; fmt.Sprint(got) != fmt.Sprint(want) {
+	if got, want := buttonRows(returned), [][]string{{"入库", "不再推荐"}, {"上一首"}, {"换一首", "更多设置"}, {"像曲库这首"}}; fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("returned recommendation buttons = %v, want %v", got, want)
 	}
 	click(1, button(returned, "更多设置"))

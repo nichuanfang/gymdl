@@ -11,8 +11,13 @@ func (app *BotApp) registerHandlers() {
 
 	// 欢迎语
 	app.bot.Handle("/start", func(c tb.Context) error {
-		if c.Message().Payload == "accompaniment" {
+		switch c.Message().Payload {
+		case "accompaniment":
 			return app.showAccompanimentLibrary(c, "")
+		case "assign_search":
+			return app.showLibraryPickCard(c, "整理歌单", "搜索曲库后整理这一首，不会自动开始未归档队列。", assignLibraryPrefix, "搜索曲库")
+		case "recommend_seed":
+			return app.showLibraryPickCard(c, "个性化推荐", "选曲库里的一首，找库里还没有的相似歌。不会马上开始普通推荐。", recommendLibraryPrefix, "像曲库这首")
 		}
 		return StartCommand(c)
 	})

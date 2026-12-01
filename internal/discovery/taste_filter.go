@@ -15,6 +15,10 @@ type TasteRequest struct {
 	AutoPlatform bool `json:"auto_platform,omitempty"`
 	ExploreFirst bool `json:"explore_first,omitempty"`
 	Page         int  `json:"page,omitempty"`
+	// SeedTitle and SeedArtist limit this recommendation to songs related to
+	// one library track. Empty means the listener's own taste.
+	SeedTitle  string `json:"seed_title,omitempty"`
+	SeedArtist string `json:"seed_artist,omitempty"`
 }
 
 type TasteFilter struct {

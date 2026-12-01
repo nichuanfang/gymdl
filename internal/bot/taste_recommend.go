@@ -52,23 +52,33 @@ func appendTasteActions(markup *tb.ReplyMarkup, card discovery.Card) {
 	button := func(label string, args ...string) tb.Btn {
 		return markup.Data(label, discoveryCallbackUnique, append([]string{"taste", card.Token}, args...)...)
 	}
-	appendDiscoveryRows(markup,
+	rows := []tb.Row{
 		markup.Row(button("换一首", "next"), button("更多设置", "settings")),
-	)
+		markup.Row(markup.QueryChat("像曲库这首", recommendLibraryPrefix)),
+	}
+	if card.Taste != nil && strings.TrimSpace(card.Taste.Request.SeedArtist) != "" {
+		rows = append(rows, markup.Row(button("按我的口味", "clear_seed")))
+	}
+	appendDiscoveryRows(markup, rows...)
 }
 
-func tasteSettingsMarkup(token string) *tb.ReplyMarkup {
+func tasteSettingsMarkup(card discovery.Card) *tb.ReplyMarkup {
 	markup := &tb.ReplyMarkup{}
 	button := func(label string, args ...string) tb.Btn {
-		return markup.Data(label, discoveryCallbackUnique, append([]string{"taste", token}, args...)...)
+		return markup.Data(label, discoveryCallbackUnique, append([]string{"taste", card.Token}, args...)...)
 	}
-	appendDiscoveryRows(markup,
+	rows := []tb.Row{
 		markup.Row(button("通勤", "scene", "commute"), button("放松", "scene", "relax"), button("运动", "scene", "workout")),
 		markup.Row(button("睡前", "scene", "sleep"), button("按口味", "scene", "taste")),
 		markup.Row(button("网易云", "platform", "netease"), button("QQ 音乐", "platform", "qq")),
 		markup.Row(button("自动选择（网易云 / QQ）", "platform", discovery.TasteBoth)),
-		markup.Row(button("返回歌曲卡片", "back")),
-	)
+		markup.Row(markup.QueryChat("像曲库这首", recommendLibraryPrefix)),
+	}
+	if card.Taste != nil && strings.TrimSpace(card.Taste.Request.SeedArtist) != "" {
+		rows = append(rows, markup.Row(button("按我的口味", "clear_seed")))
+	}
+	rows = append(rows, markup.Row(button("返回歌曲卡片", "back")))
+	appendDiscoveryRows(markup, rows...)
 	return markup
 }
 
@@ -103,7 +113,7 @@ func (app *BotApp) handleTasteCallback(c tb.Context, token string, args []string
 			return app.editDiscoveryCard(c, card, 0, text, markup, true)
 		}
 		text, _ := app.renderDiscoveryCard(card, 0)
-		markup := tasteSettingsMarkup(card.Token)
+		markup := tasteSettingsMarkup(card)
 		return app.editDiscoveryCard(c, card, 0, text, markup, true)
 	}
 	app.rediscoverMu.Unlock()
@@ -113,6 +123,10 @@ func (app *BotApp) handleTasteCallback(c tb.Context, token string, args []string
 	case args[0] == "platform" && len(args) == 2 && discovery.ValidTastePlatform(args[1]):
 		request.Platform = args[1]
 		request.AutoPlatform = false
+		request.Page = 0
+	case args[0] == "clear_seed" && len(args) == 1:
+		request.SeedTitle = ""
+		request.SeedArtist = ""
 		request.Page = 0
 	case args[0] == "scene" && len(args) == 2:
 		filter, ok := request.Filter.WithScene(args[1])

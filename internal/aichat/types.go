@@ -119,10 +119,20 @@ func ReportProgress(ctx context.Context, stage string) {
 // Collector gathers grounded search hits for the current turn so the bot can
 // render buttons for exactly the tracks the model actually looked up.
 type Collector struct {
-	mu      sync.Mutex
-	results []SearchResult
-	reasons map[string]string
-	skills  []string
+	mu       sync.Mutex
+	results  []SearchResult
+	reasons  map[string]string
+	skills   []string
+	followUp []FollowUp
+}
+
+// FollowUp is a confirmation the model must not perform itself. The bot renders
+// it as a button after the answer.
+type FollowUp struct {
+	Kind  string
+	Label string
+	Token string
+	Query string
 }
 
 func NewCollector() *Collector {
@@ -191,4 +201,22 @@ func (c *Collector) Skills() []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return append([]string(nil), c.skills...)
+}
+
+func (c *Collector) AddFollowUp(item FollowUp) {
+	if c == nil || item.Kind == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.followUp = append(c.followUp, item)
+}
+
+func (c *Collector) FollowUps() []FollowUp {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]FollowUp(nil), c.followUp...)
 }

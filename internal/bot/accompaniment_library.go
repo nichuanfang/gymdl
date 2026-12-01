@@ -16,7 +16,6 @@ import (
 
 	"github.com/nichuanfang/gymdl/internal/discovery"
 	"github.com/nichuanfang/gymdl/internal/gin/controller/web"
-	"github.com/nichuanfang/gymdl/internal/mvsep"
 	"github.com/nichuanfang/gymdl/utils"
 	"golang.org/x/sync/singleflight"
 )
@@ -50,7 +49,11 @@ func (app *BotApp) accompanimentLibrarySource() string {
 
 func (app *BotApp) restoreAccompanimentLibrary() {
 	var raw []byte
-	err := app.accompaniment.queue.db.QueryRow(
+	db := app.accompanimentLibraryDB()
+	if db == nil {
+		return
+	}
+	err := db.QueryRow(
 		"SELECT snapshot FROM accompaniment_library_cache WHERE id=1 AND source=?", app.accompanimentLibrarySource(),
 	).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -118,7 +121,7 @@ func (app *BotApp) loadAccompanimentLibrary(ctx context.Context, previous *accom
 		return nil, errors.New("accompaniment library scan failed")
 	}
 	files = slices.DeleteFunc(files, func(file web.FileEntry) bool {
-		return file.Size <= 0 || file.Size > mvsep.MaxSourceBytes
+		return file.Size <= 0
 	})
 	if files == nil {
 		files = []web.FileEntry{}
@@ -151,10 +154,10 @@ func (app *BotApp) loadAccompanimentLibrary(ctx context.Context, previous *accom
 	state.mu.Lock()
 	state.library = snapshot
 	state.mu.Unlock()
-	if state.queue != nil {
+	if db := app.accompanimentLibraryDB(); db != nil {
 		raw, err := json.Marshal(snapshot)
 		if err == nil {
-			_, err = state.queue.db.ExecContext(ctx, `INSERT INTO accompaniment_library_cache(id, source, snapshot)
+			_, err = db.ExecContext(ctx, `INSERT INTO accompaniment_library_cache(id, source, snapshot)
 				VALUES(1, ?, ?) ON CONFLICT(id) DO UPDATE SET source=excluded.source, snapshot=excluded.snapshot`,
 				app.accompanimentLibrarySource(), raw)
 		}

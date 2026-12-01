@@ -60,12 +60,12 @@ func helpText() string {
 /clear 只清空当前对话
 
 <b>找歌</b>
-/recommend 按口味推荐一首，确认后才入库。例如 /recommend 粤语爵士
+/recommend 按口味推荐一首，确认后才入库。例如 /recommend 粤语爵士。也可以按曲库里的一首来找
 /rediscover 从历史和收藏里一次找 1 首曲库没有的歌
 /favorites 管理收藏。开启自动同步后，新收藏会自动排队，排队中可先别下载
 
 <b>歌单</b>
-/assign_playlist 把尚未归档的歌放进已有歌单
+/assign_playlist 把尚未归档的歌放进已有歌单。也可以搜索曲库指定一首
 /playlist_desc 同步歌单并维护整理说明
 /ai_playlist 生成 AI 歌单或检查普通歌单
 

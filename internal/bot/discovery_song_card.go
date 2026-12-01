@@ -115,7 +115,7 @@ func (app *BotApp) managedSongCardText(ctx context.Context, card discovery.Card)
 	preview := app.discoveryCardPreviewURL(card, page)
 	if card.View == "settings" {
 		if card.Taste != nil {
-			markup = tasteSettingsMarkup(card.Token)
+			markup = tasteSettingsMarkup(card)
 		} else {
 			markup = rediscoverSettingsMarkup(card)
 		}
