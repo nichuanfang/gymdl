@@ -57,7 +57,7 @@ func helpText() string {
 <b>AI 助手</b>
 /ai <code>需求</code> 单次提问或查曲库，不改变当前模式
 /mode 切换 AI 模式；链接始终优先下载
-/clear 只清空当前对话
+/clear 清空当前对话并退出未执行的 AI 歌单操作
 
 <b>找歌</b>
 /recommend 按口味推荐一首，确认后才入库。例如 /recommend 粤语爵士。也可以按曲库里的一首来找

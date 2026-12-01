@@ -100,6 +100,30 @@ func TestEngineLetsModelChooseToolByIntent(t *testing.T) {
 	}
 }
 
+func TestEngineDoesNotRunToolsOnFinalRound(t *testing.T) {
+	const toolCall = `[{"id":"c1","type":"function","function":{"name":"check","arguments":"{}"}}]`
+	model := &fakeModel{}
+	for range 7 {
+		model.responses = append(model.responses, completion("", toolCall))
+	}
+	server := httptest.NewServer(model)
+	defer server.Close()
+	calls := 0
+	engine, _ := newTestEngine(t, server.URL, []Tool{{
+		Name: "check", Parameters: map[string]any{"type": "object"},
+		Run: func(context.Context, map[string]any) (string, error) {
+			calls++
+			return "ok", nil
+		},
+	}})
+	if _, err := engine.Respond(context.Background(), TurnInput{UserID: 1, ChatID: 1, Text: "检查"}); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 6 || len(model.requests) != 7 || model.requests[6]["tools"] != nil {
+		t.Fatalf("final response exceeded the tool budget: %d calls in %d requests", calls, len(model.requests))
+	}
+}
+
 func TestEngineSecondTurnKeepsConversation(t *testing.T) {
 	model := &fakeModel{responses: []string{
 		completion("第一轮回答", ""),

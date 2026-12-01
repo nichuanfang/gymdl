@@ -985,6 +985,14 @@ func (app *BotApp) handleAIPlaylistText(c tb.Context) (bool, error) {
 	if !ok || c.Sender().ID != session.userID {
 		return false, nil
 	}
+	// In AI mode, cards hold the conversation only while explicitly asking for
+	// text. A menu, confirmation, preview, or background job is button-driven.
+	wantsReviewText := session.review != nil && session.review.stage == playlistReviewTheme && session.review.editing
+	wantsText := !session.processing && !session.confirmingDelete && !session.pendingWrite &&
+		(session.awaitingName || session.awaitingInput || wantsReviewText)
+	if !wantsText && app.aiEnabled(c) {
+		return false, nil
+	}
 	if session.processing {
 		return true, c.Send("AI 歌单正在处理中，请稍候。")
 	}

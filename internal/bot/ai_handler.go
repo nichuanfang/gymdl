@@ -150,18 +150,25 @@ func (app *BotApp) runAITurn(c tb.Context, text string) error {
 	if !app.aiAvailable() {
 		return c.Send("AI 模式未启用，请先在配置中开启 ai.enable。")
 	}
-	userID, chatID := aiScope(c)
+	_, chatID := aiScope(c)
 	unlock := app.aiTurnLock(chatID)
 	defer unlock()
+	return app.runAITurnLocked(c, text)
+}
+
+func (app *BotApp) runAITurnLocked(c tb.Context, text string) error {
+	userID, chatID := aiScope(c)
 	collector := aichat.NewCollector()
 	builtins := app.aiTools()
+	var skills aichat.SkillLister
 	if app.aiSkills != nil {
+		skills = app.aiSkills
 		builtins = append(builtins, app.aiSkills.Tool())
 	}
 	tools := aichat.MergeTools(builtins, app.currentAIMCPTools())
 	engine, err := aichat.NewEngine(app.cfg.AI, app.aiStore, aichat.HistorySource{
 		DSN: app.cfg.AI.HistoryDSN, Table: app.cfg.AI.HistoryTable, WindowDay: app.cfg.AI.HistoryWindowDays,
-	}, app.aiSkills, tools, app.ownedChecker)
+	}, skills, tools, app.ownedChecker)
 	if err != nil {
 		return c.Send("AI 不可用：" + err.Error())
 	}
@@ -174,11 +181,11 @@ func (app *BotApp) runAITurn(c tb.Context, text string) error {
 			_, _ = c.Bot().Edit(msg, "❌ AI 处理异常，请稍后重试。")
 		}
 	}()
-	// Show a friendly failure in the chat and keep the provider error in the log:
-	// raw upstream text can contain the base URL, model name and request ids.
+	// Provider errors can contain private request details.
 	fail := func(cause error) error {
-		utils.WarnWithFormat("[AI] 会话失败 chat=%d: %v", chatID, cause)
-		_, _ = c.Bot().Edit(msg, "❌ "+friendlyAIError(cause))
+		note := friendlyAIError(cause)
+		utils.WarnWithFormat("[AI] 会话失败 chat=%d: %s", chatID, note)
+		_, _ = c.Bot().Edit(msg, "❌ "+note)
 		return nil
 	}
 
@@ -447,6 +454,8 @@ func (app *BotApp) HandleAICandidateCallback(c tb.Context) error {
 		return editDiscoveryText(c.Bot(), c.Message(), text, markup, true, app.aiCandidatePreviewURL(visible[index]))
 	}
 	if action == "more" {
+		unlock := app.aiTurnLock(chatID)
+		defer unlock()
 		if len(args) != 2 || token == "" {
 			return app.expireCandidateMarkup(c)
 		}
@@ -458,7 +467,7 @@ func (app *BotApp) HandleAICandidateCallback(c tb.Context) error {
 			return c.Respond(&tb.CallbackResponse{Text: "这批推荐已不是最新一批，请从最新推荐消息继续。", ShowAlert: true})
 		}
 		_ = c.Respond()
-		return app.runAITurn(c, "换一批，风格保持一致，换一些没推荐过的歌。")
+		return app.runAITurnLocked(c, "换一批，风格保持一致，换一些没推荐过的歌。")
 	}
 	if action == "batch" {
 		if len(args) != 3 {
@@ -468,11 +477,9 @@ func (app *BotApp) HandleAICandidateCallback(c tb.Context) error {
 	}
 	candidate, err := app.aiStore.Candidate(token, userID, chatID)
 	if err != nil || candidate == nil {
-		_ = c.Respond(&tb.CallbackResponse{Text: "候选已过期，请重新提问", ShowAlert: true})
 		return app.expireCandidateMarkup(c)
 	}
 	if !candidate.ExpiresAt.IsZero() && time.Now().After(candidate.ExpiresAt) {
-		_ = c.Respond(&tb.CallbackResponse{Text: "候选已过期，请重新提问", ShowAlert: true})
 		return app.expireCandidateMarkup(c)
 	}
 	switch action {
@@ -501,6 +508,12 @@ func (app *BotApp) HandleAICandidateCallback(c tb.Context) error {
 // expireCandidateMarkup rewrites the keyboard so stale buttons stop inviting
 // clicks, instead of leaving a button that only ever shows an alert.
 func (app *BotApp) expireCandidateMarkup(c tb.Context) error {
+	err := c.Respond(&tb.CallbackResponse{Text: "这批推荐已过期或不属于你，请重新提问。", ShowAlert: true})
+	// A scoped lookup cannot distinguish expiry from another group member's
+	// card. Leave the shared message intact.
+	if !isPrivateChat(c) {
+		return err
+	}
 	markup := &tb.ReplyMarkup{}
 	text := "⌛ 这批推荐已过期，按钮失效了。请发送 /ai 并补充新的需求。"
 	if c.Message() != nil && c.Bot() != nil {
@@ -573,9 +586,9 @@ func (app *BotApp) startAIBatchDownload(c tb.Context, batchID, limitArg string) 
 	if n > 0 && n < limit {
 		limit = n
 	}
-	// Candidates come back newest-first; restore the order the model wrote so
-	// "前 3 首" means the first three recommendations.
-	batch := candidateModelOrder(current[:limit])
+	// Candidates come back newest-first. Slice only after restoring card order.
+	batch := visibleAICandidates(candidateModelOrder(current))
+	batch = batch[:min(limit, len(batch))]
 	queued := 0
 	for _, item := range batch {
 		if item.Owned {

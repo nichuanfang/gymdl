@@ -1,6 +1,7 @@
 package aichat
 
 import (
+	"slices"
 	"strings"
 )
 
@@ -30,7 +31,7 @@ func RouteTurnSkills(text string, history []Message, mounted []string) []string 
 	if containsString(names, "music-ai-playlist") || !containsString(mounted, "music-ai-playlist") {
 		return names
 	}
-	if len(RouteSkills(text, mounted)) > 0 || !assistantAskedForPlaylistTheme(history) {
+	if len(names) > 0 || !assistantAskedForPlaylistTheme(history) {
 		return names
 	}
 	return append(names, "music-ai-playlist")
@@ -42,7 +43,11 @@ func assistantAskedForPlaylistTheme(history []Message) bool {
 			continue
 		}
 		text := history[index].Content
-		return strings.Contains(text, "告诉我主题") || (strings.Contains(text, "主题") && strings.Contains(text, "歌单"))
+		if !strings.Contains(text, "主题") || !strings.Contains(text, "歌单") {
+			return false
+		}
+		return strings.ContainsAny(text, "？?") || strings.Contains(text, "告诉我") ||
+			strings.Contains(text, "请提供") || strings.Contains(text, "想要什么")
 	}
 	return false
 }
@@ -79,6 +84,7 @@ func RouteSkills(text string, mounted []string) []string {
 			}
 		}
 	}
+	slices.Sort(out)
 	return narrowConflictingSkills(text, out)
 }
 

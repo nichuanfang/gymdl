@@ -6,7 +6,7 @@ import (
 	"github.com/nichuanfang/gymdl/utils"
 )
 
-// AIClearCommand clears only the conversation; the selected mode is kept.
+// AIClearCommand clears the conversation and closes its idle playlist card.
 func (app *BotApp) AIClearCommand(c tb.Context) error {
 	if !app.aiAvailable() {
 		return c.Send("AI 模式未启用。")
@@ -25,8 +25,17 @@ func (app *BotApp) AIClearCommand(c tb.Context) error {
 		}
 		return nil
 	}
-	if _, err := c.Bot().Edit(message, "✅ 上下文已清空"); err != nil {
-		return c.Send("✅ 上下文已清空")
+	reply := "✅ 上下文已清空"
+	if session, ok := app.getAIPlaylistSessionByChat(chatID); ok && session.userID == userID {
+		if app.cancelAIPlaylistSession(session.token) {
+			app.retireMaintenanceCard(session.message, aiPlaylistCancelText(session))
+			reply += "，已退出歌单操作。"
+		} else if _, stillOpen := app.getAIPlaylistSession(session.token); stillOpen {
+			reply += "。已开始的歌单操作仍会继续，完成后可在卡片上处理。"
+		}
+	}
+	if _, err := c.Bot().Edit(message, reply); err != nil {
+		return c.Send(reply)
 	}
 	return nil
 }

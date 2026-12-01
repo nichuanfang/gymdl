@@ -4,15 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/nichuanfang/gymdl/config"
-	"github.com/nichuanfang/gymdl/utils"
 	openai "github.com/sashabaranov/go-openai"
 )
 
@@ -164,9 +161,6 @@ func (e *Engine) Respond(ctx context.Context, in TurnInput) (*TurnOutput, error)
 		resp, err := e.client.CreateChatCompletion(reqCtx, req)
 		cancel()
 		if err != nil {
-			// Persist the failed request next to the log so provider-side schema
-			// rejections are diagnosable without reproducing them by hand.
-			dumpFailedRequest(req, err)
 			if ctx.Err() != nil {
 				return nil, fmt.Errorf("这一轮处理超时了（%s），已经停止。可以说得更具体些，或直接发歌曲链接。",
 					e.turnTimeout().Round(time.Second))
@@ -180,7 +174,7 @@ func (e *Engine) Respond(ctx context.Context, in TurnInput) (*TurnOutput, error)
 			return nil, fmt.Errorf("AI 返回为空")
 		}
 		choice := resp.Choices[0].Message
-		if len(choice.ToolCalls) == 0 {
+		if len(choice.ToolCalls) == 0 || round == rounds || len(req.Tools) == 0 {
 			final = strings.TrimSpace(choice.Content)
 			break
 		}
@@ -190,6 +184,9 @@ func (e *Engine) Respond(ctx context.Context, in TurnInput) (*TurnOutput, error)
 			Content:   choice.Content,
 		})
 		for _, call := range choice.ToolCalls {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			ReportProgress(ctx, progressLabel(call.Function.Name))
 			result := e.runTool(ctx, call.Function.Name, call.Function.Arguments, &usedTools)
 			// Some gateways reject tool messages with blank content, and an
@@ -203,6 +200,9 @@ func (e *Engine) Respond(ctx context.Context, in TurnInput) (*TurnOutput, error)
 				Content:    result,
 			})
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	if final == "" {
 		final = "我查到了结果，但没能生成完整回答。可以再具体一点，或直接发歌曲链接。"
@@ -780,30 +780,4 @@ func isASCII(value string) bool {
 		}
 	}
 	return true
-}
-
-// dumpFailedRequest writes the exact outbound payload of a failed call so a
-// provider 400 can be diagnosed from disk instead of guessed at. It is capped
-// and best-effort: diagnostics must never turn a reply into an error.
-func dumpFailedRequest(req openai.ChatCompletionRequest, cause error) {
-	payload, err := json.Marshal(req.Messages)
-	if err != nil {
-		return
-	}
-	dir := filepath.Join("data", "logs")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return
-	}
-	path := filepath.Join(dir, "ai-request-failed.json")
-	entry := map[string]any{
-		"at":       time.Now().Format(time.RFC3339),
-		"error":    utils.TruncateString(cause.Error(), 500),
-		"model":    req.Model,
-		"messages": json.RawMessage(payload),
-	}
-	encoded, err := json.MarshalIndent(entry, "", "  ")
-	if err != nil || len(encoded) > 200<<10 {
-		return
-	}
-	_ = os.WriteFile(path, encoded, 0o600)
 }

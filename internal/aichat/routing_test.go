@@ -51,6 +51,8 @@ func TestThemeAfterPlaylistPromptUsesAIPlaylist(t *testing.T) {
 	assertSkills(t, RouteSkills("酷酷的 拽拽的 chill 纯音乐", mounted))
 	assertSkills(t, RouteTurnSkills("提取伴奏", history, mounted), "music-accompaniment")
 	assertSkills(t, RouteTurnSkills("我有多少首", history, mounted), "music-library-query")
+	history = append(history, Message{Role: "assistant", Content: "已按这个主题生成歌单预览。"})
+	assertSkills(t, RouteTurnSkills("谢谢", history, mounted))
 }
 
 func TestPlaylistPhraseDoesNotAlsoSearchSimilarSongs(t *testing.T) {
