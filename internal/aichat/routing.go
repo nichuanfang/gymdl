@@ -23,6 +23,39 @@ var skillTriggers = map[string][]string{
 	"music-accompaniment":       {"伴奏", "提取伴奏", "去人声"},
 }
 
+// RouteTurnSkills loads the current message's skills. A short theme sent after
+// the assistant asked for a playlist theme is still an AI playlist request.
+func RouteTurnSkills(text string, history []Message, mounted []string) []string {
+	names := RouteSkills(text, mounted)
+	if containsString(names, "music-ai-playlist") || !containsString(mounted, "music-ai-playlist") {
+		return names
+	}
+	if len(RouteSkills(text, mounted)) > 0 || !assistantAskedForPlaylistTheme(history) {
+		return names
+	}
+	return append(names, "music-ai-playlist")
+}
+
+func assistantAskedForPlaylistTheme(history []Message) bool {
+	for index := len(history) - 1; index >= 0; index-- {
+		if history[index].Role != "assistant" {
+			continue
+		}
+		text := history[index].Content
+		return strings.Contains(text, "告诉我主题") || (strings.Contains(text, "主题") && strings.Contains(text, "歌单"))
+	}
+	return false
+}
+
+func containsString(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}
+
 // RouteSkills returns the skills whose trigger words appear in the user's
 // message, filtered by what is actually mounted.
 func RouteSkills(text string, mounted []string) []string {
@@ -46,7 +79,27 @@ func RouteSkills(text string, mounted []string) []string {
 			}
 		}
 	}
-	return out
+	return narrowConflictingSkills(text, out)
+}
+
+// narrowConflictingSkills keeps a library playlist request from also loading
+// external similar-song search. "像" is shared by both skills.
+func narrowConflictingSkills(text string, names []string) []string {
+	if !containsString(names, "music-ai-playlist") {
+		return names
+	}
+	lower := strings.ToLower(text)
+	if !strings.Contains(lower, "歌单") && !strings.Contains(lower, "像这首歌") {
+		return names
+	}
+	kept := make([]string, 0, len(names))
+	for _, name := range names {
+		if name == "music-discovery-by-artist" {
+			continue
+		}
+		kept = append(kept, name)
+	}
+	return kept
 }
 
 // SkillHint renders the routing result as a short instruction appended to the

@@ -31,13 +31,13 @@ func (app *BotApp) aiActionTools() []aichat.Tool {
 	return []aichat.Tool{
 		{
 			Name:        "draft_ai_playlist",
-			Description: "打开一张 AI 歌单预览卡。create=true 时准备新建，否则更新同名的 [AI] 歌单。不会创建歌单，也不会写入曲目；用户必须在卡片上确认。",
+			Description: "按主题从已预热曲库里语义检索并打开 AI 歌单预览。心情、场景、曲风或纯音乐就够了，不要先搜索关键词，也不要看下载登记。create=true 时准备新建。确认前不会创建歌单，也不会写入曲目。",
 			Parameters: map[string]any{
 				"type":     "object",
 				"required": []string{"request"},
 				"properties": map[string]any{
 					"name":    map[string]any{"type": "string", "description": "歌单名称。更新时要能对应已有 [AI] 歌单；新建时不要自己加 [AI]"},
-					"request": map[string]any{"type": "string", "description": "主题，或「像这首歌 歌名 - 歌手」"},
+					"request": map[string]any{"type": "string", "description": "用户的主题原话，例如「酷酷的拽拽的 chill 纯音乐」。不要改成单个关键词。或写成「像这首歌 歌名 - 歌手」"},
 					"create":  map[string]any{"type": "boolean", "description": "true 表示新建，false 表示更新已有歌单"},
 				},
 			},

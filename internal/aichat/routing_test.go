@@ -40,3 +40,21 @@ func TestRouteSkillsOpensPlaylistAndAccompaniment(t *testing.T) {
 	assertSkills(t, RouteSkills("提取伴奏", mounted), "music-accompaniment")
 	assertSkills(t, RouteSkills("检查这张普通歌单", mounted), "music-playlist-curation")
 }
+
+func TestThemeAfterPlaylistPromptUsesAIPlaylist(t *testing.T) {
+	mounted := []string{"music-ai-playlist", "music-library-query", "music-accompaniment"}
+	history := []Message{
+		{Role: "user", Content: "你可以帮我生成歌单吗"},
+		{Role: "assistant", Content: "可以。告诉我主题，或者给我一首「像这首歌」的歌名和歌手就行。生成的是曲库里已有歌的歌单。"},
+	}
+	assertSkills(t, RouteTurnSkills("酷酷的 拽拽的 chill 纯音乐", history, mounted), "music-ai-playlist")
+	assertSkills(t, RouteSkills("酷酷的 拽拽的 chill 纯音乐", mounted))
+	assertSkills(t, RouteTurnSkills("提取伴奏", history, mounted), "music-accompaniment")
+	assertSkills(t, RouteTurnSkills("我有多少首", history, mounted), "music-library-query")
+}
+
+func TestPlaylistPhraseDoesNotAlsoSearchSimilarSongs(t *testing.T) {
+	mounted := []string{"music-ai-playlist", "music-discovery-by-artist", "music-recommendation"}
+	assertSkills(t, RouteSkills("像这首歌生成歌单", mounted), "music-ai-playlist")
+	assertSkills(t, RouteSkills("像周杰伦", mounted), "music-discovery-by-artist")
+}

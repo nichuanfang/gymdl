@@ -3,6 +3,7 @@ package bot
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/nichuanfang/gymdl/config"
 	"github.com/nichuanfang/gymdl/internal/discovery"
@@ -168,4 +169,52 @@ func (app *BotApp) openLibraryRecommendation(c tb.Context, file web.FileEntry) e
 
 func contextWithLibraryTimeout() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), accompanimentIndexTimeout)
+}
+
+func (app *BotApp) warmedLibraryFiles(ctx context.Context) ([]web.FileEntry, bool) {
+	if app == nil {
+		return nil, false
+	}
+	if snapshot := app.accompanimentLibrary(); snapshot != nil {
+		return snapshot.Files, true
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	snapshot, err := app.waitAccompanimentLibrary(waitCtx)
+	if err != nil || snapshot == nil {
+		return nil, false
+	}
+	return snapshot.Files, true
+}
+
+func (app *BotApp) warmedLibraryCount(ctx context.Context) (bool, int) {
+	files, ready := app.warmedLibraryFiles(ctx)
+	if !ready {
+		return false, 0
+	}
+	return true, len(files)
+}
+
+func matchWarmedTracks(files []web.FileEntry, query string) []web.FileEntry {
+	if len(files) == 0 {
+		return nil
+	}
+	matched, _ := matchAccompanimentFiles(files, query, 0, len(files)+1)
+	return matched
+}
+
+func findWarmedTrack(files []web.FileEntry, title, artist string) (web.FileEntry, bool) {
+	title = strings.ToLower(strings.TrimSpace(title))
+	artist = strings.ToLower(strings.TrimSpace(artist))
+	for _, file := range matchWarmedTracks(files, strings.TrimSpace(title+" "+artist)) {
+		name := strings.ToLower(accompanimentTitle(file) + " " + file.Name)
+		if title != "" && !strings.Contains(name, title) {
+			continue
+		}
+		if artist != "" && !strings.Contains(strings.ToLower(file.Artist), artist) {
+			continue
+		}
+		return file, true
+	}
+	return web.FileEntry{}, false
 }

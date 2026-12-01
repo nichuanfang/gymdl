@@ -173,23 +173,25 @@ func (app *BotApp) aiTools() []aichat.Tool {
 		},
 		{
 			Name:        "library_stats",
-			Description: "统计本地曲库：已登记下载的曲目数量、艺人数量、平台分布。回答“我有多少歌曲”时使用。",
+			Description: "统计已预热曲库的音频数量。tracks 才是曲库规模。download_registry_tracks 只是下载登记，不能叫作曲库，也不能用来判断某个主题有没有歌。按主题组歌单不要调用这个工具。",
 			Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
 			Run: func(ctx context.Context, _ map[string]any) (string, error) {
-				if app.musicDedupe == nil {
-					return `{"available":false,"reason":"查重数据库不可用"}`, nil
+				ready, tracks := app.warmedLibraryCount(ctx)
+				registry := -1
+				if app.musicDedupe != nil {
+					if stats, err := app.musicDedupe.Stats(ctx); err == nil {
+						registry = stats.Tracks
+					}
 				}
-				stats, err := app.musicDedupe.Stats(ctx)
-				if err != nil {
-					return "", err
+				if !ready {
+					return fmt.Sprintf(`{"library_ready":false,"download_registry_tracks":%d,"note":"曲库还在预热。下载登记不是曲库规模，也不能用来判断主题歌单。"}`, registry), nil
 				}
-				return fmt.Sprintf(`{"available":true,"tracks":%d,"artists":%d,"platforms":%s}`,
-					stats.Tracks, stats.Artists, stats.Platforms), nil
+				return fmt.Sprintf(`{"library_ready":true,"tracks":%d,"download_registry_tracks":%d,"note":"tracks 是已预热曲库的音频数量。download_registry_tracks 只是下载登记，不是曲库规模，也不能用来判断主题歌单。"}`, tracks, registry), nil
 			},
 		},
 		{
 			Name:        "library_lookup",
-			Description: "按歌名和艺人查询本地曲库是否已有这首歌。回答“我有没有这首歌”时使用，不能用统计代替。",
+			Description: "在已预热曲库里按歌名和艺人查有没有这首歌。不要用下载登记或统计代替。查不到只表示曲库文件里没有，不是主题歌单没有候选。",
 			Parameters: map[string]any{
 				"type":     "object",
 				"required": []string{"title"},
@@ -199,28 +201,27 @@ func (app *BotApp) aiTools() []aichat.Tool {
 				},
 			},
 			Run: func(ctx context.Context, args map[string]any) (string, error) {
-				if app.musicDedupe == nil {
-					return `{"available":false}`, nil
-				}
 				title, _ := args["title"].(string)
 				artist, _ := args["artist"].(string)
-				if strings.TrimSpace(title) == "" {
+				title, artist = strings.TrimSpace(title), strings.TrimSpace(artist)
+				if title == "" {
 					return "", fmt.Errorf("歌名不能为空")
 				}
-				match, err := app.musicDedupe.FindByTitle(ctx, title, artist)
-				if err != nil {
-					return "", err
+				files, ready := app.warmedLibraryFiles(ctx)
+				if !ready {
+					return `{"library_ready":false,"owned":false,"note":"曲库还在预热，不能用下载登记代替。"}`, nil
 				}
-				if match == nil {
-					return `{"owned":false}`, nil
+				file, ok := findWarmedTrack(files, title, artist)
+				if !ok {
+					return `{"library_ready":true,"owned":false}`, nil
 				}
-				return fmt.Sprintf(`{"owned":true,"title":%q,"artist":%q,"platform":%q}`,
-					match.Title, match.Artist, match.Platform), nil
+				return fmt.Sprintf(`{"library_ready":true,"owned":true,"title":%q,"artist":%q,"album":%q}`,
+					accompanimentTitle(file), file.Artist, file.Album), nil
 			},
 		},
 		{
 			Name:        "library_search",
-			Description: "按艺人或歌名片段列出本地曲库里的歌。回答“某艺人我有哪些”“库里有没有名字里带某词的歌”时使用。语言、年代、曲风筛选不了。",
+			Description: "在已预热曲库里按艺人或歌名片段列出文件。不能按情绪、场景、曲风或纯音乐筛选。组主题歌单不要调用它，直接用 draft_ai_playlist。",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -230,28 +231,37 @@ func (app *BotApp) aiTools() []aichat.Tool {
 				},
 			},
 			Run: func(ctx context.Context, args map[string]any) (string, error) {
-				if app.musicDedupe == nil {
-					return `{"available":false,"reason":"查重数据库不可用"}`, nil
-				}
 				artist, _ := args["artist"].(string)
 				title, _ := args["title"].(string)
-				if strings.TrimSpace(artist) == "" && strings.TrimSpace(title) == "" {
+				artist, title = strings.TrimSpace(artist), strings.TrimSpace(title)
+				if artist == "" && title == "" {
 					return `{"error":"需要艺人或歌名"}`, nil
 				}
+				files, ready := app.warmedLibraryFiles(ctx)
+				if !ready {
+					return `{"library_ready":false,"note":"曲库还在预热，不能用下载登记代替。"}`, nil
+				}
 				limit := intArg(args["limit"], 8)
-				matches, err := app.musicDedupe.Search(ctx, musicdedupe.LibraryQuery{Artist: artist, Title: title, Limit: limit})
-				if err != nil {
-					return "", err
+				if limit < 1 {
+					limit = 8
 				}
-				if len(matches) == 0 {
-					return `{"available":true,"count":0,"items":[]}`, nil
+				if limit > 8 {
+					limit = 8
 				}
-				items := make([]string, 0, len(matches))
-				for _, match := range matches {
-					items = append(items, fmt.Sprintf(`{"title":%q,"artist":%q,"album":%q,"platform":%q}`,
-						match.Title, match.Artist, match.Album, match.Platform))
+				matches := matchWarmedTracks(files, strings.TrimSpace(title+" "+artist))
+				shown := matches
+				if len(shown) > limit {
+					shown = shown[:limit]
 				}
-				return fmt.Sprintf(`{"available":true,"count":%d,"items":[%s]}`, len(matches), strings.Join(items, ",")), nil
+				if len(shown) == 0 {
+					return `{"library_ready":true,"count":0,"items":[]}`, nil
+				}
+				items := make([]string, 0, len(shown))
+				for _, file := range shown {
+					items = append(items, fmt.Sprintf(`{"title":%q,"artist":%q,"album":%q}`,
+						accompanimentTitle(file), file.Artist, file.Album))
+				}
+				return fmt.Sprintf(`{"library_ready":true,"count":%d,"shown":%d,"items":[%s]}`, len(matches), len(shown), strings.Join(items, ",")), nil
 			},
 		},
 		{

@@ -126,7 +126,7 @@ func (e *Engine) Respond(ctx context.Context, in TurnInput) (*TurnOutput, error)
 	collector := CollectorFrom(ctx)
 	messages := []openai.ChatCompletionMessage{{
 		Role:    openai.ChatMessageRoleSystem,
-		Content: e.systemPrompt(profile) + e.routedSkillInstructions(ctx, in.Text),
+		Content: e.systemPrompt(profile) + e.routedSkillInstructions(ctx, in.Text, history),
 	}}
 	for _, m := range history {
 		role := m.Role
@@ -336,6 +336,7 @@ func (e *Engine) systemPrompt(profile *Profile) string {
 	b.WriteString("\n- 只要涉及“有没有/能不能下载/推荐可播的曲目”，答案里的每首歌都必须来自本轮 search_music 的结果；工具报错、没找到、或你还没搜时，直接说明“暂时查不到”，不要凭记忆列出歌名或链接。")
 	b.WriteString("\n- 问收藏同步、遗珠或歌单说明时，必须先用 favorite_status、rediscover_preview、playlist_catalog 取事实，不要凭记忆回答。这些工具只读，不能说已经同步、已经入库或已经改了说明。")
 	b.WriteString("\n- 用户明确排除的语言、场景、艺人不要再次推荐。")
+	b.WriteString("\n- 用户要按主题、心情、场景、曲风或纯音乐从曲库组歌单时，直接调用 draft_ai_playlist。已预热曲库才是曲库；下载登记的数量不是曲库规模。不要用曲库搜索或统计判断主题有没有歌，主题本身就是检索条件。除非用户明确说「像这首歌」，不要再索要参考曲或歌手。")
 	if e.skills != nil {
 		if skills := e.skills.List(); len(skills) > 0 {
 			b.WriteString("\n\n## 可用音乐技能")
@@ -370,8 +371,8 @@ const maxInlinedSkillBytes = 12 << 10
 // routedSkillInstructions inlines the skills that the deterministic trigger
 // router matched. The prompt still tells the model about load_skill so it can
 // pull any other skill it judges relevant.
-func (e *Engine) routedSkillInstructions(ctx context.Context, text string) string {
-	names := RouteSkills(text, e.mountedSkills())
+func (e *Engine) routedSkillInstructions(ctx context.Context, text string, history []Message) string {
+	names := RouteTurnSkills(text, history, e.mountedSkills())
 	if len(names) == 0 {
 		return ""
 	}
