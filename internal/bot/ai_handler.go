@@ -202,7 +202,9 @@ func (app *BotApp) runAITurn(c tb.Context, text string) error {
 	}
 	reply := aichat.Render(out, app.cfg.AI.DefaultMode, app.aiEnabled(c))
 	cardText, cardMarkup := candidateSongCard(out.Candidates, 0, true)
-	if strings.TrimSpace(reply) == "" && cardMarkup != nil {
+	if cardMarkup != nil {
+		// The card is the whole answer. A long write-up would repeat the song
+		// and push the buttons below a wall of text.
 		if _, editErr := c.Bot().Edit(msg, cardText, tb.ModeHTML, cardMarkup); editErr != nil {
 			utils.WarnWithFormat("[AI] 编辑推荐卡片失败，改为新消息发送: %v", editErr)
 			if _, sendErr := c.Bot().Send(c.Chat(), cardText, tb.ModeHTML, cardMarkup); sendErr != nil {
@@ -283,7 +285,7 @@ func friendlyAIError(cause error) string {
 
 // candidateSongCard is one grounded hit. items are already in recommendation
 // order. allowBatch is false for an older card so its buttons cannot download
-// a newer answer.
+// a newer answer. A short Note, when present, is the only prose on the card.
 func candidateSongCard(items []aichat.Candidate, index int, allowBatch bool) (string, *tb.ReplyMarkup) {
 	items = visibleAICandidates(items)
 	if len(items) == 0 {
@@ -307,9 +309,12 @@ func candidateSongCard(items []aichat.Candidate, index int, allowBatch bool) (st
 	if strings.TrimSpace(item.Title) != "" {
 		title = item.Title
 	}
-	fmt.Fprintf(&text, "<b>%s</b>\n", discoveryListenTitle(title, item.URL))
+	fmt.Fprintf(&text, "歌曲: %s\n", discoveryListenTitle(title, item.URL))
 	if artist := strings.TrimSpace(item.Artist); artist != "" {
-		fmt.Fprintf(&text, "%s\n", utils.EscapeHTML(utils.TruncateString(artist, 32)))
+		fmt.Fprintf(&text, "艺人: %s\n", utils.EscapeHTML(utils.TruncateString(artist, 32)))
+	}
+	if album := strings.TrimSpace(item.Album); album != "" {
+		fmt.Fprintf(&text, "专辑: %s\n", utils.EscapeHTML(utils.TruncateString(album, 32)))
 	}
 	var flags []string
 	if item.IsVIP {
@@ -320,22 +325,12 @@ func candidateSongCard(items []aichat.Candidate, index int, allowBatch bool) (st
 	}
 	if len(flags) > 0 {
 		text.WriteString(utils.EscapeHTML(strings.Join(flags, " · ")))
+		text.WriteByte('\n')
+	}
+	if note := strings.TrimSpace(item.Note); note != "" {
+		fmt.Fprintf(&text, "说明: %s\n", utils.EscapeHTML(note))
 	}
 	markup := &tb.ReplyMarkup{}
-	var rows []tb.Row
-	if !item.Owned {
-		rows = append(rows, markup.Row(markup.Data("下载", aiCandidateCallbackUnique, "download", item.Token)))
-	}
-	nav := tb.Row{}
-	if item.BatchID != "" && index > 0 {
-		nav = append(nav, markup.Data("上一首", aiCandidateCallbackUnique, "page", item.BatchID, strconv.Itoa(index-1)))
-	}
-	if item.BatchID != "" && index+1 < len(items) {
-		nav = append(nav, markup.Data("下一首", aiCandidateCallbackUnique, "page", item.BatchID, strconv.Itoa(index+1)))
-	}
-	if len(nav) > 0 {
-		rows = append(rows, nav)
-	}
 	downloadable := 0
 	batchID := item.BatchID
 	sameBatch := batchID != ""
@@ -347,10 +342,30 @@ func candidateSongCard(items []aichat.Candidate, index int, allowBatch bool) (st
 			downloadable++
 		}
 	}
-	if allowBatch && sameBatch && downloadable > 1 {
+	batchActions := allowBatch && sameBatch
+	var primary tb.Row
+	if !item.Owned {
+		primary = append(primary, markup.Data("下载", aiCandidateCallbackUnique, "download", item.Token))
+	}
+	if batchID != "" && index > 0 {
+		primary = append(primary, markup.Data("上一首", aiCandidateCallbackUnique, "page", batchID, strconv.Itoa(index-1)))
+	}
+	if batchID != "" && index+1 < len(items) {
+		primary = append(primary, markup.Data("下一首", aiCandidateCallbackUnique, "page", batchID, strconv.Itoa(index+1)))
+	}
+	// One song has nothing to page, so the refresh action sits beside download.
+	refreshOnPrimary := batchActions && len(items) == 1
+	if refreshOnPrimary {
+		primary = append(primary, markup.Data("换一批", aiCandidateCallbackUnique, "more", batchID))
+	}
+	var rows []tb.Row
+	if len(primary) > 0 {
+		rows = append(rows, primary)
+	}
+	if batchActions && len(items) > 1 && downloadable > 1 {
 		rows = append(rows, markup.Row(markup.Data("剩下的都下载", aiCandidateCallbackUnique, "batch", batchID, "0")))
 	}
-	if allowBatch && sameBatch {
+	if batchActions && !refreshOnPrimary {
 		rows = append(rows, markup.Row(markup.Data("换一批", aiCandidateCallbackUnique, "more", batchID)))
 	}
 	if len(rows) > 0 {

@@ -18,7 +18,9 @@ type Candidate struct {
 	Token     string    `json:"token"`
 	Title     string    `json:"title"`
 	Artist    string    `json:"artist"`
+	Album     string    `json:"album,omitempty"`
 	Platform  string    `json:"platform"`
+	Note      string    `json:"note,omitempty"`
 	URL       string    `json:"url"`
 	Name      string    `json:"name"`
 	Reason    string    `json:"reason,omitempty"`

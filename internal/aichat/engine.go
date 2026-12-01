@@ -252,7 +252,7 @@ func (e *Engine) candidates(ctx context.Context, in TurnInput, collector *Collec
 		seenTracks[trackKey] = true
 		token := strings.ReplaceAll(uuid.NewString(), "-", "")
 		candidate := Candidate{
-			Token: token, Title: item.Name, Artist: item.Artists,
+			Token: token, Title: item.Name, Artist: item.Artists, Album: item.Album,
 			Platform: item.Platform, URL: item.URL, Name: item.Name,
 			Grounded: true, IsVIP: item.IsVIP, ExpiresAt: time.Now().Add(candidateTTL),
 		}
@@ -263,6 +263,11 @@ func (e *Engine) candidates(ctx context.Context, in TurnInput, collector *Collec
 			}
 		}
 		out = append(out, candidate)
+	}
+	if note := CardNote(answer); note != "" {
+		for index := range out {
+			out[index].Note = note
+		}
 	}
 	if err := e.store.SaveCandidates(in.UserID, in.ChatID, out); err != nil {
 		return nil, err
@@ -308,7 +313,7 @@ func (e *Engine) systemPrompt(profile *Profile) string {
 	b.WriteString("\n2. 能力彼此平级，没有固定先后顺序。工具用于拿事实，技能用于拿判断规则，MCP 用于接外部服务。")
 	b.WriteString("\n3. 需要事实时先取事实再回答：歌曲必须来自 search_music 的真实结果，不要凭记忆编链接、编曲目、编是否存在。")
 	b.WriteString("\n4. 用户发来分享链接时，系统会直接下载，不会进入这段对话；不要要求用户先退出 AI 模式。")
-	b.WriteString("\n5. 输出要能直接用：先给结论，再给必要细节；不复述工具原始输出，不暴露内部 URL、ID、绝对路径或密钥。推荐歌曲时用列表写出「歌名 — 艺人」。")
+	b.WriteString("\n5. 输出要能直接用：先给结论，再给必要细节；不复述工具原始输出，不暴露内部 URL、ID、绝对路径或密钥。搜到单曲后只写一句不超过 30 字的理解，不要列歌名、不要追问、不要用清单，歌曲由卡片展示。还没搜到时最多问一个问题，仍是一句话。")
 	b.WriteString("\n6. 不确定就说不确定。宁可少给两首，也不要凑数或推荐未验证的曲目。")
 	b.WriteString("\n7. 多轮对话中沿用已确认的偏好；用户改口时以最新说法为准。")
 	b.WriteString("\n8. 被问到“你有什么技能/工具”时，只列实际可用的技能名和一句话用途，不要展开成教程，也不要说自己有未列出的能力。")

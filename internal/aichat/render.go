@@ -250,3 +250,37 @@ func CandidateLabel(index int, c Candidate) string {
 	}
 	return fmt.Sprintf("%d. %s", index+1, title)
 }
+
+// CardNote keeps a single short sentence for the recommendation card. Lists,
+// questions laid out as options, and longer answers are dropped so the card
+// stays the only message.
+func CardNote(reply string) string {
+	reply = strings.TrimSpace(reply)
+	if reply == "" || strings.ContainsAny(reply, "\r\n") || cardNoteIsList(reply) {
+		return ""
+	}
+	if utf8.RuneCountInString(reply) > 60 {
+		return ""
+	}
+	return reply
+}
+
+func cardNoteIsList(line string) bool {
+	if strings.HasPrefix(line, "- ") || strings.HasPrefix(line, "* ") || strings.HasPrefix(line, "•") {
+		return true
+	}
+	runes := []rune(line)
+	index := 0
+	for index < len(runes) && runes[index] >= '0' && runes[index] <= '9' {
+		index++
+	}
+	if index == 0 || index > 2 || index >= len(runes) {
+		return false
+	}
+	switch runes[index] {
+	case '.', ')', '、', '）':
+		return true
+	default:
+		return false
+	}
+}

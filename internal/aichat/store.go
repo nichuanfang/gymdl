@@ -72,13 +72,15 @@ CREATE TABLE IF NOT EXISTS ai_chat_candidates (
 	chat_id INTEGER NOT NULL,
 	title TEXT NOT NULL,
 	artist TEXT NOT NULL,
+	album TEXT NOT NULL DEFAULT '',
 	platform TEXT NOT NULL,
 	url TEXT NOT NULL,
 	name TEXT NOT NULL,
 	created_at TEXT NOT NULL,
 	owned INTEGER NOT NULL DEFAULT 0,
 	is_vip INTEGER NOT NULL DEFAULT 0,
-	grounded INTEGER NOT NULL DEFAULT 0
+	grounded INTEGER NOT NULL DEFAULT 0,
+	note TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_ai_chat_candidates_scope
 	ON ai_chat_candidates(user_id, chat_id, created_at);
@@ -92,6 +94,8 @@ CREATE INDEX IF NOT EXISTS idx_ai_chat_candidates_scope
 		{"owned", `ALTER TABLE ai_chat_candidates ADD COLUMN owned INTEGER NOT NULL DEFAULT 0`},
 		{"is_vip", `ALTER TABLE ai_chat_candidates ADD COLUMN is_vip INTEGER NOT NULL DEFAULT 0`},
 		{"grounded", `ALTER TABLE ai_chat_candidates ADD COLUMN grounded INTEGER NOT NULL DEFAULT 0`},
+		{"album", `ALTER TABLE ai_chat_candidates ADD COLUMN album TEXT NOT NULL DEFAULT ''`},
+		{"note", `ALTER TABLE ai_chat_candidates ADD COLUMN note TEXT NOT NULL DEFAULT ''`},
 	} {
 		has, err := s.hasColumn("ai_chat_candidates", column.name)
 		if err != nil {
@@ -261,7 +265,7 @@ func (s *Store) Candidates(userID, chatID int64) ([]Candidate, error) {
 	for _, token := range expired {
 		stale[token] = true
 	}
-	rows, err := s.db.Query(`SELECT token, title, artist, platform, url, name, created_at, owned, is_vip, grounded
+	rows, err := s.db.Query(`SELECT token, title, artist, album, platform, url, name, created_at, owned, is_vip, grounded, note
 FROM ai_chat_candidates WHERE user_id = ? AND chat_id = ? ORDER BY rowid DESC`, userID, chatID)
 	if err != nil {
 		return nil, err
@@ -272,8 +276,8 @@ FROM ai_chat_candidates WHERE user_id = ? AND chat_id = ? ORDER BY rowid DESC`, 
 		var c Candidate
 		var createdAt string
 		var owned, isVIP, grounded int
-		if err := rows.Scan(&c.Token, &c.Title, &c.Artist, &c.Platform, &c.URL, &c.Name,
-			&createdAt, &owned, &isVIP, &grounded); err != nil {
+		if err := rows.Scan(&c.Token, &c.Title, &c.Artist, &c.Album, &c.Platform, &c.URL, &c.Name,
+			&createdAt, &owned, &isVIP, &grounded, &c.Note); err != nil {
 			return nil, err
 		}
 		if stale[c.Token] {
@@ -325,9 +329,9 @@ func (s *Store) SaveCandidates(userID, chatID int64, items []Candidate) error {
 		// Return the same batch key that is persisted so inline buttons can stay
 		// bound to the exact recommendation card that created them.
 		items[index].BatchID = stamp
-		if _, err := tx.Exec(`INSERT OR REPLACE INTO ai_chat_candidates(token, user_id, chat_id, title, artist, platform, url, name, created_at, owned, is_vip, grounded)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, c.Token, userID, chatID, c.Title, c.Artist, c.Platform, c.URL, c.Name, stamp,
-			boolToInt(c.Owned), boolToInt(c.IsVIP), boolToInt(c.Grounded)); err != nil {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO ai_chat_candidates(token, user_id, chat_id, title, artist, album, platform, url, name, created_at, owned, is_vip, grounded, note)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, c.Token, userID, chatID, c.Title, c.Artist, c.Album, c.Platform, c.URL, c.Name, stamp,
+			boolToInt(c.Owned), boolToInt(c.IsVIP), boolToInt(c.Grounded), c.Note); err != nil {
 			return err
 		}
 	}
@@ -338,9 +342,9 @@ func (s *Store) Candidate(token string, userID, chatID int64) (*Candidate, error
 	c := &Candidate{}
 	var createdAt string
 	var owned, isVIP, grounded int
-	err := s.db.QueryRow(`SELECT token, title, artist, platform, url, name, created_at, owned, is_vip, grounded
+	err := s.db.QueryRow(`SELECT token, title, artist, album, platform, url, name, created_at, owned, is_vip, grounded, note
 FROM ai_chat_candidates WHERE token = ? AND user_id = ? AND chat_id = ?`, token, userID, chatID).Scan(
-		&c.Token, &c.Title, &c.Artist, &c.Platform, &c.URL, &c.Name, &createdAt, &owned, &isVIP, &grounded)
+		&c.Token, &c.Title, &c.Artist, &c.Album, &c.Platform, &c.URL, &c.Name, &createdAt, &owned, &isVIP, &grounded, &c.Note)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
