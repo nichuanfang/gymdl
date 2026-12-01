@@ -306,8 +306,10 @@ func songTags(song *SongInfo) map[string][]string {
 		taglib.Artist:      {song.SongArtists},
 		taglib.Album:       {song.SongAlbum},
 		taglib.AlbumArtist: {song.SongArtists},
-		taglib.Date:        {strconv.Itoa(song.Year)},
 		taglib.Lyrics:      {song.Lyric},
+	}
+	if song.Year > 0 {
+		tags[taglib.Date] = []string{strconv.Itoa(song.Year)}
 	}
 	if source := strings.TrimSpace(song.SourceURL); source != "" {
 		tags[taglib.Comment] = []string{source}

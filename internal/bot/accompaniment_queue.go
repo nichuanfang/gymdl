@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/nichuanfang/gymdl/internal/gin/controller/web"
@@ -15,6 +17,7 @@ import (
 	"github.com/nichuanfang/gymdl/internal/storage"
 	"github.com/nichuanfang/gymdl/processor/music"
 	"github.com/nichuanfang/gymdl/utils"
+	"go.senan.xyz/taglib"
 	tb "gopkg.in/telebot.v4"
 )
 
@@ -23,11 +26,13 @@ type accompanimentQueue struct {
 }
 
 type accompanimentJob struct {
-	id, state, hash string
-	user            int64
-	message         int
-	file            web.FileEntry
-	started         int64
+	id, state, hash                        string
+	user                                   int64
+	message                                int
+	file                                   web.FileEntry
+	started                                int64
+	sourceTitle, sourceArtist, sourceAlbum string
+	sourceYear                             int
 }
 
 const accompanimentTempRoot = "data/temp/accompaniment"
@@ -75,25 +80,101 @@ func (q *accompanimentQueue) enqueue(ctx context.Context, id string, user int64,
 
 type accompanimentFile struct {
 	web.FileEntry
-	Mode int `json:"mode"`
+	Mode         int    `json:"mode"`
+	SourceTitle  string `json:"source_title,omitempty"`
+	SourceArtist string `json:"source_artist,omitempty"`
+	SourceAlbum  string `json:"source_album,omitempty"`
+	SourceYear   int    `json:"source_year,omitempty"`
 }
 
 func (q *accompanimentQueue) next(ctx context.Context) (accompanimentJob, int, error) {
 	var job accompanimentJob
 	var data []byte
 	err := q.db.QueryRowContext(ctx, `SELECT id, user_id, message_id, file_json, state, remote_hash, started
-		FROM accompaniment_jobs WHERE state != 'finished'
+		FROM accompaniment_jobs
+		WHERE state = 'queued' OR state = 'polling' OR (state = 'submitting' AND remote_hash != '')
 		ORDER BY (state != 'queued') DESC, created, id LIMIT 1`).
 		Scan(&job.id, &job.user, &job.message, &data, &job.state, &job.hash, &job.started)
 	if err != nil {
 		return job, 0, err
 	}
-	var file accompanimentFile
-	if err := json.Unmarshal(data, &file); err != nil {
+	file, err := decodeAccompanimentFile(data)
+	if err != nil {
 		return job, 0, err
 	}
-	job.file = file.FileEntry
+	applyAccompanimentFile(&job, file)
 	return job, file.Mode, nil
+}
+
+func (q *accompanimentQueue) get(ctx context.Context, id string) (accompanimentJob, error) {
+	job, data, err := q.scanJob(ctx, `SELECT id, user_id, message_id, file_json, state, remote_hash, started
+		FROM accompaniment_jobs WHERE id=?`, id)
+	if err != nil {
+		return job, err
+	}
+	file, err := decodeAccompanimentFile(data)
+	if err != nil {
+		return job, err
+	}
+	applyAccompanimentFile(&job, file)
+	return job, nil
+}
+
+func (q *accompanimentQueue) uncertain(ctx context.Context) ([]accompanimentJob, error) {
+	rows, err := q.db.QueryContext(ctx, `SELECT id, user_id, message_id, file_json, state, remote_hash, started
+		FROM accompaniment_jobs WHERE state='submitting' AND remote_hash='' ORDER BY created, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var jobs []accompanimentJob
+	for rows.Next() {
+		var job accompanimentJob
+		var data []byte
+		if err := rows.Scan(&job.id, &job.user, &job.message, &data, &job.state, &job.hash, &job.started); err != nil {
+			return nil, err
+		}
+		file, err := decodeAccompanimentFile(data)
+		if err != nil {
+			return nil, err
+		}
+		applyAccompanimentFile(&job, file)
+		jobs = append(jobs, job)
+	}
+	return jobs, rows.Err()
+}
+
+func (q *accompanimentQueue) scanJob(ctx context.Context, query string, args ...any) (accompanimentJob, []byte, error) {
+	var job accompanimentJob
+	var data []byte
+	err := q.db.QueryRowContext(ctx, query, args...).Scan(&job.id, &job.user, &job.message, &data, &job.state, &job.hash, &job.started)
+	return job, data, err
+}
+
+func (q *accompanimentQueue) saveSourceTags(ctx context.Context, job accompanimentJob, mode int) error {
+	data, err := json.Marshal(accompanimentFile{
+		FileEntry: job.file, Mode: mode,
+		SourceTitle: job.sourceTitle, SourceArtist: job.sourceArtist, SourceAlbum: job.sourceAlbum, SourceYear: job.sourceYear,
+	})
+	if err != nil {
+		return err
+	}
+	_, err = q.db.ExecContext(ctx, `UPDATE accompaniment_jobs SET file_json=? WHERE id=?`, data, job.id)
+	return err
+}
+
+func decodeAccompanimentFile(data []byte) (accompanimentFile, error) {
+	var file accompanimentFile
+	err := json.Unmarshal(data, &file)
+	return file, err
+}
+
+func applyAccompanimentFile(job *accompanimentJob, file accompanimentFile) {
+	job.file = file.FileEntry
+	job.sourceTitle = file.SourceTitle
+	job.sourceArtist = file.SourceArtist
+	job.sourceAlbum = file.SourceAlbum
+	job.sourceYear = file.SourceYear
 }
 
 func (q *accompanimentQueue) change(ctx context.Context, job accompanimentJob, state string) error {
@@ -155,6 +236,7 @@ func (app *BotApp) startAccompanimentWorker() {
 	go func() {
 		defer close(state.done)
 		client := mvsep.New(app.cfg.Telegram.Accompaniment.APIKey)
+		app.replayUncertainAccompaniment(ctx)
 		ticker := time.NewTicker(15 * time.Second)
 		defer ticker.Stop()
 		for ctx.Err() == nil {
@@ -199,7 +281,10 @@ func (app *BotApp) processAccompanimentJob(ctx context.Context, job accompanimen
 	var result error
 	switch job.state {
 	case "submitting":
-		result = mvsep.ErrSubmit
+		if job.hash == "" {
+			return app.presentUncertainAccompaniment(ctx, job, mvsep.ErrSubmitUncertain)
+		}
+		result = app.extractQueuedAccompaniment(ctx, &job, mode, client)
 	case "delivering":
 		// A legacy job may have already sent an audio message.
 		result = errAccompanimentDeliveryUncertain
@@ -215,18 +300,42 @@ func (app *BotApp) processAccompanimentJob(ctx context.Context, job accompanimen
 	if errors.As(result, &persistFailure) {
 		return result
 	}
-	// A completed or ambiguous job must never submit the source twice.
+	if accompanimentSubmitUncertain(result) {
+		return app.presentUncertainAccompaniment(ctx, job, result)
+	}
+	// A completed or rejected job must never submit the source twice.
 	if err := queue.change(ctx, job, "finished"); err != nil {
 		return err
 	}
 	if result == nil {
 		return nil
 	}
-	text := accompanimentStatus(result)
-	message := &tb.Message{ID: job.message, Chat: &tb.Chat{ID: job.user}}
-	if _, err := app.bot.Edit(message, text, &tb.ReplyMarkup{}); err != nil && ctx.Err() == nil {
-		_, _ = app.bot.Send(tb.ChatID(job.user), text)
+	app.editAccompanimentFailure(job, result)
+	return nil
+}
+
+func (app *BotApp) replayUncertainAccompaniment(ctx context.Context) {
+	if app.accompaniment.queue == nil {
+		return
 	}
+	jobs, err := app.accompaniment.queue.uncertain(ctx)
+	if err != nil || ctx.Err() != nil {
+		return
+	}
+	for _, job := range jobs {
+		_ = app.presentUncertainAccompaniment(ctx, job, mvsep.ErrSubmitUncertain)
+	}
+}
+
+func (app *BotApp) presentUncertainAccompaniment(ctx context.Context, job accompanimentJob, cause error) error {
+	if job.state != "submitting" {
+		job.hash = ""
+		if err := app.accompaniment.queue.change(ctx, job, "submitting"); err != nil {
+			return &accompanimentStateError{err}
+		}
+		job.state = "submitting"
+	}
+	app.editAccompanimentFailure(job, cause)
 	return nil
 }
 
@@ -278,6 +387,12 @@ func (app *BotApp) extractQueuedAccompaniment(ctx context.Context, job *accompan
 			defer cleanup()
 			source = f
 		}
+		if title, artist, album, year := readAccompanimentSourceTags(source); title != "" || artist != "" || album != "" || year > 0 {
+			job.sourceTitle, job.sourceArtist, job.sourceAlbum, job.sourceYear = title, artist, album, year
+			if err := queue.saveSourceTags(ctx, *job, mode); err != nil {
+				return &accompanimentStateError{err}
+			}
+		}
 		if err := queue.change(ctx, *job, "submitting"); err != nil {
 			return &accompanimentStateError{err}
 		}
@@ -320,10 +435,12 @@ func (app *BotApp) extractQueuedAccompaniment(ctx context.Context, job *accompan
 }
 
 func (app *BotApp) updateAccompanimentReady(job accompanimentJob, message *tb.Message, localPath string) error {
+	title, artist, album := accompanimentMetadata(job)
 	song := &music.SongInfo{
-		SongName:    accompanimentTitle(job.file) + "（伴奏）",
-		SongArtists: job.file.Artist,
-		SongAlbum:   job.file.Album,
+		SongName:    accompanimentStoredTitle(title),
+		SongArtists: artist,
+		SongAlbum:   album,
+		Year:        job.sourceYear,
 		FileExt:     "mp3",
 		MusicSize:   accompanimentFileSize(localPath),
 		SourceURL:   job.file.Path,
@@ -334,8 +451,8 @@ func (app *BotApp) updateAccompanimentReady(job accompanimentJob, message *tb.Me
 	if token == "" || markup == nil {
 		return mvsep.ErrResult
 	}
-	text := "🎼 <b>" + utils.EscapeHTML(utils.TruncateString(accompanimentTitle(job.file), 80)) +
-		"（伴奏）已提取</b>\n\n可点「播放」试听，或将伴奏入库。"
+	text := "🎼 <b>" + utils.EscapeHTML(utils.TruncateString(song.SongName, 80)) +
+		"已提取</b>\n\n可点「播放」试听，或将伴奏入库。"
 	app.setMusicActionMessages([]string{token}, message, markup, job.user, job.user)
 	app.musicActionMu.Lock()
 	action := app.musicActions[token]
@@ -393,11 +510,124 @@ func accompanimentStatus(err error) string {
 		return "无法读取选中的歌曲版本，或文件超过 MVSep 免费档的 100 MB、10 分钟上限。"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "等待 MVSep 超时。请先到 MVSep 查看队列，再决定是否重新提交。"
-	case errors.Is(err, mvsep.ErrSubmit):
-		return "未收到 MVSep 的提交确认。请先到 MVSep 查看队列，再决定是否重新提交。"
+	case errors.Is(err, mvsep.ErrSubmit), errors.Is(err, mvsep.ErrSubmitUncertain):
+		return accompanimentSubmitText(err)
 	case errors.Is(err, errAccompanimentDeliveryUncertain):
 		return "无法确认 Telegram 是否发出了伴奏。请检查当前私聊，或到 MVSep 查看结果。"
 	default:
 		return "暂时无法取得伴奏，可到 MVSep 账户查看处理结果。"
+	}
+}
+
+func readAccompanimentSourceTags(path string) (title, artist, album string, year int) {
+	tags, err := taglib.ReadTags(path)
+	if err != nil {
+		return "", "", "", 0
+	}
+	first := func(key string) string {
+		values := tags[key]
+		if len(values) == 0 {
+			return ""
+		}
+		return strings.TrimSpace(values[0])
+	}
+	title = first(taglib.Title)
+	if title == filepath.Base(path) {
+		title = ""
+	}
+	return title, first(taglib.Artist), first(taglib.Album), accompanimentYear(first(taglib.Date))
+}
+
+func accompanimentYear(raw string) int {
+	raw = strings.TrimSpace(raw)
+	if len(raw) < 4 {
+		return 0
+	}
+	year, err := strconv.Atoi(raw[:4])
+	if err != nil || year < 1000 || year > 9999 {
+		return 0
+	}
+	return year
+}
+
+func accompanimentMetadata(job accompanimentJob) (title, artist, album string) {
+	title, artist = accompanimentFileIdentity(job.file)
+	album = strings.TrimSpace(job.file.Album)
+	if value := strings.TrimSpace(job.sourceTitle); value != "" {
+		title = value
+	}
+	if value := strings.TrimSpace(job.sourceArtist); value != "" {
+		artist = value
+	}
+	if value := strings.TrimSpace(job.sourceAlbum); value != "" {
+		album = value
+	}
+	title = strings.TrimSpace(title)
+	if title == "" {
+		title = strings.TrimSpace(accompanimentTitle(job.file))
+	}
+	return title, strings.TrimSpace(artist), strings.TrimSpace(album)
+}
+
+func accompanimentStoredTitle(title string) string {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		title = "伴奏"
+	}
+	if strings.HasSuffix(title, "（伴奏）") || strings.HasSuffix(title, "(伴奏)") {
+		return title
+	}
+	return title + "（伴奏）"
+}
+
+func accompanimentSubmitUncertain(err error) bool {
+	if errors.Is(err, mvsep.ErrSubmitUncertain) {
+		return true
+	}
+	failure := mvsep.SubmitFailure(err)
+	return failure != nil && failure.Kind == "uncertain"
+}
+
+func accompanimentSubmitText(err error) string {
+	if accompanimentSubmitUncertain(err) {
+		return "上传时没有收到 MVSep 的任务编号，这首歌可能已经在对方队列里。我不会自动重传，避免重复占用免费额度。如果队列里没有它，再点下面的按钮。"
+	}
+	text := "MVSep 拒绝了这次提交。"
+	if failure := mvsep.SubmitFailure(err); failure != nil && strings.TrimSpace(failure.Message) != "" {
+		text += "原因：" + strings.TrimSpace(failure.Message) + "。"
+	}
+	return text + "可以重新提取这首。"
+}
+
+func accompanimentRetryMarkup(jobID, label string) *tb.ReplyMarkup {
+	markup := &tb.ReplyMarkup{}
+	button := markup.Data(label, accompanimentEndpoint.Unique, "retry", jobID)
+	markup.Inline(markup.Row(button))
+	return markup
+}
+
+func (app *BotApp) editAccompanimentFailure(job accompanimentJob, err error) {
+	if app.bot == nil || job.message == 0 || job.user == 0 {
+		return
+	}
+	title, _, _ := accompanimentMetadata(job)
+	text := accompanimentStatus(err)
+	label := ""
+	if errors.Is(err, mvsep.ErrSubmit) || accompanimentSubmitUncertain(err) {
+		text = "《" + utils.TruncateString(title, 80) + "》已选中。" + accompanimentSubmitText(err)
+		label = "重新提取这首"
+		if accompanimentSubmitUncertain(err) {
+			label = "确认队列没有，重新提交"
+		}
+	}
+	message := &tb.Message{ID: job.message, Chat: &tb.Chat{ID: job.user}}
+	var markup *tb.ReplyMarkup
+	if label != "" {
+		markup = accompanimentRetryMarkup(job.id, label)
+	} else {
+		markup = &tb.ReplyMarkup{}
+	}
+	if _, editErr := app.bot.Edit(message, text, markup); editErr != nil {
+		_, _ = app.bot.Send(tb.ChatID(job.user), text, markup)
 	}
 }

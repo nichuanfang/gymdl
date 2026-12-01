@@ -265,7 +265,7 @@ func (app *BotApp) HandleAIPlaylistCallback(c tb.Context) error {
 		if !ok {
 			return c.Respond(&tb.CallbackResponse{Text: "预览已过期，请重新生成", ShowAlert: true})
 		}
-		if err := c.Respond(); err != nil {
+		if err := c.Respond(&tb.CallbackResponse{Text: "已打开曲目"}); err != nil {
 			return err
 		}
 		return c.Edit(formatAIPlaylistSession(updated), aiPlaylistSessionMarkup(updated))
@@ -282,7 +282,7 @@ func (app *BotApp) HandleAIPlaylistCallback(c tb.Context) error {
 		if !ok {
 			return c.Respond(&tb.CallbackResponse{Text: "曲目详情已过期或页码无效", ShowAlert: true})
 		}
-		if err := c.Respond(); err != nil {
+		if err := c.Respond(&tb.CallbackResponse{Text: "已翻页"}); err != nil {
 			return err
 		}
 		return c.Edit(formatAIPlaylistSession(updated), aiPlaylistSessionMarkup(updated))
@@ -295,7 +295,7 @@ func (app *BotApp) HandleAIPlaylistCallback(c tb.Context) error {
 		if !ok {
 			return c.Respond(&tb.CallbackResponse{Text: "预览已过期，请重新生成", ShowAlert: true})
 		}
-		if err := c.Respond(); err != nil {
+		if err := c.Respond(&tb.CallbackResponse{Text: "已返回预览"}); err != nil {
 			return err
 		}
 		return c.Edit(formatAIPlaylistSession(updated), aiPlaylistSessionMarkup(updated))
@@ -308,7 +308,7 @@ func (app *BotApp) HandleAIPlaylistCallback(c tb.Context) error {
 		if !ok {
 			return c.Respond(&tb.CallbackResponse{Text: "AI 歌单会话已过期", ShowAlert: true})
 		}
-		_ = c.Respond()
+		_ = c.Respond(&tb.CallbackResponse{Text: "请发送新歌单名称"})
 		return c.Edit(formatAIPlaylistSession(updated), aiPlaylistSessionMarkup(updated))
 
 	case "select":
@@ -361,7 +361,7 @@ func (app *BotApp) HandleAIPlaylistCallback(c tb.Context) error {
 		if !ok {
 			return c.Respond(&tb.CallbackResponse{Text: "AI 歌单会话已过期", ShowAlert: true})
 		}
-		_ = c.Respond()
+		_ = c.Respond(&tb.CallbackResponse{Text: "请发送歌名或描述"})
 		return c.Edit(formatAIPlaylistSession(updated), aiPlaylistSessionMarkup(updated))
 
 	case "seed_pick", "seed_text":
@@ -375,7 +375,7 @@ func (app *BotApp) HandleAIPlaylistCallback(c tb.Context) error {
 		if !ok {
 			return c.Respond(&tb.CallbackResponse{Text: "已经在主题里"})
 		}
-		_ = c.Respond()
+		_ = c.Respond(&tb.CallbackResponse{Text: "已返回主题"})
 		return c.Edit(formatAIPlaylistSession(updated), aiPlaylistSessionMarkup(updated))
 
 	case "delete":
@@ -386,7 +386,7 @@ func (app *BotApp) HandleAIPlaylistCallback(c tb.Context) error {
 		if !ok {
 			return c.Respond(&tb.CallbackResponse{Text: "AI 歌单会话已过期", ShowAlert: true})
 		}
-		_ = c.Respond()
+		_ = c.Respond(&tb.CallbackResponse{Text: "请确认删除"})
 		return c.Edit(formatAIPlaylistSession(updated), aiPlaylistSessionMarkup(updated))
 
 	case "delete_no":
@@ -397,7 +397,7 @@ func (app *BotApp) HandleAIPlaylistCallback(c tb.Context) error {
 		if !ok {
 			return c.Respond(&tb.CallbackResponse{Text: "AI 歌单会话已过期", ShowAlert: true})
 		}
-		_ = c.Respond()
+		_ = c.Respond(&tb.CallbackResponse{Text: "已取消删除"})
 		return c.Edit(formatAIPlaylistSession(updated), aiPlaylistSessionMarkup(updated))
 
 	case "delete_yes":
@@ -429,7 +429,7 @@ func (app *BotApp) HandleAIPlaylistCallback(c tb.Context) error {
 		if !ok {
 			return c.Respond(&tb.CallbackResponse{Text: "AI 歌单会话已过期", ShowAlert: true})
 		}
-		_ = c.Respond()
+		_ = c.Respond(&tb.CallbackResponse{Text: "请直接发送补充要求"})
 		return c.Edit(formatAIPlaylistSession(updated), aiPlaylistSessionMarkup(updated))
 
 	case "change":
@@ -437,7 +437,7 @@ func (app *BotApp) HandleAIPlaylistCallback(c tb.Context) error {
 		if !ok {
 			return c.Respond(&tb.CallbackResponse{Text: "当前不能更换目标歌单", ShowAlert: true})
 		}
-		_ = c.Respond()
+		_ = c.Respond(&tb.CallbackResponse{Text: "请重新选择歌单"})
 		return c.Edit(formatAIPlaylistSession(updated), aiPlaylistSessionMarkup(updated))
 
 	case "reroll":
@@ -488,7 +488,7 @@ func (app *BotApp) HandleAIPlaylistCallback(c tb.Context) error {
 		if !app.cancelAIPlaylistSession(token) {
 			return c.Respond(&tb.CallbackResponse{Text: "AI 歌单会话已过期或正在处理", ShowAlert: true})
 		}
-		_ = c.Respond()
+		_ = c.Respond(&tb.CallbackResponse{Text: "已取消"})
 		return c.Edit(aiPlaylistCancelText(session), &tb.ReplyMarkup{})
 
 	default:

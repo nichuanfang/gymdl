@@ -1743,7 +1743,7 @@ func (app *BotApp) HandlePlaylistAssignmentCallback(c tb.Context) error {
 		if !ok {
 			return c.Respond(&tb.CallbackResponse{Text: "整理会话已过期", ShowAlert: true})
 		}
-		_ = c.Respond()
+		_ = c.Respond(&tb.CallbackResponse{Text: "请重新选择歌单"})
 		return app.editPlaylistAssignmentCard(updated.message, updated)
 
 	case "redo":
@@ -1800,7 +1800,7 @@ func (app *BotApp) HandlePlaylistAssignmentCallback(c tb.Context) error {
 		if !ok {
 			return c.Respond(&tb.CallbackResponse{Text: "整理会话已过期或正在处理", ShowAlert: true})
 		}
-		_ = c.Respond()
+		_ = c.Respond(&tb.CallbackResponse{Text: "正在继续"})
 		loading := "⌛ 正在继续读取待归档歌曲…"
 		if assignment.targetSong != nil {
 			loading = "⌛ 正在重新查找这首歌…"
@@ -1817,7 +1817,11 @@ func (app *BotApp) HandlePlaylistAssignmentCallback(c tb.Context) error {
 		if !ok {
 			return c.Respond(&tb.CallbackResponse{Text: "整理会话已过期或正在处理", ShowAlert: true})
 		}
-		_ = c.Respond()
+		toast := "已取消整理"
+		if action == "stop" {
+			toast = "已结束整理"
+		}
+		_ = c.Respond(&tb.CallbackResponse{Text: toast})
 		if action == "stop" {
 			logPlaylistAssignmentEnd("结束", finished)
 			return app.editPlaylistAssignmentCallback(c, playlistAssignmentSummary(finished, false), &tb.ReplyMarkup{})

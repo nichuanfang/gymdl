@@ -32,6 +32,7 @@ type pendingMusicAction struct {
 	title               string
 	artist              string
 	album               string
+	year                int
 	extension           string
 	size                int64
 	sourceURL           string
@@ -82,6 +83,7 @@ func (app *BotApp) musicActionMarkupWithLabel(song *music.SongInfo, sourceURL st
 		title:     song.SongName,
 		artist:    song.SongArtists,
 		album:     song.SongAlbum,
+		year:      song.Year,
 		extension: song.FileExt,
 		size:      song.MusicSize,
 		sourceURL: sourceURL,

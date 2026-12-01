@@ -22,6 +22,7 @@ import (
 	"github.com/nichuanfang/gymdl/core"
 	"github.com/nichuanfang/gymdl/internal/aichat"
 	"github.com/nichuanfang/gymdl/internal/gin/controller/web"
+	"github.com/nichuanfang/gymdl/internal/mvsep"
 	"github.com/nichuanfang/gymdl/processor/music"
 	"github.com/sashabaranov/go-openai"
 	"github.com/studio-b12/gowebdav"
@@ -570,7 +571,7 @@ func TestAccompanimentIngestThroughCompletionCard(t *testing.T) {
 	defer queue.db.Close()
 	app.accompaniment.queue = queue
 	app.registerHandlers()
-	job := accompanimentJob{user: 7, message: 42, file: web.FileEntry{
+	job := accompanimentJob{user: 7, message: 42, sourceYear: 2019, file: web.FileEntry{
 		Path: "Artist/Album/Song.flac", Name: "Artist - Song & Title.flac", Artist: "Artist", Album: "Album",
 	}}
 	navidrome := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -619,13 +620,15 @@ func TestAccompanimentIngestThroughCompletionCard(t *testing.T) {
 	completed := checkWait(t, calls, "editMessageText", nil)
 	if completed.messageID != "42" || completed.parseMode != tb.ModeHTML ||
 		!strings.Contains(completed.text, "伴奏入库成功") || !strings.Contains(completed.text, "Song &amp; Title") ||
-		strings.Contains(completed.markup, "入库伴奏") || strings.Contains(completed.text, "未能读取原曲封面") {
+		!strings.Contains(completed.text, "Artist") || !strings.Contains(completed.text, "Album") ||
+		strings.Contains(completed.text, ".mp3") || strings.Contains(completed.markup, "入库伴奏") ||
+		strings.Contains(completed.text, "未能读取原曲封面") {
 		t.Fatalf("ingest response = %+v", completed)
 	}
 	file := filepath.Join(app.cfg.Tidy.DistDir, "Artist - Song & Title（伴奏）.mp3")
 	info, err := music.ReadTags(file)
 	if err != nil || info.SongName != "Song & Title（伴奏）" || info.SongArtists != "Artist" || info.SongAlbum != "Album" ||
-		info.Genre != "纯音乐" || info.Lyric != "[00:00.00]此歌曲为没有填词的纯音乐，请您欣赏" {
+		info.Year != 2019 || info.Genre != "纯音乐" || info.Lyric != "[00:00.00]此歌曲为没有填词的纯音乐，请您欣赏" {
 		t.Fatalf("library tags = %+v, err=%v", info, err)
 	}
 	cover, err := taglib.ReadImage(file)
@@ -753,5 +756,101 @@ func TestStoreAccompanimentAudioUsesNamedWebDAVPayload(t *testing.T) {
 				t.Fatalf("staging source changed: %v", err)
 			}
 		})
+	}
+}
+
+type scriptedAccompaniment struct{ err error }
+
+func (s scriptedAccompaniment) Submit(context.Context, string) (string, error) {
+	return "", s.err
+}
+func (scriptedAccompaniment) Result(context.Context, string) (string, error) {
+	return "", errors.New("not submitted")
+}
+func (scriptedAccompaniment) Download(context.Context, string, io.Writer) error {
+	return errors.New("not submitted")
+}
+
+func TestAccompanimentSubmitFailureKeepsTheSongSelected(t *testing.T) {
+	t.Chdir(t.TempDir())
+	root := t.TempDir()
+	relative := "Artist/Album/Song.flac"
+	full := filepath.Join(root, relative)
+	if err := os.MkdirAll(filepath.Dir(full), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte("audio fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(accompanimentTempRoot, 0755); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := web.FileEntry{Path: relative, Name: "Artist - Song.flac", Artist: "Artist", Album: "Album", Size: info.Size(), ModTime: info.ModTime()}
+	for _, tc := range []struct {
+		name, label, phrase, state string
+		err                        error
+	}{
+		{"uncertain", "确认队列没有，重新提交", "不会自动重传", "submitting", mvsep.NewUncertainSubmit(0, "")},
+		{"rejected", "重新提取这首", "拒绝了这次提交", "finished", mvsep.NewRejectedSubmit(http.StatusBadRequest, "bad file")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			queue, err := openAccompanimentQueue(filepath.Join(t.TempDir(), "queue.sqlite"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer queue.db.Close()
+			if added, err := queue.enqueue(t.Context(), "job-"+tc.name, 10, 40, file, 1); err != nil || !added {
+				t.Fatalf("enqueue = %v, %v", added, err)
+			}
+			var edited map[string]string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "editMessageText") {
+					if err := json.NewDecoder(r.Body).Decode(&edited); err != nil {
+						t.Error(err)
+					}
+				}
+				fmt.Fprint(w, `{"ok":true,"result":{"message_id":40,"chat":{"id":10,"type":"private"}}}`)
+			}))
+			defer server.Close()
+			bot, err := tb.NewBot(tb.Settings{Offline: true, Token: "1:test", URL: server.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			app := &BotApp{bot: bot, cfg: &config.Config{Tidy: &config.TidyConfig{Mode: 1, DistDir: root}}}
+			app.accompaniment.queue = queue
+			job, mode, err := queue.next(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := app.processAccompanimentJob(t.Context(), job, mode, scriptedAccompaniment{err: tc.err}); err != nil {
+				t.Fatal(err)
+			}
+			stored, err := queue.get(t.Context(), job.id)
+			if err != nil || stored.state != tc.state || stored.hash != "" {
+				t.Fatalf("stored = %+v, %v", stored, err)
+			}
+			if _, _, err := queue.next(t.Context()); !errors.Is(err, sql.ErrNoRows) {
+				t.Fatalf("failed submit stayed runnable: %v", err)
+			}
+			if edited == nil || !strings.Contains(edited["text"], "已选中") || !strings.Contains(edited["text"], tc.phrase) || !strings.Contains(edited["reply_markup"], tc.label) {
+				t.Fatalf("failure card = %#v", edited)
+			}
+		})
+	}
+}
+
+func TestAccompanimentYearUsesTheSourceReleaseYear(t *testing.T) {
+	if got := accompanimentYear("2019"); got != 2019 {
+		t.Fatalf("plain year = %d", got)
+	}
+	if got := accompanimentYear("2019-05-01"); got != 2019 {
+		t.Fatalf("dated year = %d", got)
+	}
+	if got := accompanimentYear("no-date"); got != 0 {
+		t.Fatalf("invalid year = %d", got)
 	}
 }

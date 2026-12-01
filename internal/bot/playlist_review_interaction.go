@@ -61,12 +61,12 @@ func (app *BotApp) handlePlaylistReviewCallback(c tb.Context, session pendingAIP
 	switch args[0] {
 	case "r_cancel":
 		if len(args) == 3 && app.cancelPlaylistReview(session) {
-			_ = c.Respond()
+			_ = c.Respond(&tb.CallbackResponse{Text: "已结束检查"})
 			return c.Edit("已结束普通歌单检查。", &tb.ReplyMarkup{})
 		}
 	case "r_home":
 		if len(args) == 3 {
-			return app.showPlaylistReview(c, session, nil)
+			return app.showPlaylistReview(c, session, nil, "已返回")
 		}
 	case "r_ls":
 		if len(args) == 3 {
@@ -81,7 +81,7 @@ func (app *BotApp) handlePlaylistReviewCallback(c tb.Context, session pendingAIP
 		if len(args) == 3 && review.stage == playlistReviewTheme && strings.TrimSpace(review.target.Desc) == "" {
 			review.editing = true
 			review.notice = ""
-			return app.showPlaylistReview(c, session, review)
+			return app.showPlaylistReview(c, session, review, "请填写主题")
 		}
 	case "r_scan":
 		if len(args) == 3 && review.stage == playlistReviewTheme && review.theme != "" && !review.editing {
@@ -101,18 +101,18 @@ func (app *BotApp) handlePlaylistReviewCallback(c tb.Context, session pendingAIP
 			if addTab && review.addNext < len(review.report.add) || !addTab && review.removeNext < len(review.report.remove) {
 				review.addTab = addTab
 				review.notice = ""
-				return app.showPlaylistReview(c, session, review)
+				return app.showPlaylistReview(c, session, review, "已切换")
 			}
 		}
 	case "r_page":
 		if len(args) == 4 && review.stage == playlistReviewList && index < review.listPages() {
 			review.page = index
-			return app.showPlaylistReview(c, session, review)
+			return app.showPlaylistReview(c, session, review, "已翻页")
 		}
 	case "r_skip":
 		if _, ok := review.currentSuggestion(); len(args) == 3 && review.stage == playlistReviewResults && ok {
 			review.advance()
-			return app.showPlaylistReview(c, session, review)
+			return app.showPlaylistReview(c, session, review, "已跳过")
 		}
 	case "r_apply":
 		if _, ok := review.currentSuggestion(); len(args) == 3 && review.stage == playlistReviewResults && !review.snapshot.readOnly() && ok {
@@ -153,12 +153,15 @@ func (app *BotApp) updatePlaylistReview(previous pendingAIPlaylistSession, revie
 	return current, true
 }
 
-func (app *BotApp) showPlaylistReview(c tb.Context, session pendingAIPlaylistSession, review *playlistReviewSession) error {
+func (app *BotApp) showPlaylistReview(c tb.Context, session pendingAIPlaylistSession, review *playlistReviewSession, toast string) error {
 	updated, ok := app.updatePlaylistReview(session, review, false)
 	if !ok {
 		return c.Respond(&tb.CallbackResponse{Text: "卡片已更新，请使用当前按钮。"})
 	}
-	_ = c.Respond()
+	if strings.TrimSpace(toast) == "" {
+		toast = "已更新"
+	}
+	_ = c.Respond(&tb.CallbackResponse{Text: toast})
 	return app.renderPlaylistReview(c, updated)
 }
 
@@ -205,7 +208,7 @@ func (app *BotApp) runPlaylistReviewCallback(c tb.Context, session pendingAIPlay
 		_ = app.renderPlaylistReview(c, restored)
 		return c.Respond(&tb.CallbackResponse{Text: "另一项歌单维护正在运行，请稍后再试。"})
 	}
-	_ = c.Respond()
+	_ = c.Respond(&tb.CallbackResponse{Text: progress})
 	if err := c.Edit(progress, &tb.ReplyMarkup{}); err != nil && !telegramMessageUnchanged(err) {
 		app.finishAIPlaylistRun(claimed.chatID)
 		_, _ = app.updatePlaylistReview(claimed, session.review, false)

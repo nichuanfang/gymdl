@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nichuanfang/gymdl/utils"
 	"go.senan.xyz/taglib"
 )
 
@@ -25,13 +26,65 @@ const (
 )
 
 var (
-	ErrAccount = errors.New("MVSep account could not be verified")
-	ErrPremium = errors.New("MVSep paid credit usage must be disabled")
-	ErrQuota   = errors.New("MVSep free quota or queue limit reached")
-	ErrSource  = errors.New("unsupported MVSep source")
-	ErrSubmit  = errors.New("MVSep could not accept the job")
-	ErrResult  = errors.New("MVSep accompaniment unavailable")
+	ErrAccount         = errors.New("MVSep account could not be verified")
+	ErrPremium         = errors.New("MVSep paid credit usage must be disabled")
+	ErrQuota           = errors.New("MVSep free quota or queue limit reached")
+	ErrSource          = errors.New("unsupported MVSep source")
+	ErrSubmit          = errors.New("MVSep could not accept the job")
+	ErrSubmitUncertain = errors.New("MVSep submit result is uncertain")
+	ErrResult          = errors.New("MVSep accompaniment unavailable")
 )
+
+// submitAttemptTimeout bounds one create call. It is longer than a slow upload
+// of the free-tier file limit, and shorter than the accompaniment job window.
+var submitAttemptTimeout = 8 * time.Minute
+
+// SubmitError classifies a create call that did not return a job hash.
+// Kind is "rejected" when MVSep answered clearly, or "uncertain" when the
+// upload may already be in the remote queue.
+type SubmitError struct {
+	Kind    string
+	Status  int
+	Message string
+	err     error
+}
+
+func (e *SubmitError) Error() string {
+	if e == nil || e.err == nil {
+		return "MVSep submit failed"
+	}
+	return e.err.Error()
+}
+
+func (e *SubmitError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.err
+}
+
+// SubmitFailure returns the classified create error, if any.
+func SubmitFailure(err error) *SubmitError {
+	var failure *SubmitError
+	if errors.As(err, &failure) {
+		return failure
+	}
+	return nil
+}
+
+func rejectSubmit(status int, message string) error {
+	return &SubmitError{Kind: "rejected", Status: status, Message: message, err: ErrSubmit}
+}
+
+func uncertainSubmit(status int, message string) error {
+	return &SubmitError{Kind: "uncertain", Status: status, Message: message, err: ErrSubmitUncertain}
+}
+
+// NewRejectedSubmit reports a create call MVSep explicitly refused.
+func NewRejectedSubmit(status int, message string) error { return rejectSubmit(status, message) }
+
+// NewUncertainSubmit reports a create call that may already be queued remotely.
+func NewUncertainSubmit(status int, message string) error { return uncertainSubmit(status, message) }
 
 type Client struct {
 	key  string
@@ -70,13 +123,31 @@ type response struct {
 }
 
 func (c *Client) request(req *http.Request, result *response) (int, error) {
-	res, err := c.http.Do(req)
+	return c.do(c.http, req, result)
+}
+
+func (c *Client) do(client *http.Client, req *http.Request, result *response) (int, error) {
+	if client == nil {
+		client = c.http
+	}
+	res, err := client.Do(req)
 	if err != nil {
 		return 0, err
 	}
 	defer res.Body.Close()
 	err = json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(result)
 	return res.StatusCode, err
+}
+
+func (c *Client) uploadClient() *http.Client {
+	if c.http == nil {
+		return &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}}
+	}
+	clone := *c.http
+	clone.Timeout = 0
+	return &clone
 }
 
 // CheckFree rejects accounts that can spend credits or whose setting is unknown.
@@ -147,17 +218,52 @@ func (c *Client) Submit(ctx context.Context, source string) (string, error) {
 	}
 	req.ContentLength = int64(len(header)+prefix.Len()) + info.Size()
 	req.Header.Set("Content-Type", writer.FormDataContentType())
+	submitCtx, cancel := context.WithTimeout(ctx, submitAttemptTimeout)
+	defer cancel()
+	req = req.WithContext(submitCtx)
+	started := time.Now()
 	var result response
-	code, err := c.request(req, &result)
-	msg := strings.ToLower(result.Message + " " + result.Data.Message)
+	code, err := c.do(c.uploadClient(), req, &result)
+	elapsed := time.Since(started)
+	safe := safeSubmitMessage(c.key, result.Message, result.Data.Message)
+	if parent := ctx.Err(); parent != nil && (err != nil || code == 0) {
+		return "", parent
+	}
+	msg := strings.ToLower(safe)
 	if code == http.StatusTooManyRequests || strings.Contains(msg, "quota") || strings.Contains(msg, "limit") ||
 		strings.Contains(msg, "too many") || strings.Contains(msg, "already in queue") {
+		logSubmit("quota", code, info.Size(), elapsed, safe)
 		return "", ErrQuota
 	}
-	if err != nil || code < 200 || code >= 300 || !result.Success || result.Data.Hash == "" {
-		return "", ErrSubmit
+	if err != nil || code == 0 || code >= http.StatusInternalServerError {
+		logSubmit("uncertain", code, info.Size(), elapsed, safe)
+		return "", uncertainSubmit(code, safe)
+	}
+	if code < 200 || code >= 300 || !result.Success || result.Data.Hash == "" {
+		logSubmit("rejected", code, info.Size(), elapsed, safe)
+		return "", rejectSubmit(code, safe)
 	}
 	return result.Data.Hash, nil
+}
+
+func safeSubmitMessage(key, top, nested string) string {
+	message := strings.TrimSpace(top)
+	if nested = strings.TrimSpace(nested); nested != "" {
+		if message != "" {
+			message += " "
+		}
+		message += nested
+	}
+	if key != "" {
+		message = strings.ReplaceAll(message, key, "[redacted]")
+	}
+	message = strings.Join(strings.Fields(message), " ")
+	return utils.TruncateString(message, 200)
+}
+
+func logSubmit(kind string, status int, bytes int64, elapsed time.Duration, message string) {
+	utils.WarnWithFormat("[MVSep] submit %s status=%d bytes=%d elapsed=%s message=%s",
+		kind, status, bytes, elapsed.Round(time.Millisecond), message)
 }
 
 func sourceDurationAllowed(path string) bool {

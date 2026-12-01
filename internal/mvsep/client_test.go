@@ -142,3 +142,78 @@ func TestSourceDurationUsesLocalMetadata(t *testing.T) {
 		t.Fatal("one-second fixture was rejected")
 	}
 }
+
+func TestSubmitClassifiesRejectionAndUncertainty(t *testing.T) {
+	t.Run("rejected", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/app/user" {
+				fmt.Fprint(w, `{"success":true,"data":{"premium_enabled":0}}`)
+				return
+			}
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprint(w, `{"success":false,"data":{"message":"bad file test-key"}}`)
+		}))
+		defer server.Close()
+		c := New("test-key")
+		c.base = server.URL + "/api"
+		source := writeSubmitSample(t)
+		_, err := c.Submit(t.Context(), source)
+		failure := SubmitFailure(err)
+		if !errors.Is(err, ErrSubmit) || failure == nil || failure.Kind != "rejected" || failure.Status != http.StatusBadRequest {
+			t.Fatalf("submit = %#v, %v", failure, err)
+		}
+		if strings.Contains(failure.Message, "test-key") || !strings.Contains(failure.Message, "bad file") {
+			t.Fatalf("message = %q", failure.Message)
+		}
+	})
+	t.Run("uncertain", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/app/user" {
+				fmt.Fprint(w, `{"success":true,"data":{"premium_enabled":0}}`)
+				return
+			}
+			w.WriteHeader(http.StatusBadGateway)
+			fmt.Fprint(w, `not-json`)
+		}))
+		defer server.Close()
+		c := New("test-key")
+		c.base = server.URL + "/api"
+		_, err := c.Submit(t.Context(), writeSubmitSample(t))
+		failure := SubmitFailure(err)
+		if !errors.Is(err, ErrSubmitUncertain) || errors.Is(err, ErrSubmit) || failure == nil || failure.Kind != "uncertain" || failure.Status != http.StatusBadGateway {
+			t.Fatalf("submit = %#v, %v", failure, err)
+		}
+	})
+	t.Run("attempt timeout", func(t *testing.T) {
+		previous := submitAttemptTimeout
+		submitAttemptTimeout = 50 * time.Millisecond
+		t.Cleanup(func() { submitAttemptTimeout = previous })
+		c := New("test-key")
+		c.base = "https://mvsep.test/api"
+		c.http.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if strings.HasSuffix(r.URL.Path, "/app/user") {
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"success":true,"data":{"premium_enabled":0}}`)), Header: make(http.Header)}, nil
+			}
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		})
+		_, err := c.Submit(t.Context(), writeSubmitSample(t))
+		failure := SubmitFailure(err)
+		if !errors.Is(err, ErrSubmitUncertain) || failure == nil || failure.Kind != "uncertain" {
+			t.Fatalf("timeout submit = %#v, %v", failure, err)
+		}
+	})
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func writeSubmitSample(t *testing.T) string {
+	t.Helper()
+	source := filepath.Join(t.TempDir(), "track.flac")
+	if err := os.WriteFile(source, []byte("sample audio bytes"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return source
+}

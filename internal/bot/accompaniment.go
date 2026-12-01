@@ -251,6 +251,9 @@ func (app *BotApp) HandleAccompanimentCallback(c tb.Context) error {
 		return c.Respond(&tb.CallbackResponse{Text: "伴奏操作不可用", ShowAlert: true})
 	}
 	action, token := args[0], args[1]
+	if action == "retry" {
+		return app.retryAccompanimentJob(c, token)
+	}
 	if action == "ingest" {
 		return app.ingestAccompaniment(c, args)
 	}
@@ -272,6 +275,41 @@ func (app *BotApp) HandleAccompanimentCallback(c tb.Context) error {
 		return c.Respond(&tb.CallbackResponse{Text: "这首歌已在提取队列中。"})
 	}
 	return c.Respond(&tb.CallbackResponse{Text: "已加入提取队列"})
+}
+
+func (app *BotApp) retryAccompanimentJob(c tb.Context, id string) error {
+	if !isAccompanimentPrivateChat(c) || c.Sender() == nil {
+		return c.Respond(&tb.CallbackResponse{Text: "请在机器人私聊重新提交。", ShowAlert: true})
+	}
+	if app.accompaniment.queue == nil {
+		return c.Respond(&tb.CallbackResponse{Text: "伴奏操作不可用", ShowAlert: true})
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	job, err := app.accompaniment.queue.get(ctx, id)
+	if err != nil || job.user != c.Sender().ID {
+		return c.Respond(&tb.CallbackResponse{Text: "任务已不存在，请重新搜索。", ShowAlert: true})
+	}
+	if job.state != "submitting" && job.state != "finished" {
+		return c.Respond(&tb.CallbackResponse{Text: "这首歌已在处理。"})
+	}
+	job.hash = ""
+	job.started = 0
+	if err := app.accompaniment.queue.change(ctx, job, "queued"); err != nil {
+		if strings.Contains(err.Error(), "UNIQUE") {
+			return c.Respond(&tb.CallbackResponse{Text: "这首歌已在提取队列中。"})
+		}
+		return c.Respond(&tb.CallbackResponse{Text: "暂时无法重新提交，请稍后再试。", ShowAlert: true})
+	}
+	if wake := app.accompaniment.wake; wake != nil {
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+	}
+	title, _, _ := accompanimentMetadata(job)
+	_ = c.Respond(&tb.CallbackResponse{Text: "已重新提交"})
+	return c.Edit("《"+utils.TruncateString(title, 80)+"》已重新加入提取队列。完成后会更新此卡片。", &tb.ReplyMarkup{})
 }
 
 func (app *BotApp) claimAccompanimentSelection(token string, user int64, inline bool) (accompanimentSelection, bool) {
@@ -380,11 +418,11 @@ func (app *BotApp) ingestAccompanimentFile(c tb.Context, token string, action pe
 	cover := app.accompanimentArtwork(coverCtx, action.accompanimentSource)
 	cancelCover()
 	song := &music.SongInfo{
-		SongName: strings.TrimPrefix(title, artist+" - "), SongArtists: artist, SongAlbum: album,
+		SongName: strings.TrimPrefix(title, artist+" - "), SongArtists: artist, SongAlbum: album, Year: action.year,
 		Lyric: "[00:00.00]此歌曲为没有填词的纯音乐，请您欣赏",
 		Genre: "纯音乐",
 	}
-	dest, pending, err := storeAccompanimentAudio(app.cfg, song, action.localPath, cover)
+	_, pending, err := storeAccompanimentAudio(app.cfg, song, action.localPath, cover)
 	if err != nil {
 		utils.WarnWithFormat("[Telegram] Could not store the accompaniment file")
 		return c.Edit("伴奏入库失败。可重试入库，或重新提取后再试。", cloneMusicActionMarkup(action.markup))
@@ -397,9 +435,17 @@ func (app *BotApp) ingestAccompanimentFile(c tb.Context, token string, action pe
 	if pending {
 		heading = "☁️ <b>伴奏已暂存，等待上传到曲库</b>"
 	}
-	text := heading + "\n\n🎵 <b>" + utils.EscapeHTML(utils.TruncateString(title, 80)) +
-		"</b>\n🎤 " + utils.EscapeHTML(utils.TruncateString(artist, 80)) +
-		"\n📁 " + utils.EscapeHTML(dest)
+	displayTitle := strings.TrimSpace(strings.TrimPrefix(title, artist+" - "))
+	if displayTitle == "" {
+		displayTitle = title
+	}
+	text := heading + "\n\n🎵 <b>" + utils.EscapeHTML(utils.TruncateString(displayTitle, 80)) + "</b>"
+	if artist != "" {
+		text += "\n🎤 " + utils.EscapeHTML(utils.TruncateString(artist, 80))
+	}
+	if album != "" {
+		text += "\n💿 " + utils.EscapeHTML(utils.TruncateString(album, 80))
+	}
 	if len(cover) == 0 {
 		text += "\n未能读取原曲封面。"
 	}
