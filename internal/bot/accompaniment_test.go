@@ -112,7 +112,9 @@ func TestAccompanimentInlineSelectionAndQueue(t *testing.T) {
 	if got := next("sendMessage"); !bytes.Contains(got["text"], []byte("正在读取曲库")) {
 		t.Fatalf("missing cold start status: %v", got)
 	}
-	if b := markup(next("editMessageText")).InlineKeyboard[0][0]; b.InlineQueryChat != accompanimentPrefix {
+	entry := next("editMessageText")
+	if b := markup(entry).InlineKeyboard[0][0]; b.InlineQueryChat != accompanimentPrefix ||
+		!bytes.Contains(entry["text"], []byte(accompanimentUploadNotice)) {
 		t.Fatalf("missing inline search trigger: %+v", b)
 	}
 	query := func(user *tb.User, chatType, text string) json.RawMessage {
@@ -130,7 +132,9 @@ func TestAccompanimentInlineSelectionAndQueue(t *testing.T) {
 		t.Fatalf("group search received results: %s", got)
 	}
 	bot.ProcessUpdate(tb.Update{Message: &tb.Message{ID: 2, Sender: user, Chat: chat, Text: "/accompaniment First"}})
-	if b := markup(next("sendMessage")).InlineKeyboard[0][0]; !strings.Contains(b.Text, "First") {
+	keyword := next("sendMessage")
+	if b := markup(keyword).InlineKeyboard[0][0]; !strings.Contains(b.Text, "First") ||
+		!bytes.Contains(keyword["text"], []byte(accompanimentUploadNotice)) {
 		t.Fatalf("keyword fallback selected the wrong song: %+v", b)
 	}
 
@@ -180,7 +184,8 @@ func TestAccompanimentInlineSelectionAndQueue(t *testing.T) {
 		ThumbURL   string `json:"thumbnail_url"`
 		ThumbWidth int    `json:"thumbnail_width"`
 		Content    struct {
-			Text string `json:"message_text"`
+			Text      string `json:"message_text"`
+			ParseMode string `json:"parse_mode"`
 		} `json:"input_message_content"`
 		ReplyMarkup tb.ReplyMarkup `json:"reply_markup"`
 	}
@@ -204,65 +209,76 @@ func TestAccompanimentInlineSelectionAndQueue(t *testing.T) {
 	if len(results) != 1 || results[0].ThumbURL != "https://webapp.example.com/api/discovery/music-preview?id=song-1&image=library" || results[0].ThumbWidth != 300 {
 		t.Fatalf("resolved thumbnail: %+v", results)
 	}
-	posted := tb.Update{Message: &tb.Message{ID: 4, Sender: user, Chat: chat, Via: bot.Me, Text: results[0].Content.Text}}
-	bot.ProcessUpdate(posted)
+	posted := func(id, text string) tb.Update {
+		return tb.Update{Message: &tb.Message{ID: 4, Sender: user, Chat: chat, Via: bot.Me, Text: text,
+			Entities: []tb.MessageEntity{{Type: tb.EntityTextLink, URL: app.accompanimentSelectionLink() + id}}}}
+	}
+	assertQueuedCard := func() {
+		t.Helper()
+		card := next("sendMessage")
+		if !bytes.Contains(card["text"], []byte("已加入提取队列")) || len(card["reply_markup"]) != 0 {
+			t.Fatalf("expected a single queue card without confirmation buttons: %v", card)
+		}
+	}
+	result := results[0]
+	if len(result.ReplyMarkup.InlineKeyboard) != 0 || result.Content.ParseMode != tb.ModeHTML ||
+		!strings.Contains(result.Content.Text, app.accompanimentSelectionLink()+result.ID) {
+		t.Fatal("inline result needs its fallback token and no confirmation buttons")
+	}
+	bot.ProcessUpdate(posted(result.ID, accompanimentSelectionText))
+	assertQueuedCard()
+	choice := tb.Update{InlineResult: &tb.InlineResult{ResultID: result.ID, Sender: user, MessageID: "inline"}}
+	bot.ProcessUpdate(choice)
+	bot.ProcessUpdate(posted(result.ID, accompanimentLegacyText))
 	if len(requests) != 0 || modelCalls != 1 {
-		t.Fatal("posted inline result entered the text conversation")
+		t.Fatal("the second Telegram update created another card or entered AI")
 	}
-	pick := results[0].ReplyMarkup.InlineKeyboard[0][0].Data
-	if !strings.HasPrefix(pick, "\facc|pick|") || len(pick) > 64 {
-		t.Fatal("inline callback was not encoded for Telebot")
+	job, mode, err := queue.next(t.Context())
+	if err != nil || mode != 1 || job.file.Path != "Artist/Album/First.flac" || job.user != 10 || job.message != 43 {
+		t.Fatalf("queued job: %+v mode=%d err=%v", job, mode, err)
 	}
-	retryPick := func() {
-		bot.ProcessUpdate(tb.Update{Callback: &tb.Callback{
-			ID: "inline-pick", Sender: user, Data: pick, MessageID: "inline",
-		}})
+	if err := queue.change(t.Context(), job, "finished"); err != nil {
+		t.Fatal(err)
 	}
-	// Telegram can deliver either the chosen-result update or the button first.
-	// Exercise the actual inline callback bytes without relying on inline feedback.
-	retryPick()
-	confirmation := next("sendMessage")
-	next("answerCallbackQuery")
-	choice := tb.Update{InlineResult: &tb.InlineResult{ResultID: results[0].ID, Sender: user, MessageID: "inline"}}
-	bot.ProcessUpdate(choice)
-	if !bytes.Contains(confirmation["text"], []byte("上传完整音频到 MVSep")) {
-		t.Fatalf("missing upload disclosure: %s", confirmation["text"])
-	}
-	if _, _, err := queue.next(t.Context()); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("selection enqueued before confirmation: %v", err)
-	}
-	bot.ProcessUpdate(choice)
-	if len(requests) != 0 {
-		t.Fatal("replayed selection sent another confirmation")
-	}
-	confirm := markup(confirmation).InlineKeyboard[0][0].Data
-	click := func(data string, sender *tb.User, msg int) json.RawMessage {
+
+	pick := rankedRows[1][0].Data
+	click := func(data string, sender *tb.User) {
 		t.Helper()
 		if len(data) > 64 {
 			t.Fatal("callback exceeds Telegram byte limit")
 		}
 		bot.ProcessUpdate(tb.Update{Callback: &tb.Callback{ID: "callback", Sender: sender,
-			Data: data, Message: &tb.Message{ID: msg, Chat: chat}}})
-		return next("answerCallbackQuery")["text"]
+			Data: data, Message: &tb.Message{ID: 43, Chat: &tb.Chat{ID: sender.ID, Type: tb.ChatPrivate}}}})
 	}
-	if got := click(confirm, &tb.User{ID: 11}, 43); !bytes.Contains(got, []byte("不属于你")) {
+	click(pick, &tb.User{ID: 11})
+	if got := next("answerCallbackQuery")["text"]; !bytes.Contains(got, []byte("不属于你")) {
 		t.Fatalf("wrong user: %s", got)
 	}
-	if got := click(confirm, user, 42); !bytes.Contains(got, []byte("确认消息")) {
-		t.Fatalf("wrong message: %s", got)
-	}
-	if got := click(confirm, user, 43); !bytes.Contains(got, []byte("已加入提取队列")) {
+	click(pick, user)
+	assertQueuedCard()
+	if got := next("answerCallbackQuery")["text"]; !bytes.Contains(got, []byte("已加入提取队列")) {
 		t.Fatalf("queue acknowledgment: %s", got)
 	}
-	if got := next("editMessageText")["text"]; !bytes.Contains(got, []byte("已加入提取队列")) {
-		t.Fatalf("queued card: %s", got)
+	click(pick, user)
+	if got := next("answerCallbackQuery")["text"]; !bytes.Contains(got, []byte("已过期")) {
+		t.Fatalf("duplicate click: %s", got)
 	}
-	if got := click(confirm, user, 43); !bytes.Contains(got, []byte("已过期")) {
-		t.Fatalf("duplicate confirmation: %s", got)
+	job, _, err = queue.next(t.Context())
+	if err != nil || job.file.Path != "Other/Different/Second.flac" {
+		t.Fatalf("queued search button job: %+v, %v", job, err)
 	}
-	job, mode, err := queue.next(t.Context())
-	if err != nil || mode != 1 || job.file.Path != "Artist/Album/First.flac" || job.user != 10 || job.message != 43 {
-		t.Fatalf("queued job: %+v mode=%d err=%v", job, mode, err)
+	if err := queue.change(t.Context(), job, "finished"); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(query(user, "private", "伴奏 First"), &results); err != nil {
+		t.Fatal(err)
+	}
+	// Chosen-result feedback can also arrive first.
+	bot.ProcessUpdate(tb.Update{InlineResult: &tb.InlineResult{ResultID: results[0].ID, Sender: user, MessageID: "inline"}})
+	assertQueuedCard()
+	bot.ProcessUpdate(posted(results[0].ID, accompanimentSelectionText))
+	if len(requests) != 0 || modelCalls != 1 {
+		t.Fatal("the posted article duplicated the feedback-driven job")
 	}
 }
 

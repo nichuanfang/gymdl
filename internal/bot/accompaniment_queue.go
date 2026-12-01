@@ -158,9 +158,7 @@ func (app *BotApp) startAccompanimentWorker() {
 		ticker := time.NewTicker(15 * time.Second)
 		defer ticker.Stop()
 		for ctx.Err() == nil {
-			state.queueMu.Lock()
 			job, mode, err := state.queue.next(ctx)
-			state.queueMu.Unlock()
 			if err == nil {
 				if err := app.processAccompanimentJob(ctx, job, mode, client); err == nil {
 					continue

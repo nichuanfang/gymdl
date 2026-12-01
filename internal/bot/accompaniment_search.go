@@ -241,5 +241,5 @@ func (app *BotApp) accompanimentSearchCard(user int64, files []web.FileEntry, mo
 	if more {
 		message += "\n还有其他结果，可以补充歌手、专辑或版本。"
 	}
-	return message, markup
+	return message + "\n\n" + accompanimentUploadNotice, markup
 }

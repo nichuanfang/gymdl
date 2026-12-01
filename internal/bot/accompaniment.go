@@ -25,17 +25,18 @@ const (
 	accompanimentPrefix        = "伴奏 "
 	accompanimentPageSize      = 15
 	accompanimentSelectionTTL  = 15 * time.Minute
-	accompanimentSelectionText = "已选择一首歌曲。请在机器人私聊确认提取。"
+	accompanimentSelectionText = "已选择歌曲，提取进度将在机器人私聊更新。"
+	accompanimentLegacyText    = "已选择一首歌曲。请在机器人私聊确认提取。"
+	accompanimentUploadNotice  = "选中歌曲后会上传完整音频到 MVSep，使用免费额度。"
 )
 
 var accompanimentEndpoint = tb.InlineButton{Unique: "acc"}
 
 type accompanimentState struct {
-	queue   *accompanimentQueue
-	cancel  context.CancelFunc
-	done    chan struct{}
-	wake    chan struct{}
-	queueMu sync.Mutex
+	queue  *accompanimentQueue
+	cancel context.CancelFunc
+	done   chan struct{}
+	wake   chan struct{}
 
 	mu          sync.Mutex
 	library     *accompanimentLibrarySnapshot
@@ -46,11 +47,10 @@ type accompanimentState struct {
 }
 
 type accompanimentSelection struct {
-	user      int64
-	file      web.FileEntry
-	messageID int
-	inline    bool
-	expires   time.Time
+	user    int64
+	file    web.FileEntry
+	inline  bool
+	expires time.Time
 }
 
 func (app *BotApp) accompanimentEnabled() bool {
@@ -63,7 +63,7 @@ func (app *BotApp) AccompanimentCommand(c tb.Context) error {
 }
 
 func (app *BotApp) showAccompanimentLibrary(c tb.Context, query string) error {
-	if c.Sender() == nil || c.Chat() == nil || c.Chat().Type != tb.ChatPrivate || c.Chat().ID != c.Sender().ID {
+	if !isAccompanimentPrivateChat(c) {
 		return c.Send("请在机器人私聊中使用 /accompaniment。")
 	}
 	if !app.accompanimentEnabled() || app.accompaniment.queue == nil {
@@ -72,7 +72,7 @@ func (app *BotApp) showAccompanimentLibrary(c tb.Context, query string) error {
 	if query == "" {
 		markup := &tb.ReplyMarkup{}
 		markup.Inline(markup.Row(markup.QueryChat("搜索曲库", accompanimentPrefix)))
-		text := "提取伴奏\n按歌名、歌手或专辑搜索曲库。也可以在 /accompaniment 后描述想找的歌。"
+		text := "提取伴奏\n按歌名、歌手或专辑搜索曲库。也可以在 /accompaniment 后描述想找的歌。\n\n" + accompanimentUploadNotice
 		if app.accompanimentLibrary() != nil {
 			return c.Send(text, markup)
 		}
@@ -149,13 +149,18 @@ func (app *BotApp) HandleAccompanimentQuery(c tb.Context) error {
 	files, more := matchAccompanimentFiles(library.Files, query, offset, accompanimentPageSize)
 	for _, file := range files {
 		token := app.newAccompanimentSelection(c.Sender().ID, file, true)
-		markup := &tb.ReplyMarkup{}
-		markup.Inline(markup.Row(markup.Data("在机器人私聊确认", accompanimentEndpoint.Unique, "pick", token)))
+		content := &tb.InputTextMessageContent{Text: accompanimentSelectionText}
+		// In the bot's own chat the posted article can also carry the token
+		// when Telegram inline feedback is unavailable.
+		if prefix := app.accompanimentSelectionLink(); prefix != "" {
+			content.Text = fmt.Sprintf(`<a href="%s">%s</a>`, prefix+token, accompanimentSelectionText)
+			content.ParseMode = tb.ModeHTML
+			content.PreviewOptions = &tb.PreviewOptions{Disabled: true}
+		}
 		title := accompanimentTitle(file)
 		result := &tb.ArticleResult{
-			ResultBase: tb.ResultBase{ID: token, ReplyMarkup: markup,
-				Content: &tb.InputTextMessageContent{Text: accompanimentSelectionText}},
-			Title: title, Description: accompanimentDescription(file),
+			ResultBase: tb.ResultBase{ID: token, Content: content},
+			Title:      title, Description: accompanimentDescription(file),
 			ThumbURL: app.accompanimentCoverURL(file, library.Covers),
 		}
 		if result.ThumbURL != "" {
@@ -186,10 +191,33 @@ func (app *BotApp) accompanimentCoverURL(file web.FileEntry, covers map[string]s
 	return base.String()
 }
 
-func (app *BotApp) isAccompanimentSelectionMessage(message *tb.Message) bool {
-	// Telegram also delivers the user's posted inline article as OnText.
-	return message != nil && message.Via != nil &&
-		app.bot != nil && app.bot.Me != nil && app.bot.Me.ID != 0 && message.Via.ID == app.bot.Me.ID
+func (app *BotApp) accompanimentSelectionLink() string {
+	if app.bot == nil || app.bot.Me == nil || app.bot.Me.Username == "" {
+		return ""
+	}
+	return "https://t.me/" + app.bot.Me.Username + "#acc_"
+}
+
+func (app *BotApp) handleAccompanimentSelectionMessage(c tb.Context) (bool, error) {
+	message := c.Message()
+	if message == nil || message.Via == nil || app.bot == nil || app.bot.Me == nil ||
+		app.bot.Me.ID == 0 || message.Via.ID != app.bot.Me.ID {
+		return false, nil
+	}
+	if message.Text == accompanimentSelectionText && isAccompanimentPrivateChat(c) {
+		if prefix := app.accompanimentSelectionLink(); prefix != "" {
+			for _, entity := range message.Entities {
+				if entity.Type == tb.EntityTextLink && strings.HasPrefix(entity.URL, prefix) {
+					return true, app.enqueueInlineAccompaniment(c, strings.TrimPrefix(entity.URL, prefix))
+				}
+			}
+		}
+	}
+	return true, nil
+}
+
+func isAccompanimentPrivateChat(c tb.Context) bool {
+	return c.Sender() != nil && c.Chat() != nil && c.Chat().Type == tb.ChatPrivate && c.Chat().ID == c.Sender().ID
 }
 
 func accompanimentTitle(file web.FileEntry) string {
@@ -227,127 +255,92 @@ func (app *BotApp) HandleAccompanimentCallback(c tb.Context) error {
 	if action == "ingest" {
 		return app.ingestAccompaniment(c, args)
 	}
-	if len(args) != 2 {
+	if len(args) != 2 || action != "pick" {
 		return c.Respond(&tb.CallbackResponse{Text: "按钮无效", ShowAlert: true})
 	}
-	user := c.Sender().ID
-	state := &app.accompaniment
-	state.mu.Lock()
-	selection, ok := state.selections[token]
-	if !ok || selection.user != user || !time.Now().Before(selection.expires) {
-		state.mu.Unlock()
+	if !isAccompanimentPrivateChat(c) || c.Callback().IsInline() {
+		return c.Respond(&tb.CallbackResponse{Text: "请在机器人私聊重新选择歌曲。", ShowAlert: true})
+	}
+	selection, ok := app.claimAccompanimentSelection(token, c.Sender().ID, false)
+	if !ok {
 		return c.Respond(&tb.CallbackResponse{Text: "按钮已过期或不属于你，请重新搜索。", ShowAlert: true})
 	}
-	switch action {
-	case "pick":
-		if selection.messageID != 0 || (selection.inline != c.Callback().IsInline()) ||
-			(!selection.inline && (c.Chat() == nil || c.Chat().Type != tb.ChatPrivate || c.Chat().ID != user)) {
-			state.mu.Unlock()
-			return c.Respond(&tb.CallbackResponse{Text: "请在机器人私聊选择歌曲。", ShowAlert: true})
-		}
-		delete(state.selections, token)
-		state.mu.Unlock()
-		if err := app.openAccompanimentConfirmation(c.Bot(), token, selection); err != nil {
-			return c.Respond(&tb.CallbackResponse{Text: "暂时无法发送确认卡片，请再试一次。", ShowAlert: true})
-		}
-		return c.Respond(&tb.CallbackResponse{Text: "请在机器人私聊确认提取"})
-	case "queue", "cancel":
-		if c.Chat() == nil || c.Chat().Type != tb.ChatPrivate || c.Chat().ID != user || c.Message() == nil ||
-			selection.messageID == 0 || c.Message().ID != selection.messageID {
-			state.mu.Unlock()
-			return c.Respond(&tb.CallbackResponse{Text: "请在机器人私聊的确认消息中操作。", ShowAlert: true})
-		}
-		if action == "cancel" {
-			delete(state.selections, token)
-			state.mu.Unlock()
-			_ = c.Respond()
-			return c.Edit("已取消提取。", &tb.ReplyMarkup{})
-		}
-	default:
-		state.mu.Unlock()
-		return c.Respond(&tb.CallbackResponse{Text: "按钮无效", ShowAlert: true})
-	}
-	delete(state.selections, token)
-	state.mu.Unlock()
-
-	// Write the queue status before the worker can edit the same card.
-	state.queueMu.Lock()
-	defer state.queueMu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-	defer cancel()
-	added, err := state.queue.enqueue(ctx, token, user, selection.messageID, selection.file, app.cfg.Tidy.Mode)
+	added, err := app.enqueueAccompanimentSelection(c.Bot(), token, selection)
 	if err != nil {
-		state.mu.Lock()
-		state.selections[token] = selection
-		state.mu.Unlock()
 		return c.Respond(&tb.CallbackResponse{Text: "暂时无法加入队列，请重试。", ShowAlert: true})
 	}
 	if !added {
-		_ = c.Respond()
-		return c.Edit("这首歌已在提取队列中。", &tb.ReplyMarkup{})
+		return c.Respond(&tb.CallbackResponse{Text: "这首歌已在提取队列中。"})
 	}
-	_ = c.Respond(&tb.CallbackResponse{Text: "已加入提取队列"})
-	err = c.Edit("《"+accompanimentTitle(selection.file)+"》已加入提取队列。完成后会更新此卡片。", &tb.ReplyMarkup{})
+	return c.Respond(&tb.CallbackResponse{Text: "已加入提取队列"})
+}
+
+func (app *BotApp) claimAccompanimentSelection(token string, user int64, inline bool) (accompanimentSelection, bool) {
+	state := &app.accompaniment
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	selection, ok := state.selections[token]
+	if !ok || selection.user != user || selection.inline != inline || !time.Now().Before(selection.expires) {
+		return accompanimentSelection{}, false
+	}
+	delete(state.selections, token)
+	return selection, true
+}
+
+func (app *BotApp) HandleAccompanimentChoice(c tb.Context) error {
+	if choice := c.InlineResult(); choice != nil {
+		return app.enqueueInlineAccompaniment(c, choice.ResultID)
+	}
+	return nil
+}
+
+func (app *BotApp) enqueueInlineAccompaniment(c tb.Context, token string) error {
+	if c.Sender() == nil || !app.accompanimentEnabled() || app.accompaniment.queue == nil {
+		return nil
+	}
+	selection, ok := app.claimAccompanimentSelection(token, c.Sender().ID, true)
+	if !ok {
+		return nil
+	}
+	_, err := app.enqueueAccompanimentSelection(c.Bot(), token, selection)
+	return err
+}
+
+func (app *BotApp) enqueueAccompanimentSelection(bot tb.API, token string, selection accompanimentSelection) (added bool, err error) {
+	state := &app.accompaniment
+	defer func() {
+		if err == nil {
+			return
+		}
+		state.mu.Lock()
+		state.selections[token] = selection
+		state.mu.Unlock()
+	}()
+	// Deliver status privately even if the inline article was posted elsewhere.
+	title := accompanimentTitle(selection.file)
+	message, err := bot.Send(tb.ChatID(selection.user), "《"+title+"》已加入提取队列。完成后会更新此卡片。")
+	if err != nil {
+		return false, errors.New("could not send the accompaniment queue card")
+	}
+	if message == nil || message.ID == 0 {
+		return false, errors.New("missing Telegram accompaniment queue card")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	added, err = state.queue.enqueue(ctx, token, selection.user, message.ID, selection.file, app.cfg.Tidy.Mode)
+	if err != nil {
+		_, _ = bot.Edit(message, "暂时无法加入提取队列，请重新选择歌曲。")
+		return false, errors.New("could not enqueue accompaniment")
+	}
+	if !added {
+		_, _ = bot.Edit(message, "《"+title+"》已在提取队列中。")
+		return false, nil
+	}
 	select {
 	case state.wake <- struct{}{}:
 	default:
 	}
-	return err
-}
-
-func (app *BotApp) HandleAccompanimentChoice(c tb.Context) error {
-	choice := c.InlineResult()
-	if choice == nil || c.Sender() == nil || !app.accompanimentEnabled() || app.accompaniment.queue == nil {
-		return nil
-	}
-	state := &app.accompaniment
-	state.mu.Lock()
-	selection, ok := state.selections[choice.ResultID]
-	if !ok || !selection.inline || selection.user != c.Sender().ID || !time.Now().Before(selection.expires) {
-		state.mu.Unlock()
-		return nil
-	}
-	delete(state.selections, choice.ResultID)
-	state.mu.Unlock()
-	return app.openAccompanimentConfirmation(c.Bot(), choice.ResultID, selection)
-}
-
-func (app *BotApp) openAccompanimentConfirmation(bot tb.API, token string, selection accompanimentSelection) error {
-	err := app.sendAccompanimentConfirmation(bot, selection)
-	if err != nil {
-		state := &app.accompaniment
-		state.mu.Lock()
-		state.selections[token] = selection
-		state.mu.Unlock()
-	}
-	return err
-}
-
-func (app *BotApp) sendAccompanimentConfirmation(bot tb.API, selection accompanimentSelection) error {
-	// The selected inline message may be outside the bot chat. Always ask for
-	// for upload confirmation in the selector's DM.
-	chat := tb.ChatID(selection.user)
-	token := app.newAccompanimentSelection(selection.user, selection.file, false)
-	markup := &tb.ReplyMarkup{}
-	markup.Inline(markup.Row(markup.Data("确认并加入队列", accompanimentEndpoint.Unique, "queue", token),
-		markup.Data("取消", accompanimentEndpoint.Unique, "cancel", token)))
-	text := fmt.Sprintf("提取《%s》的伴奏？\n%s\n\n确认后会上传完整音频到 MVSep，使用免费额度。",
-		accompanimentTitle(selection.file), accompanimentDescription(selection.file))
-	message, err := bot.Send(chat, text, markup)
-	if err == nil && (message == nil || message.ID == 0) {
-		err = errors.New("missing Telegram confirmation message")
-	}
-	state := &app.accompaniment
-	state.mu.Lock()
-	defer state.mu.Unlock()
-	if err != nil {
-		delete(state.selections, token)
-		return err
-	}
-	confirmed := state.selections[token]
-	confirmed.messageID = message.ID
-	state.selections[token] = confirmed
-	return nil
+	return true, nil
 }
 
 func (app *BotApp) ingestAccompaniment(c tb.Context, args []string) error {

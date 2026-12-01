@@ -24,8 +24,10 @@ import (
 // HandleText 精简版交互逻辑
 func (app *BotApp) HandleText(c tb.Context) error {
 	text := c.Text()
-	if text == accompanimentSelectionText && app.isAccompanimentSelectionMessage(c.Message()) {
-		return nil
+	if text == accompanimentSelectionText || text == accompanimentLegacyText {
+		if handled, err := app.handleAccompanimentSelectionMessage(c); handled {
+			return err
+		}
 	}
 	// Use a per-message config snapshot so safe WebUI hot-reload fields apply only
 	// to new tasks and never change a task while it is running.
