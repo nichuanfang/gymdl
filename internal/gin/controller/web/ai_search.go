@@ -108,6 +108,25 @@ type AgentHit struct {
 	Kind AgentResultKind
 }
 
+// SearchNeteaseRecommendationSingles reads one provider page so the background
+// refill stays within one search request per interval.
+func SearchNeteaseRecommendationSingles(ctx context.Context, keyword string, offset, limit int) ([]AgentHit, error) {
+	items, err := cachedSearchPage(ctx, "netease", keyword, min(limit*3, 48), offset, searchProviderSearch)
+	if err != nil {
+		return nil, err
+	}
+	var singles []AgentHit
+	for _, item := range items {
+		if kind := ClassifyAgentResult(item); kind == AgentKindSingle && lyricsLikeName(item.Name) {
+			singles = append(singles, AgentHit{SearchResultItem: item, Kind: kind})
+			if len(singles) == limit {
+				break
+			}
+		}
+	}
+	return singles, nil
+}
+
 // SearchSinglesForAgent searches and returns only results that look like one
 // song. Compilations and ambient uploads are returned separately so the agent
 // can mention them without turning them into download buttons.

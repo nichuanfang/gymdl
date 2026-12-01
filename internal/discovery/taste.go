@@ -23,6 +23,22 @@ type TasteResult struct {
 	Source string
 }
 
+var (
+	errTasteNoProfile = errors.New("还没有可用的口味数据。可先同步收藏或积累收听记录。")
+	errTasteTimeout   = errors.New("这次推荐超时，请再试一次。")
+)
+
+func TasteFailureNotice(err error) string {
+	switch {
+	case errors.Is(err, errTasteNoProfile):
+		return errTasteNoProfile.Error()
+	case errors.Is(err, errTasteTimeout), errors.Is(err, context.DeadlineExceeded):
+		return errTasteTimeout.Error()
+	default:
+		return "暂时无法完成推荐，请稍后再试。"
+	}
+}
+
 type tasteArtist struct {
 	name string
 	seed string // Familiar artist that led to this new artist.
@@ -49,10 +65,47 @@ func (s *Service) RecommendTaste(ctx context.Context, user int64, req TasteReque
 	}
 	if seed := strings.TrimSpace(req.SeedArtist); seed != "" {
 		profile.artists = []tasteArtist{{name: seed}}
+	} else if len(profile.artists) == 0 {
+		return TasteResult{}, errTasteNoProfile
+	}
+	if !req.AutoPlatform || req.Platform == TasteBoth {
+		return s.recommendTasteOnPlatform(ctx, user, req, profile)
+	}
+	// Leave time for the other catalog if the first search is slow.
+	primary, cancel := context.WithTimeout(ctx, 25*time.Second)
+	result, err := s.recommendTasteOnPlatform(primary, user, req, profile)
+	cancel()
+	if result.Track != nil || ctx.Err() != nil {
+		return result, err
+	}
+	if req.Platform == "qq" {
+		req.Platform = "netease"
+	} else {
+		req.Platform = "qq"
+	}
+	req.Page = 0
+	fallback, fallbackErr := s.recommendTasteOnPlatform(ctx, user, req, profile)
+	if fallback.Track != nil {
+		return fallback, nil
+	}
+	if fallbackErr != nil {
+		return TasteResult{}, fallbackErr
+	}
+	if err != nil {
+		return TasteResult{}, err
+	}
+	if result.Notice != "" && result.Notice != profile.notice {
+		return result, nil
+	}
+	return fallback, nil
+}
+
+func (s *Service) recommendTasteOnPlatform(ctx context.Context, user int64, req TasteRequest, profile tasteProfile) (TasteResult, error) {
+	if strings.TrimSpace(req.SeedArtist) != "" {
 		return s.recommendSeededTaste(ctx, req, profile)
 	}
 	if s.SlowNetease && req.Platform == "netease" {
-		return s.recommendPooledTaste(ctx, user, req)
+		return s.recommendPooledTaste(ctx, user, req, profile)
 	}
 	if req.Platform == "qq" {
 		return s.recommendQQTaste(ctx, user, req, profile)
@@ -66,7 +119,7 @@ func (s *Service) RecommendTaste(ctx context.Context, user int64, req TasteReque
 			platforms[0], platforms[1] = platforms[1], platforms[0]
 		}
 	}
-	if req.Page > 5 {
+	if req.Page >= tasteSearchPages {
 		return TasteResult{Notice: "再往下也没有更多单曲了。可以换个场景或平台。"}, nil
 	}
 	choices, notices, err := s.searchTasteChoices(ctx, req, profile, platforms)
@@ -77,7 +130,7 @@ func (s *Service) RecommendTaste(ctx context.Context, user int64, req TasteReque
 		return choices[0].result(notices), nil
 	}
 	if s.SlowNetease && req.Platform == TasteBoth {
-		pooled, err := s.recommendPooledTaste(ctx, user, req)
+		pooled, err := s.recommendPooledTaste(ctx, user, req, profile)
 		if err != nil {
 			return TasteResult{}, err
 		}
@@ -123,9 +176,6 @@ func (s *Service) loadTasteProfile(ctx context.Context, user int64) (tasteProfil
 		notice = "本次按收藏推断口味，未核对已听记录"
 	}
 	artists, familiar := rankTasteArtists(history, favorites, time.Now())
-	if len(artists) == 0 {
-		return tasteProfile{}, errors.New("还没有可用的口味数据。可先同步收藏或积累收听记录")
-	}
 	exclusions, err := s.Store.exclusions(ctx, user, true)
 	if err != nil {
 		return tasteProfile{}, errors.New("暂时无法核对入库队列，请稍后重试")
@@ -159,7 +209,7 @@ func (s *Service) searchTasteChoices(ctx context.Context, req TasteRequest, prof
 	candidates, unavailable, dropped := s.tasteCandidates(ctx, profile.artists, explore, platforms, profile.known, profile.exclusions, max(0, req.Page)*tasteSearchPage)
 	notices = append(notices, unavailable...)
 	if ctx.Err() != nil {
-		return nil, nil, errors.New("这次推荐超时，请再试一次")
+		return nil, nil, errTasteTimeout
 	}
 	index := s.tasteLocalTags(ctx, profile.known)
 	preference := tasteTagPreferences(index, profile.history, profile.favorites)
@@ -170,7 +220,7 @@ func (s *Service) searchTasteChoices(ctx context.Context, req TasteRequest, prof
 	dropped.owned += owned
 	s.scoreTaste(ctx, lanes, req.Filter, preference, index)
 	if ctx.Err() != nil {
-		return nil, nil, errors.New("这次推荐超时，请再试一次")
+		return nil, nil, errTasteTimeout
 	}
 	laneOrder := [2]int{0, 1}
 	if req.ExploreFirst {
@@ -195,7 +245,10 @@ func (s *Service) searchTasteChoices(ctx context.Context, req TasteRequest, prof
 	return choices, notices, nil
 }
 
-const tasteSearchPage = 20
+const (
+	tasteSearchPage  = 20
+	tasteSearchPages = 6
+)
 
 type tasteDrops struct {
 	hits, known, unverified, owned int
@@ -204,7 +257,7 @@ type tasteDrops struct {
 func tasteEmptyReason(dropped tasteDrops) string {
 	switch {
 	case dropped.known+dropped.owned > 0:
-		return "靠前的歌已经听过或在曲库里。再点换一首会往下找。"
+		return "靠前的歌已经听过或在曲库里，可以继续往下找。"
 	case dropped.hits > 0 && dropped.unverified == dropped.hits:
 		return "搜到的结果对不上这些艺人，没有拿来推荐。"
 	default:
@@ -667,7 +720,7 @@ func clipTasteSeed(value string) string {
 }
 
 func (s *Service) recommendSeededTaste(ctx context.Context, req TasteRequest, profile tasteProfile) (TasteResult, error) {
-	if req.Page > 5 {
+	if req.Page >= tasteSearchPages {
 		return TasteResult{Notice: "再往下也没有更多单曲了。可以换个场景或平台。"}, nil
 	}
 	platforms := []string{req.Platform}

@@ -1774,3 +1774,111 @@ func TestRediscoverStartsNextSearchOnOriginalMessageWhileIngesting(t *testing.T)
 		t.Fatalf("original card no longer available: %v", err)
 	}
 }
+
+func TestRediscoverFallbackAndEmptyCardRecoveryThroughTelebot(t *testing.T) {
+	store, err := discovery.Open(filepath.Join(t.TempDir(), "bot.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	original := rediscoverPlatformPicker
+	rediscoverPlatformPicker = func() string { return "netease" }
+	t.Cleanup(func() { rediscoverPlatformPicker = original })
+
+	type edit struct {
+		MessageID string `json:"message_id"`
+		Text      string `json:"text"`
+		Markup    string `json:"reply_markup"`
+	}
+	edits := make(chan edit, 8)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch filepath.Base(r.URL.Path) {
+		case "answerCallbackQuery":
+			fmt.Fprint(w, `{"ok":true,"result":true}`)
+			return
+		case "editMessageText":
+			var data edit
+			if err := json.NewDecoder(r.Body).Decode(&data); err != nil {
+				t.Error(err)
+			}
+			edits <- data
+		}
+		fmt.Fprint(w, `{"ok":true,"result":{"message_id":42,"chat":{"id":1,"type":"private"}}}`)
+	}))
+	defer server.Close()
+	bot, err := tb.NewBot(tb.Settings{Offline: true, Synchronous: true, Token: "1:test", URL: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	track := discovery.Track{Platform: "qq", ID: "q1", Title: "错过的歌", Artist: "常听艺人", Verified: true, URL: "https://y.qq.com/n/ryqq/songDetail/q1"}
+	app := &BotApp{bot: bot, cfg: &config.Config{Telegram: &config.TelegramConfig{AllowedUsers: []string{"1"}}},
+		discovery: &discovery.Service{Store: store, Library: emptyTasteLibrary{}, Provider: rediscoverQQOnlyProvider{previewProvider{}},
+			History: func(context.Context) ([]discovery.Track, error) { return []discovery.Track{track}, nil }}}
+	bot.Handle("/rediscover", app.RediscoverCommand)
+	bot.Handle(&discoveryEndpoint, app.HandleDiscoveryCallback)
+	chat, sender := &tb.Chat{ID: 1, Type: tb.ChatPrivate}, &tb.User{ID: 1}
+	readEdit := func(fragment string) edit {
+		t.Helper()
+		select {
+		case data := <-edits:
+			if data.MessageID != "42" || !strings.Contains(data.Text, fragment) {
+				t.Fatalf("expected original card to contain %q, got %+v", fragment, data)
+			}
+			deadline := time.Now().Add(time.Second)
+			for !app.rediscoverCommandMu.TryLock() {
+				if time.Now().After(deadline) {
+					t.Fatal("rediscover did not finish")
+				}
+				time.Sleep(time.Millisecond)
+			}
+			app.rediscoverCommandMu.Unlock()
+			return data
+		case <-time.After(3 * time.Second):
+			t.Fatal("original card was never edited")
+			return edit{}
+		}
+	}
+	click := func(data edit, label string) {
+		t.Helper()
+		var markup tb.ReplyMarkup
+		if err := json.Unmarshal([]byte(data.Markup), &markup); err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range markup.InlineKeyboard {
+			for _, button := range row {
+				if button.Text != label {
+					continue
+				}
+				if len(button.Data) > 64 {
+					t.Fatalf("callback too long: %d", len(button.Data))
+				}
+				bot.ProcessUpdate(tb.Update{Callback: &tb.Callback{ID: label, Data: button.Data, Sender: sender, Message: &tb.Message{ID: 42, Chat: chat}}})
+				return
+			}
+		}
+		t.Fatalf("missing button %q: %s", label, data.Markup)
+	}
+	bot.ProcessUpdate(tb.Update{Message: &tb.Message{ID: 7, Chat: chat, Sender: sender, Text: "/rediscover"}})
+	first := readEdit("遗珠 · QQ 音乐")
+	click(first, "换一首")
+	unchanged := readEdit("网易云和 QQ 音乐暂时都没有找到合适的遗珠")
+	if !strings.Contains(unchanged.Text, track.Title) || strings.Contains(unchanged.Markup, "上一首") {
+		t.Fatalf("empty fallback duplicated or removed the displayed song: %+v", unchanged)
+	}
+	click(unchanged, "更多设置")
+	settings := readEdit(track.Title)
+	click(settings, "网易云")
+	pinned := readEdit("网易云这边暂时")
+	if !strings.Contains(pinned.Markup, "试试 QQ 音乐") {
+		t.Fatalf("pinned result lacks platform switching: %s", pinned.Markup)
+	}
+}
+
+type rediscoverQQOnlyProvider struct{ previewProvider }
+
+func (rediscoverQQOnlyProvider) ResolveOn(_ context.Context, track discovery.Track, platform string) (discovery.Track, error) {
+	if platform != "qq" {
+		return discovery.Track{}, discovery.ErrNoUniqueRecording
+	}
+	return track, nil
+}

@@ -173,6 +173,7 @@ type TasteCard struct {
 	Request TasteRequest `json:"request"`
 	Reason  string       `json:"reason,omitempty"`
 	Notice  string       `json:"notice,omitempty"`
+	Retry   bool         `json:"retry,omitempty"`
 }
 
 func (c Card) IsSongCard() bool {

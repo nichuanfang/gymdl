@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nichuanfang/gymdl/internal/aichat"
 	"github.com/nichuanfang/gymdl/internal/discovery"
 	"github.com/nichuanfang/gymdl/utils"
 	tb "gopkg.in/telebot.v4"
@@ -65,15 +66,30 @@ func songCardButtons(markup *tb.ReplyMarkup, card discovery.Card, page int) {
 	case discovery.TasteCardKind:
 		appendTasteActions(markup, card)
 	default:
-		platform := card.FindPlatform
-		if platform == "" {
-			platform = track.Platform
-		}
-		next := markup.Data("换一首", discoveryCallbackUnique, "find", platform, "1", card.Token)
-		if card.AutoPlatform {
-			next = markup.Data("换一首", discoveryCallbackUnique, "find_auto", "1", card.Token)
-		}
-		appendDiscoveryRows(markup, markup.Row(next, markup.Data("更多设置", discoveryCallbackUnique, "rediscover_settings", card.Token), button("关闭", "close")))
+		appendRediscoverActions(markup, card, page)
+	}
+}
+
+func appendRediscoverActions(markup *tb.ReplyMarkup, card discovery.Card, page int) {
+	platform, label := card.FindPlatform, "换一首"
+	close := songCardButton(markup, card, "关闭", "close", page)
+	if len(card.Tracks) == 0 {
+		label = "再找一次"
+		close = markup.Data("关闭", discoveryCallbackUnique, "cancel", card.Token)
+	} else if platform == "" {
+		platform = card.Tracks[page].Platform
+	}
+	next := markup.Data(label, discoveryCallbackUnique, "find", platform, "1", card.Token)
+	if card.AutoPlatform {
+		next = markup.Data(label, discoveryCallbackUnique, "find_auto", "1", card.Token)
+	}
+	appendDiscoveryRows(markup, markup.Row(next, markup.Data("更多设置", discoveryCallbackUnique, "rediscover_settings", card.Token), close))
+	if card.Notice != "" && !card.AutoPlatform && platform != "youtube" {
+		other := otherDiscoveryPlatform(platform)
+		appendDiscoveryRows(markup, markup.Row(markup.Data("试试 "+aichat.PlatformLabel(other), discoveryCallbackUnique, "rediscover_platform", card.Token, other)))
+	}
+	if len(card.Tracks) == 0 {
+		appendDiscoveryRows(markup, markup.Row(markup.Data("收藏同步", discoveryCallbackUnique, "favorites", "menu")))
 	}
 }
 
@@ -145,7 +161,7 @@ func (app *BotApp) managedSongCardText(ctx context.Context, card discovery.Card)
 // text, so the current song stays visible while the next one is fetched.
 func (app *BotApp) showSongSearchRefresh(ctx context.Context, card discovery.Card, messageID int) error {
 	card.Managed = true
-	card.MessageID, card.View, card.Notice = messageID, "", ""
+	card.MessageID, card.View = messageID, ""
 	card.SearchPage, card.Searching = card.Page, true
 	return app.discovery.Store.ReplaceCard(ctx, card)
 }
@@ -156,6 +172,7 @@ func (app *BotApp) finishSongSearch(bot tb.API, token string, user, chat int64, 
 	app.rediscoverMu.Lock()
 	defer app.rediscoverMu.Unlock()
 	if token == "" {
+		result.Notice = notice
 		result.Dirty = true
 		card, err := app.discovery.Store.SaveCard(ctx, result)
 		if err != nil {
@@ -178,6 +195,8 @@ func (app *BotApp) finishSongSearch(bot tb.API, token string, user, chat int64, 
 		card = result
 	} else if result.Taste != nil {
 		card.Taste = result.Taste
+	} else if result.Kind == "recommend" {
+		card.FindPlatform, card.AutoPlatform = result.FindPlatform, result.AutoPlatform
 	}
 	card.Notice, card.Searching = notice, false
 	_, _ = app.syncSongCard(ctx, &card)

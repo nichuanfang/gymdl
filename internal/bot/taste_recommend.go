@@ -52,9 +52,21 @@ func appendTasteActions(markup *tb.ReplyMarkup, card discovery.Card) {
 	button := func(label string, args ...string) tb.Btn {
 		return markup.Data(label, discoveryCallbackUnique, append([]string{"taste", card.Token}, args...)...)
 	}
+	next := "换一首"
+	if len(card.Tracks) == 0 {
+		next = "再找一次"
+	}
 	rows := []tb.Row{
-		markup.Row(button("换一首", "next"), button("更多设置", "settings")),
+		markup.Row(button(next, "next"), button("更多设置", "settings")),
 		markup.Row(markup.QueryChat("像曲库这首", recommendLibraryPrefix)),
+	}
+	if card.Taste != nil && card.Taste.Notice != "" && !card.Taste.Request.AutoPlatform {
+		switch card.Taste.Request.Platform {
+		case "netease":
+			rows = append(rows, markup.Row(button("试试 QQ 音乐", "platform", "qq")))
+		case "qq":
+			rows = append(rows, markup.Row(button("试试网易云", "platform", "netease")))
+		}
 	}
 	if card.Taste != nil && strings.TrimSpace(card.Taste.Request.SeedArtist) != "" {
 		rows = append(rows, markup.Row(button("按我的口味", "clear_seed")))
@@ -161,8 +173,12 @@ func chooseUnspecifiedTastePlatform(request discovery.TasteRequest) discovery.Ta
 // fresh catalog each time so the two catalogs alternate; a card the listener
 // pinned to one platform keeps searching that one.
 func nextTasteRequest(request discovery.TasteRequest, card discovery.Card) discovery.TasteRequest {
-	if len(card.Tracks) == 0 {
-		request.Page++
+	noMatch := len(card.Tracks) == 0
+	if card.Taste != nil {
+		noMatch = !card.Taste.Retry && (noMatch || card.Taste.Notice != "")
+	}
+	if noMatch {
+		request.AdvancePage()
 	}
 	if !request.AutoPlatform {
 		return request
@@ -211,30 +227,22 @@ func (app *BotApp) startTasteRecommendation(c tb.Context, request discovery.Tast
 		cancel()
 		card := discovery.Card{User: user, Chat: chat, Kind: discovery.TasteCardKind, MessageID: message.ID, Taste: &discovery.TasteCard{Request: request}, Managed: true}
 		if err != nil {
-			utils.WarnWithFormat("[Discovery] 个性化推荐失败 platform=%s 耗时=%s: %s", request.Platform, time.Since(started).Round(time.Millisecond), err)
-			card.Taste.Notice = "这次没找到，可以再试一次。"
+			utils.WarnWithFormat("[Discovery] 个性化推荐失败 platform=%s 耗时=%s", request.Platform, time.Since(started).Round(time.Millisecond))
+			card.Taste.Notice = discovery.TasteFailureNotice(err)
+			card.Taste.Retry = true
 		} else if result.Track != nil {
 			card.Tracks = []discovery.Track{*result.Track}
-			card.Taste.Reason, card.Taste.Notice = result.Reason, result.Notice
+			card.Taste.Reason = result.Reason
+			if result.Track.Platform != request.Platform {
+				card.Taste.Request.Platform, card.Taste.Request.Page = result.Track.Platform, 0
+			}
 			card.Taste.Request.ExploreFirst = !result.Explore
 		} else {
-			filter := request.Filter.Label()
-			if filter != "" {
-				card.Taste.Notice = "这次没找到标签能支持「" + filter + "」的新歌。"
-			} else {
-				card.Taste.Notice = "这次没找到合适的新歌。"
-			}
-			if result.Notice != "" {
-				card.Taste.Notice += "\n" + result.Notice
-			} else if filter != "" {
-				card.Taste.Notice += "可换个场景或回到「按口味」。"
-			} else if !strings.Contains(card.Taste.Notice, "后台") {
-				card.Taste.Notice += "可以再试一次或换个平台。"
-			}
+			card.Taste.Notice = tasteNoMatchNotice(request, result)
 		}
 		if result.Track != nil {
-			utils.InfoWithFormat("[Discovery] 个性化推荐结束 platform=%s 找到=1 探索=%t 池=%s 耗时=%s",
-				request.Platform, result.Explore, tasteResultSource(result), time.Since(started).Round(time.Millisecond))
+			utils.InfoWithFormat("[Discovery] 个性化推荐结束 platform=%s preferred=%s 找到=1 探索=%t 池=%s 耗时=%s",
+				result.Track.Platform, request.Platform, result.Explore, tasteResultSource(result), time.Since(started).Round(time.Millisecond))
 		} else {
 			utils.InfoWithFormat("[Discovery] 个性化推荐结束 platform=%s 找到=0 耗时=%s", request.Platform, time.Since(started).Round(time.Millisecond))
 		}
@@ -267,18 +275,31 @@ func (app *BotApp) tasteProgressMessage(c tb.Context, previous *discovery.Card) 
 	if previous == nil {
 		return c.Bot().Send(c.Chat(), text)
 	}
-	if err := c.Respond(); err != nil {
-		return nil, err
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	app.rediscoverMu.Lock()
 	defer app.rediscoverMu.Unlock()
 	card, err := app.discovery.Store.Card(ctx, previous.Token, previous.User, previous.Chat)
 	if err != nil || card.Kind != discovery.TasteCardKind || card.View == "closed" || c.Message() == nil {
-		return nil, nil
+		return nil, c.Respond(&tb.CallbackResponse{Text: "这张卡片已过期，请重新发送 /recommend"})
+	}
+	if err := c.Respond(&tb.CallbackResponse{Text: "正在找歌…"}); err != nil {
+		return nil, err
 	}
 	return c.Message(), app.showSongSearchRefresh(ctx, card, c.Message().ID)
+}
+
+func tasteNoMatchNotice(request discovery.TasteRequest, result discovery.TasteResult) string {
+	if result.Notice != "" && result.Notice != "本次按收藏推断口味，未核对已听记录" {
+		return strings.TrimPrefix(result.Notice, "本次按收藏推断口味，未核对已听记录 · ")
+	}
+	if filter := request.Filter.Label(); filter != "" {
+		return "暂时没有符合「" + filter + "」的新歌。可以换个条件再找。"
+	}
+	if request.AutoPlatform {
+		return "网易云和 QQ 音乐暂时都没有合适的新歌。"
+	}
+	return "这个平台暂时没有合适的新歌。"
 }
 
 func tasteResultSource(result discovery.TasteResult) string {

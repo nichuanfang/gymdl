@@ -346,13 +346,17 @@ func (s *Store) exclusions(ctx context.Context, user int64, hidePending bool) (m
 	return exclusions, err
 }
 
+func shownCutoff(now time.Time) int64 {
+	return now.Add(-30 * 24 * time.Hour).Unix()
+}
+
 // exclusionsWithShown returns the same hard exclusions used by recommendations
 // and the last time each identity was shown. Exposure is ordering metadata:
 // unseen tracks go first, then least recently shown tracks.
 func (s *Store) exclusionsWithShown(ctx context.Context, user int64, hidePending, includeShown bool) (map[string]string, map[string]int64, error) {
 	out := map[string]string{}
 	shownAt := map[string]int64{}
-	cutoff := time.Now().Add(-30 * 24 * time.Hour).Unix()
+	cutoff := shownCutoff(time.Now())
 	rows, err := s.db.QueryContext(ctx, `SELECT identity,dismissed,shown FROM discovery_preferences WHERE user_id=?`, user)
 	if err != nil {
 		return nil, nil, err

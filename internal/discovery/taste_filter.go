@@ -21,6 +21,12 @@ type TasteRequest struct {
 	SeedArtist string `json:"seed_artist,omitempty"`
 }
 
+// AdvancePage wraps after a full catalog pass so the card can be used later
+// when the user's history or the available catalog has changed.
+func (r *TasteRequest) AdvancePage() {
+	r.Page = (max(0, r.Page) + 1) % tasteSearchPages
+}
+
 type TasteFilter struct {
 	Scene    string `json:"scene,omitempty"`
 	Genre    string `json:"genre,omitempty"`

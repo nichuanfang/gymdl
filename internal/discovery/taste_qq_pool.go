@@ -138,7 +138,7 @@ func (s *Service) recommendQQTaste(ctx context.Context, user int64, req TasteReq
 			}
 		}
 	}
-	if req.Page > 5 {
+	if req.Page >= tasteSearchPages {
 		return TasteResult{Notice: "再往下也没有更多单曲了。可以换个场景或平台。"}, nil
 	}
 	choices, notices, err := s.searchTasteChoices(ctx, req, profile, []string{"qq"})
@@ -154,7 +154,7 @@ func (s *Service) recommendQQTaste(ctx context.Context, user int64, req TasteReq
 
 // WarmQQTaste schedules a refill after Telegram successfully shows a song.
 func (s *Service) WarmQQTaste(user int64, req TasteRequest, shown Track) {
-	if req.Platform != "qq" || req.Page > 5 || user <= 0 || strings.TrimSpace(req.SeedArtist) != "" {
+	if req.Platform != "qq" || req.Page >= tasteSearchPages || user <= 0 || strings.TrimSpace(req.SeedArtist) != "" {
 		return
 	}
 	pool := &s.qqTastePool

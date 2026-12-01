@@ -52,6 +52,14 @@ func (s *Store) SearchBlocked(ctx context.Context, platform string, now time.Tim
 	return until.Sub(now), true, nil
 }
 
+func (s *Store) tasteSearchRetry(ctx context.Context) (wait time.Duration, limited bool) {
+	var next, backoff int64
+	if err := s.db.QueryRowContext(ctx, `SELECT next_unix, backoff_seconds FROM discovery_search_gate WHERE platform='netease'`).Scan(&next, &backoff); err != nil {
+		return 0, false
+	}
+	return time.Until(time.Unix(next, 0)), backoff > 0
+}
+
 func (s *Store) NoteSearchSuccess(ctx context.Context, platform string, now time.Time, wait time.Duration) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO discovery_search_gate(platform, next_unix, backoff_seconds) VALUES(?,?,0)
 ON CONFLICT(platform) DO UPDATE SET next_unix=excluded.next_unix, backoff_seconds=0`,
@@ -117,7 +125,8 @@ func (s *Store) CountTastePool(ctx context.Context, user int64, platform string)
 }
 
 func (s *Store) SaveTastePool(ctx context.Context, user int64, tracks []Track) error {
-	now := time.Now().Unix()
+	now := time.Now()
+	cutoff := shownCutoff(now)
 	for _, track := range tracks {
 		raw, err := json.Marshal(track)
 		if err != nil {
@@ -126,8 +135,8 @@ func (s *Store) SaveTastePool(ctx context.Context, user int64, tracks []Track) e
 		identity := Identity(track)
 		if _, err = s.db.ExecContext(ctx, `INSERT OR IGNORE INTO discovery_taste_pool(user_id, identity, platform, track_json, created)
 SELECT ?,?,?,?,? WHERE NOT EXISTS (
-SELECT 1 FROM discovery_preferences WHERE user_id=? AND identity=? AND (shown=1 OR dismissed=1))`,
-			user, identity, track.Platform, string(raw), now, user, identity); err != nil {
+SELECT 1 FROM discovery_preferences WHERE user_id=? AND identity=? AND (shown>? OR dismissed=1))`,
+			user, identity, track.Platform, string(raw), now.Unix(), user, identity, cutoff); err != nil {
 			return err
 		}
 	}
@@ -204,7 +213,7 @@ func (s *Store) TasteUserIDs(ctx context.Context) ([]int64, error) {
 	return ids, rows.Err()
 }
 
-func (s *Store) NextTasteArtist(ctx context.Context, user int64, count int) (int, error) {
+func (s *Store) nextTasteSearch(ctx context.Context, user int64, count int) (int, error) {
 	if count <= 0 {
 		return 0, nil
 	}
@@ -217,7 +226,7 @@ func (s *Store) NextTasteArtist(ctx context.Context, user int64, count int) (int
 	if err != nil {
 		return 0, err
 	}
-	current := next % count
+	current := next % (count * tasteSearchPages)
 	if _, err = s.db.ExecContext(ctx, `INSERT INTO discovery_taste_cursor(user_id, next_index) VALUES(?,?)
 ON CONFLICT(user_id) DO UPDATE SET next_index=excluded.next_index`, user, current+1); err != nil {
 		return 0, err
@@ -286,12 +295,14 @@ func (s *Service) refillTaste(ctx context.Context) time.Duration {
 	if len(artists) == 0 {
 		return tastePoolIdle
 	}
-	index, err := s.Store.NextTasteArtist(ctx, user, len(artists))
+	index, err := s.Store.nextTasteSearch(ctx, user, len(artists))
 	if err != nil {
 		return tastePoolIdle
 	}
-	query, cancel := context.WithTimeout(ctx, 8*time.Second)
-	tracks, err := s.searchTaste(query, "netease", artists[index].name, 0)
+	artist := artists[index%len(artists)].name
+	offset := index / len(artists) * tasteSearchPage
+	query, cancel := context.WithTimeout(ctx, 20*time.Second)
+	tracks, err := s.searchTaste(query, "netease", artist, offset)
 	cancel()
 	if err != nil {
 		if tasteSearchRejected(err) {
@@ -302,7 +313,7 @@ func (s *Service) refillTaste(ctx context.Context) time.Duration {
 			utils.WarnWithFormat("[Discovery] 网易云搜索被限流，暂停实时推荐，%s 后再试一位艺人", wait.Round(time.Minute))
 			return wait
 		}
-		utils.WarnWithFormat("[Discovery] 网易云后台补歌失败，10 分钟后再试")
+		utils.WarnWithFormat("[Discovery] 网易云后台补歌失败 timeout=%t，10 分钟后再试", errors.Is(err, context.DeadlineExceeded))
 		_ = s.Store.NoteSearchSuccess(ctx, "netease", time.Now(), tastePoolIdle)
 		return tastePoolIdle
 	}
@@ -317,10 +328,13 @@ func (s *Service) refillTaste(ctx context.Context) time.Duration {
 		cancel()
 	}
 	known := tasteKnownTracks(history, favorites)
-	exclusions, _ := s.Store.exclusions(ctx, user, true)
+	exclusions, err := s.Store.exclusions(ctx, user, true)
+	if err != nil {
+		return tastePoolIdle
+	}
 	kept := make([]Track, 0, len(tracks))
 	for _, track := range tracks {
-		if !verifiedTasteTrack(track, "netease", artists[index].name) || exclusions[Identity(track)] != "" ||
+		if !verifiedTasteTrack(track, "netease", artist) || exclusions[Identity(track)] != "" ||
 			tasteHasSong(track, known[ownershipTitle(track.Title)]) {
 			continue
 		}
@@ -357,90 +371,79 @@ func (s *Service) tasteRefillArtists(ctx context.Context, user int64) []tasteArt
 	return artists
 }
 
-func (s *Service) recommendPooledTaste(ctx context.Context, user int64, req TasteRequest) (TasteResult, error) {
-	if s.Library == nil {
-		return TasteResult{}, fmt.Errorf("暂时无法核对曲库，请稍后重试")
-	}
-	exclusions, err := s.Store.exclusions(ctx, user, true)
-	if err != nil {
-		return TasteResult{}, fmt.Errorf("暂时无法核对入库队列，请稍后重试")
-	}
+func (s *Service) recommendPooledTaste(ctx context.Context, user int64, req TasteRequest, profile tasteProfile) (TasteResult, error) {
 	queued, err := s.Store.ListTastePool(ctx, user, "netease", tastePoolTarget)
 	if err != nil {
 		return TasteResult{}, fmt.Errorf("暂时读不到备好的推荐")
 	}
-	queued = s.hydrateNeteaseCovers(ctx, queued, tastePoolTarget)
-	for _, track := range queued {
-		if exclusions[Identity(track)] != "" || !verifiedTasteTrack(track, "netease", track.Artist) {
-			_ = s.Store.DeleteTasteCandidate(ctx, user, track)
-			continue
-		}
-		owned, err := s.Library.Contains(ctx, track)
-		if err != nil {
-			return TasteResult{}, fmt.Errorf("暂时无法核对曲库，请稍后重试")
-		}
-		if owned {
-			_ = s.Store.DeleteTasteCandidate(ctx, user, track)
-			continue
-		}
-		if s.Pending != nil {
-			pending, err := s.Pending(ctx, track)
-			if err != nil {
-				return TasteResult{}, fmt.Errorf("暂时无法核对入库队列，请稍后重试")
-			}
-			if pending {
-				_ = s.Store.DeleteTasteCandidate(ctx, user, track)
-				continue
-			}
-		}
-		if err = s.Store.DeleteTasteCandidate(ctx, user, track); err != nil {
-			return TasteResult{}, fmt.Errorf("暂时读不到备好的推荐")
-		}
-		notice := ""
-		if req.Filter.Label() != "" {
-			notice = "网易云正在冷却，这首先按备好的口味给你，没有按场景现搜。"
-		}
-		return TasteResult{Track: &track, Reason: "来自你常听或收藏的艺人", Notice: notice, Source: "netease_pool"}, nil
+	index := map[string][]string{}
+	if req.Filter != (TasteFilter{}) {
+		index = s.tasteLocalTags(ctx, profile.known)
 	}
-	if track, ok, notice, err := s.pickDailyTaste(ctx, user, exclusions); err != nil {
+	track, err := s.pickNeteaseTaste(ctx, user, queued, req.Filter, profile, index, true)
+	if err != nil {
 		return TasteResult{}, err
-	} else if ok {
-		return TasteResult{Track: &track, Reason: "来自网易云每日推荐", Notice: notice, Source: "netease_daily"}, nil
-	} else if notice != "" {
-		return TasteResult{Notice: notice}, nil
 	}
-	return TasteResult{Notice: s.pooledTasteNotice(ctx)}, nil
+	if track != nil {
+		return TasteResult{Track: track, Reason: "来自你常听或收藏的艺人", Source: "netease_pool"}, nil
+	}
+	dailyCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	daily, dailyErr := s.dailyTracks(dailyCtx)
+	cancel()
+	if dailyErr == nil {
+		track, err = s.pickNeteaseTaste(ctx, user, daily, req.Filter, profile, index, false)
+		if err != nil {
+			return TasteResult{}, err
+		}
+		if track != nil {
+			return TasteResult{Track: track, Reason: "来自网易云每日推荐", Source: "netease_daily"}, nil
+		}
+	}
+	return TasteResult{Notice: s.pooledTasteNotice(ctx, dailyErr)}, nil
 }
 
-func (s *Service) pickDailyTaste(ctx context.Context, user int64, exclusions map[string]string) (Track, bool, string, error) {
-	tracks, err := s.dailyTracks(ctx)
-	if err != nil {
-		if tasteSearchRejected(err) {
-			return Track{}, false, "网易云每日推荐暂时也受限。艺人池子还在冷却，过一会儿再来。", nil
-		}
-		return Track{}, false, "", nil
-	}
-	tracks = s.hydrateNeteaseCovers(ctx, tracks, 30)
-	favorites, err := s.Store.Favorites(ctx, user)
-	if err != nil {
-		return Track{}, false, "", err
-	}
-	known := tasteKnownTracks(nil, favorites)
+func (s *Service) pickNeteaseTaste(ctx context.Context, user int64, tracks []Track, filter TasteFilter, profile tasteProfile, index map[string][]string, pooled bool) (*Track, error) {
+	candidates := make([]tasteCandidate, 0, len(tracks))
 	for _, track := range tracks {
-		if exclusions[Identity(track)] != "" || !verifiedTasteTrack(track, "netease", track.Artist) ||
-			tasteHasSong(track, known[ownershipTitle(track.Title)]) {
+		eligible := profile.exclusions[Identity(track)] == "" && verifiedTasteTrack(track, "netease", track.Artist) &&
+			!tasteHasSong(track, profile.known[ownershipTitle(track.Title)])
+		if eligible {
+			owned, pending, err := s.checkTasteAvailability(ctx, track)
+			if err != nil {
+				return nil, err
+			}
+			eligible = !owned && !pending
+		}
+		if !eligible {
+			if pooled {
+				_ = s.Store.DeleteTasteCandidate(ctx, user, track)
+			}
 			continue
 		}
-		owned, err := s.Library.Contains(ctx, track)
-		if err != nil {
-			return Track{}, false, "", fmt.Errorf("暂时无法核对曲库，请稍后重试")
+		candidates = append(candidates, tasteCandidate{track: track, usable: true})
+		if filter == (TasteFilter{}) {
+			break
 		}
-		if owned {
-			continue
-		}
-		return track, true, "艺人池子暂时空了，先从今天的每日推荐里拿。", nil
 	}
-	return Track{}, false, "艺人池子和今天的每日推荐都没有新歌了。后台还在慢慢补。", nil
+	if filter != (TasteFilter{}) {
+		s.scoreTaste(ctx, [2][]tasteCandidate{candidates, nil}, filter, nil, index)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	for _, candidate := range candidates {
+		if !candidate.usable {
+			continue
+		}
+		if pooled {
+			if err := s.Store.DeleteTasteCandidate(ctx, user, candidate.track); err != nil {
+				return nil, fmt.Errorf("暂时读不到备好的推荐")
+			}
+		}
+		selected := s.hydrateNeteaseCovers(ctx, []Track{candidate.track}, 1)
+		return &selected[0], nil
+	}
+	return nil, nil
 }
 
 func (s *Service) dailyTracks(ctx context.Context) ([]Track, error) {
@@ -467,14 +470,20 @@ func (s *Service) dailyTracks(ctx context.Context) ([]Track, error) {
 	return tracks, nil
 }
 
-func (s *Service) pooledTasteNotice(ctx context.Context) string {
-	wait, blocked, err := s.Store.SearchBlocked(ctx, "netease", time.Now())
-	if err == nil && blocked {
+func (s *Service) pooledTasteNotice(ctx context.Context, dailyErr error) string {
+	wait, limited := s.Store.tasteSearchRetry(ctx)
+	if limited && wait > 0 {
 		minutes := int((wait + time.Minute - 1) / time.Minute)
 		if minutes < 1 {
 			minutes = 1
 		}
-		return fmt.Sprintf("网易云说操作太频繁。实时连搜已经停了，后台大约 %d 分钟后才会再找一位艺人。", minutes)
+		return fmt.Sprintf("网易云说操作太频繁，后台约 %d 分钟后再补歌。", minutes)
 	}
-	return "新歌由后台一次只找一位艺人，现在还没备好。过一会儿再打开就行。"
+	if tasteSearchRejected(dailyErr) {
+		return "网易云每日推荐暂时受限，后台会继续补歌。"
+	}
+	if dailyErr != nil && s.Taste.Daily != nil {
+		return "网易云每日推荐暂未加载，后台会继续补歌。"
+	}
+	return "网易云暂时没有新的可用推荐，后台会继续补歌。"
 }

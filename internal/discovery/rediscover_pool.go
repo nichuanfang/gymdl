@@ -99,6 +99,11 @@ func (p *rediscoverBuffer) remove(key rediscoverPoolKey, candidate bufferedRedis
 // RediscoverBuffered takes one candidate for a Telegram card. Read-only previews
 // use Rediscover so a Web or AI preview does not drain this buffer.
 func (s *Service) RediscoverBuffered(ctx context.Context, user int64, platform string, limit int) (RediscoverBatch, error) {
+	return s.RediscoverAfter(ctx, user, platform, limit, nil)
+}
+
+// RediscoverAfter also excludes tracks already on the current Telegram card.
+func (s *Service) RediscoverAfter(ctx context.Context, user int64, platform string, limit int, seen []Track) (RediscoverBatch, error) {
 	if err := validateRediscoverRequest(platform, limit); err != nil {
 		return RediscoverBatch{}, err
 	}
@@ -113,6 +118,12 @@ func (s *Service) RediscoverBuffered(ctx context.Context, user int64, platform s
 	hardExclusions, err := s.Store.exclusions(ctx, user, true)
 	if err != nil {
 		return RediscoverBatch{}, err
+	}
+	for _, track := range seen {
+		identity := Identity(track)
+		if exclusions[identity] == "" {
+			exclusions[identity] = ExcludedShown
+		}
 	}
 	state := newRecommendPickWithShown(exclusions, shownAt)
 	for _, candidate := range s.rediscoverPool.snapshot(key) {

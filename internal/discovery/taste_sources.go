@@ -34,7 +34,13 @@ func NewTasteSources(cfg *config.Config, libraryTags func(context.Context) ([]mu
 			if platform == "qq" && (cfg.QQMusicApiConfig == nil || !cfg.QQMusicApiConfig.Enable) {
 				return nil, errors.New("QQ 音乐未启用")
 			}
-			hits, _, err := web.SearchSinglesForAgentPage(ctx, artist, []string{platform}, offset, tasteSearchPage)
+			var hits []web.AgentHit
+			var err error
+			if platform == "netease" {
+				hits, err = web.SearchNeteaseRecommendationSingles(ctx, artist, offset, tasteSearchPage)
+			} else {
+				hits, _, err = web.SearchSinglesForAgentPage(ctx, artist, []string{platform}, offset, tasteSearchPage)
+			}
 			if err != nil {
 				return nil, err
 			}

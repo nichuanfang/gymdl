@@ -121,6 +121,85 @@ func TestEmptyPoolUsesDailyRecommendationOnce(t *testing.T) {
 	}
 }
 
+func TestAutomaticTasteFallsBackAndKeepsFilters(t *testing.T) {
+	store := testStore(t)
+	ctx := t.Context()
+	favorite := testTrack("1", "旧收藏", "歌手甲")
+	if _, _, err := store.Apply(ctx, 7, 7, snapshot("netease-account", favorite), true); err != nil {
+		t.Fatal(err)
+	}
+	daily := tasteTestTrack("netease", "99", "日推歌", "歌手乙")
+	qq := tasteTestTrack("qq", "abc12", "粤语爵士单曲", favorite.Artist)
+	searches := 0
+	svc := &Service{Store: store, Library: stubLibrary{}, SlowNetease: true, Taste: &TasteSources{
+		SearchPage: func(_ context.Context, platform, _ string, offset int) ([]Track, error) {
+			searches++
+			if platform != "qq" || offset != 0 {
+				return nil, errors.New("unexpected platform or page")
+			}
+			return []Track{qq}, nil
+		},
+		Daily: func(context.Context) ([]Track, error) { return []Track{daily}, nil },
+		TrackTags: func(_ context.Context, track Track) ([]string, error) {
+			if track.Platform == "qq" {
+				return []string{"cantonese", "jazz"}, nil
+			}
+			return []string{"mandarin", "pop"}, nil
+		},
+	}}
+	request := TasteRequest{Platform: "netease", Page: 3, Filter: TasteFilter{Language: "粤语", Genre: "爵士"}}
+	pinned, err := svc.RecommendTaste(ctx, 7, request)
+	if err != nil || pinned.Track != nil || searches != 0 {
+		t.Fatalf("pinned recommendation = %+v, err=%v searches=%d", pinned, err, searches)
+	}
+	request.AutoPlatform = true
+	got, err := svc.RecommendTaste(ctx, 7, request)
+	if err != nil || got.Track == nil || got.Track.ID != qq.ID || searches != 1 {
+		t.Fatalf("automatic recommendation = %+v, err=%v searches=%d", got, err, searches)
+	}
+	request.Platform, request.Page, request.Filter = "qq", 1, TasteFilter{}
+	got, err = svc.RecommendTaste(ctx, 7, request)
+	if err != nil || got.Track == nil || got.Track.ID != daily.ID || searches != 2 {
+		t.Fatalf("automatic QQ fallback = %+v, err=%v searches=%d", got, err, searches)
+	}
+}
+
+func TestTasteRefillMovesPastPreviouslyShownFirstPage(t *testing.T) {
+	store := testStore(t)
+	ctx := t.Context()
+	favorite := testTrack("1", "旧收藏", "歌手甲")
+	if _, _, err := store.Apply(ctx, 7, 7, snapshot("netease-account", favorite), true); err != nil {
+		t.Fatal(err)
+	}
+	shown := tasteTestTrack("netease", "2", "上次推荐", favorite.Artist)
+	if err := store.Preference(ctx, 7, shown, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveTastePool(ctx, 7, []Track{shown}); err != nil {
+		t.Fatal(err)
+	}
+	var offsets []int
+	svc := &Service{Store: store, Taste: &TasteSources{SearchPage: func(_ context.Context, platform, artist string, offset int) ([]Track, error) {
+		offsets = append(offsets, offset)
+		if offset == 0 {
+			return []Track{shown}, nil
+		}
+		return []Track{tasteTestTrack(platform, "3", "下一页的新歌", artist)}, nil
+	}}}
+	svc.refillTaste(ctx)
+	if pool, err := store.ListTastePool(ctx, 7, "netease", 30); err != nil || len(pool) != 0 {
+		t.Fatalf("previously shown track entered the pool: %v, %v", pool, err)
+	}
+	if _, err := store.db.Exec(`UPDATE discovery_search_gate SET next_unix=0 WHERE platform='netease'`); err != nil {
+		t.Fatal(err)
+	}
+	svc.refillTaste(ctx)
+	pool, err := store.ListTastePool(ctx, 7, "netease", 30)
+	if err != nil || !slices.Equal(offsets, []int{0, tasteSearchPage}) || len(pool) != 1 || pool[0].ID != "3" {
+		t.Fatalf("refill offsets=%v pool=%v err=%v", offsets, pool, err)
+	}
+}
+
 func TestClickingRecommendNeverBurstsNetease(t *testing.T) {
 	store := testStore(t)
 	ctx := t.Context()

@@ -24,7 +24,10 @@ func (emptyTasteLibrary) Contains(context.Context, discovery.Track) (bool, error
 
 func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 	original := tasteAutoPlatform
-	tasteAutoPlatform = func() string { return "qq" }
+	tasteAutoPlatform = func() string {
+		tasteAutoPlatform = func() string { return "qq" }
+		return "netease"
+	}
 	t.Cleanup(func() { tasteAutoPlatform = original })
 	ctx := t.Context()
 	store, err := discovery.Open(filepath.Join(t.TempDir(), "taste.db"))
@@ -72,7 +75,7 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 		PlaylistOrganizer: &config.PlaylistOrganizerConfig{WebAppURL: "https://webapp.example.com"},
 	},
 		discovery: &discovery.Service{
-			Store: store, Library: emptyTasteLibrary{},
+			Store: store, Library: emptyTasteLibrary{}, SlowNetease: true,
 			History: func(context.Context) ([]discovery.Track, error) {
 				return []discovery.Track{{Title: "听过的歌", Artist: "常听艺人", Plays: 20}}, nil
 			},
@@ -200,7 +203,7 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 	firstMID := previewMID(first)
 	source := "https://y.qq.com/n/ryqq/songDetail/1"
 	if !strings.Contains(first["text"], "QQ 音乐") {
-		t.Fatalf("unspecified platform did not pick QQ: %v", first)
+		t.Fatalf("automatic recommendation did not fall back to QQ: %v", first)
 	}
 	if !strings.Contains(first["text"], `href="`+discoveryListenURL(source)+`"`) {
 		t.Fatalf("first card lost its listen link: %v", first)
@@ -417,6 +420,9 @@ func TestAutoTasteDrawsAgainOnNextButPinnedPlatformStays(t *testing.T) {
 	tasteAutoPlatform = func() string { return "netease" }
 	if got := nextTasteRequest(pinned, discovery.Card{}); got.Platform != "qq" || got.Page != 4 || got.AutoPlatform {
 		t.Fatalf("pinned platform redrew: %+v", got)
+	}
+	if got := nextTasteRequest(pinned, discovery.Card{Taste: &discovery.TasteCard{Retry: true}}); got.Page != pinned.Page {
+		t.Fatalf("retry advanced past the failed page: %+v", got)
 	}
 }
 
