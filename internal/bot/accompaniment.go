@@ -22,9 +22,10 @@ import (
 )
 
 const (
-	accompanimentPrefix       = "伴奏 "
-	accompanimentPageSize     = 15
-	accompanimentSelectionTTL = 15 * time.Minute
+	accompanimentPrefix        = "伴奏 "
+	accompanimentPageSize      = 15
+	accompanimentSelectionTTL  = 15 * time.Minute
+	accompanimentSelectionText = "已选择一首歌曲。请在机器人私聊确认提取。"
 )
 
 var accompanimentEndpoint = tb.InlineButton{Unique: "acc"}
@@ -151,13 +152,16 @@ func (app *BotApp) HandleAccompanimentQuery(c tb.Context) error {
 		markup := &tb.ReplyMarkup{}
 		markup.Inline(markup.Row(markup.Data("在机器人私聊确认", accompanimentEndpoint.Unique, "pick", token)))
 		title := accompanimentTitle(file)
-		resp.Results = append(resp.Results, &tb.ArticleResult{
+		result := &tb.ArticleResult{
 			ResultBase: tb.ResultBase{ID: token, ReplyMarkup: markup,
-				Content: &tb.InputTextMessageContent{Text: "已选择一首歌曲。请在机器人私聊确认提取。"}},
+				Content: &tb.InputTextMessageContent{Text: accompanimentSelectionText}},
 			Title: title, Description: accompanimentDescription(file),
-			ThumbURL:   app.accompanimentCoverURL(file, library.Covers),
-			ThumbWidth: musiccover.LibraryPreviewSize, ThumbHeight: musiccover.LibraryPreviewSize,
-		})
+			ThumbURL: app.accompanimentCoverURL(file, library.Covers),
+		}
+		if result.ThumbURL != "" {
+			result.ThumbWidth, result.ThumbHeight = musiccover.LibraryPreviewSize, musiccover.LibraryPreviewSize
+		}
+		resp.Results = append(resp.Results, result)
 	}
 	if more {
 		resp.NextOffset = strconv.Itoa(offset + accompanimentPageSize)
@@ -171,7 +175,7 @@ func (app *BotApp) accompanimentCoverURL(file web.FileEntry, covers map[string]s
 	}
 	id := covers[libraryCoverPath(file.Path)]
 	base, err := playlistWebAppBaseURL(app.cfg.PlaylistOrganizer.WebAppURL)
-	if err != nil || id == "" {
+	if err != nil || !web.ValidLibraryCoverID(id) {
 		return ""
 	}
 	base.Path = "/api/discovery/music-preview"
@@ -180,6 +184,12 @@ func (app *BotApp) accompanimentCoverURL(file web.FileEntry, covers map[string]s
 	query.Set("id", id)
 	base.RawQuery = query.Encode()
 	return base.String()
+}
+
+func (app *BotApp) isAccompanimentSelectionMessage(message *tb.Message) bool {
+	// Telegram also delivers the user's posted inline article as OnText.
+	return message != nil && message.Via != nil &&
+		app.bot != nil && app.bot.Me != nil && app.bot.Me.ID != 0 && message.Via.ID == app.bot.Me.ID
 }
 
 func accompanimentTitle(file web.FileEntry) string {
@@ -237,8 +247,10 @@ func (app *BotApp) HandleAccompanimentCallback(c tb.Context) error {
 		}
 		delete(state.selections, token)
 		state.mu.Unlock()
-		_ = c.Respond(&tb.CallbackResponse{Text: "请在机器人私聊确认上传"})
-		return app.openAccompanimentConfirmation(c.Bot(), token, selection)
+		if err := app.openAccompanimentConfirmation(c.Bot(), token, selection); err != nil {
+			return c.Respond(&tb.CallbackResponse{Text: "暂时无法发送确认卡片，请再试一次。", ShowAlert: true})
+		}
+		return c.Respond(&tb.CallbackResponse{Text: "请在机器人私聊确认提取"})
 	case "queue", "cancel":
 		if c.Chat() == nil || c.Chat().Type != tb.ChatPrivate || c.Chat().ID != user || c.Message() == nil ||
 			selection.messageID == 0 || c.Message().ID != selection.messageID {
@@ -275,7 +287,7 @@ func (app *BotApp) HandleAccompanimentCallback(c tb.Context) error {
 		return c.Edit("这首歌已在提取队列中。", &tb.ReplyMarkup{})
 	}
 	_ = c.Respond(&tb.CallbackResponse{Text: "已加入提取队列"})
-	err = c.Edit("《"+accompanimentTitle(selection.file)+"》已加入提取队列。完成后会在私聊发送伴奏。", &tb.ReplyMarkup{})
+	err = c.Edit("《"+accompanimentTitle(selection.file)+"》已加入提取队列。完成后会更新此卡片。", &tb.ReplyMarkup{})
 	select {
 	case state.wake <- struct{}{}:
 	default:
@@ -313,13 +325,13 @@ func (app *BotApp) openAccompanimentConfirmation(bot tb.API, token string, selec
 
 func (app *BotApp) sendAccompanimentConfirmation(bot tb.API, selection accompanimentSelection) error {
 	// The selected inline message may be outside the bot chat. Always ask for
-	// upload confirmation, and later deliver the audio, in the selector's DM.
+	// for upload confirmation in the selector's DM.
 	chat := tb.ChatID(selection.user)
 	token := app.newAccompanimentSelection(selection.user, selection.file, false)
 	markup := &tb.ReplyMarkup{}
 	markup.Inline(markup.Row(markup.Data("确认并加入队列", accompanimentEndpoint.Unique, "queue", token),
 		markup.Data("取消", accompanimentEndpoint.Unique, "cancel", token)))
-	text := fmt.Sprintf("提取《%s》的伴奏？\n%s\n\n确认后会上传完整音频到 MVSep，使用免费额度。完成后在本私聊发送 MP3。",
+	text := fmt.Sprintf("提取《%s》的伴奏？\n%s\n\n确认后会上传完整音频到 MVSep，使用免费额度。",
 		accompanimentTitle(selection.file), accompanimentDescription(selection.file))
 	message, err := bot.Send(chat, text, markup)
 	if err == nil && (message == nil || message.ID == 0) {

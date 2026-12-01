@@ -22,6 +22,7 @@ import (
 	"github.com/nichuanfang/gymdl/internal/gin/controller/web"
 	"github.com/nichuanfang/gymdl/processor/music"
 	"github.com/sashabaranov/go-openai"
+	"go.uber.org/zap"
 	tb "gopkg.in/telebot.v4"
 )
 
@@ -52,6 +53,7 @@ func TestAccompanimentInlineSelectionAndQueue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	bot.Me = &tb.User{ID: 1, Username: "example_bot", IsBot: true}
 	root := t.TempDir()
 	for _, song := range []string{"Artist/Album/First.flac", "Other/Different/Second.flac"} {
 		file := filepath.Join(root, song)
@@ -74,11 +76,10 @@ func TestAccompanimentInlineSelectionAndQueue(t *testing.T) {
 			Accompaniment: &config.AccompanimentConfig{Enable: true, APIKey: "test-key"}},
 	}}
 	app.accompaniment.queue = queue
-	bot.Use(app.AuthMiddleware)
-	bot.Handle("/accompaniment", app.AccompanimentCommand)
-	bot.Handle(tb.OnQuery, app.HandleAccompanimentQuery)
-	bot.Handle(tb.OnInlineResult, app.HandleAccompanimentChoice)
-	bot.Handle(&accompanimentEndpoint, app.HandleAccompanimentCallback)
+	oldLogger := logger
+	logger = zap.NewNop()
+	t.Cleanup(func() { logger = oldLogger })
+	app.registerHandlers()
 
 	next := func(method string) map[string]json.RawMessage {
 		t.Helper()
@@ -156,7 +157,12 @@ func TestAccompanimentInlineSelectionAndQueue(t *testing.T) {
 	oldAI := core.GlobalAI
 	t.Cleanup(func() { core.GlobalAI = oldAI })
 	core.GlobalAI = &core.AI{Client: openai.NewClientWithConfig(modelConfig)}
-	app.cfg.AI = &config.AIConfig{Enable: true, Model: "test-model"}
+	app.cfg.AI = &config.AIConfig{Enable: true, DefaultMode: true, Model: "test-model"}
+	app.aiStore, err = aichat.OpenStore(filepath.Join(t.TempDir(), "ai.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.aiStore.Close()
 	app.aiSkills = aichat.NewSkillRegistry([]string{"../../skills"}, []string{"music-recommendation"})
 	bot.ProcessUpdate(tb.Update{Message: &tb.Message{ID: 3, Sender: user, Chat: chat, Text: "/accompaniment 想找小时候听过的那一首"}})
 	next("sendMessage")
@@ -170,8 +176,12 @@ func TestAccompanimentInlineSelectionAndQueue(t *testing.T) {
 		t.Fatalf("search auto-enqueued a song: %v", err)
 	}
 	var results []struct {
-		ID, Title   string
-		ThumbURL    string         `json:"thumbnail_url"`
+		ID, Title  string
+		ThumbURL   string `json:"thumbnail_url"`
+		ThumbWidth int    `json:"thumbnail_width"`
+		Content    struct {
+			Text string `json:"message_text"`
+		} `json:"input_message_content"`
 		ReplyMarkup tb.ReplyMarkup `json:"reply_markup"`
 	}
 	if err := json.Unmarshal(query(user, "private", "伴奏 First Album"), &results); err != nil {
@@ -180,7 +190,7 @@ func TestAccompanimentInlineSelectionAndQueue(t *testing.T) {
 	if len(results) != 1 || results[0].Title != "First" {
 		t.Fatalf("filtered results: %+v", results)
 	}
-	if results[0].ThumbURL != "" {
+	if results[0].ThumbURL != "" || results[0].ThumbWidth != 0 {
 		t.Fatalf("a missing Navidrome path should leave the thumbnail empty: %q", results[0].ThumbURL)
 	}
 	app.accompaniment.mu.Lock()
@@ -191,12 +201,30 @@ func TestAccompanimentInlineSelectionAndQueue(t *testing.T) {
 	if err := json.Unmarshal(query(user, "private", "伴奏 First Album"), &results); err != nil {
 		t.Fatal(err)
 	}
-	if len(results) != 1 || results[0].ThumbURL != "https://webapp.example.com/api/discovery/music-preview?id=song-1&image=library" {
+	if len(results) != 1 || results[0].ThumbURL != "https://webapp.example.com/api/discovery/music-preview?id=song-1&image=library" || results[0].ThumbWidth != 300 {
 		t.Fatalf("resolved thumbnail: %+v", results)
 	}
+	posted := tb.Update{Message: &tb.Message{ID: 4, Sender: user, Chat: chat, Via: bot.Me, Text: results[0].Content.Text}}
+	bot.ProcessUpdate(posted)
+	if len(requests) != 0 || modelCalls != 1 {
+		t.Fatal("posted inline result entered the text conversation")
+	}
+	pick := results[0].ReplyMarkup.InlineKeyboard[0][0].Data
+	if !strings.HasPrefix(pick, "\facc|pick|") || len(pick) > 64 {
+		t.Fatal("inline callback was not encoded for Telebot")
+	}
+	retryPick := func() {
+		bot.ProcessUpdate(tb.Update{Callback: &tb.Callback{
+			ID: "inline-pick", Sender: user, Data: pick, MessageID: "inline",
+		}})
+	}
+	// Telegram can deliver either the chosen-result update or the button first.
+	// Exercise the actual inline callback bytes without relying on inline feedback.
+	retryPick()
+	confirmation := next("sendMessage")
+	next("answerCallbackQuery")
 	choice := tb.Update{InlineResult: &tb.InlineResult{ResultID: results[0].ID, Sender: user, MessageID: "inline"}}
 	bot.ProcessUpdate(choice)
-	confirmation := next("sendMessage")
 	if !bytes.Contains(confirmation["text"], []byte("上传完整音频到 MVSep")) {
 		t.Fatalf("missing upload disclosure: %s", confirmation["text"])
 	}
@@ -238,7 +266,7 @@ func TestAccompanimentInlineSelectionAndQueue(t *testing.T) {
 	}
 }
 
-func TestAccompanimentResumesPollingWithoutResubmittingAndDeliversAudio(t *testing.T) {
+func TestAccompanimentResumesPollingAndUpdatesOnlyTheOriginalCard(t *testing.T) {
 	t.Chdir(t.TempDir())
 	ctx := t.Context()
 	dbPath := filepath.Join(t.TempDir(), "queue.sqlite")
@@ -276,30 +304,19 @@ func TestAccompanimentResumesPollingWithoutResubmittingAndDeliversAudio(t *testi
 	if err != nil || mode != 2 || job.hash != "remote-hash" || job.state != "polling" {
 		t.Fatalf("reopened queue: %+v, mode=%d, %v", job, mode, err)
 	}
-	sent := make(chan string, 2)
+	var methods []string
 	var actionCard map[string]string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/sendAudio") {
-			if err := r.ParseMultipartForm(1 << 20); err != nil {
-				t.Error(err)
-				w.WriteHeader(http.StatusBadRequest)
-				return
-			}
-			f, _, err := r.FormFile("audio")
-			if err != nil {
-				t.Error(err)
-				w.WriteHeader(http.StatusBadRequest)
-				return
-			}
-			defer f.Close()
-			body, _ := io.ReadAll(f)
-			sent <- r.FormValue("chat_id") + ":" + string(body)
-		} else if strings.HasSuffix(r.URL.Path, "/sendMessage") {
+		method := filepath.Base(r.URL.Path)
+		methods = append(methods, method)
+		if method == "editMessageText" {
 			var payload map[string]string
 			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 				t.Error(err)
 			}
-			actionCard = payload
+			if strings.Contains(payload["text"], "已提取") {
+				actionCard = payload
+			}
 		}
 		fmt.Fprint(w, `{"ok":true,"result":{"message_id":43,"chat":{"id":10,"type":"private"}}}`)
 	}))
@@ -309,23 +326,19 @@ func TestAccompanimentResumesPollingWithoutResubmittingAndDeliversAudio(t *testi
 		t.Fatal(err)
 	}
 	app := &BotApp{bot: bot, cfg: &config.Config{
-		Tidy:     &config.TidyConfig{Mode: 1, DistDir: t.TempDir()},
+		Tidy:     &config.TidyConfig{Mode: 2},
 		Telegram: &config.TelegramConfig{Accompaniment: &config.AccompanimentConfig{Enable: true, APIKey: "test-key"}},
 	}}
 	app.accompaniment.queue = queue
 	client := &mockAccompaniment{t: t}
-	if err := app.extractQueuedAccompaniment(ctx, &job, mode, client); err != nil {
+	if err := app.processAccompanimentJob(ctx, job, mode, client); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case got := <-sent:
-		if got != "10:instrumental" {
-			t.Fatalf("audio = %q", got)
-		}
-	default:
-		t.Fatal("no audio notification")
+	if got := strings.Join(methods, ","); got != "editMessageText,editMessageText" {
+		t.Fatalf("Telegram API methods = %s", got)
 	}
-	if actionCard == nil || !strings.Contains(actionCard["reply_markup"], "入库伴奏") ||
+	if actionCard == nil || actionCard["chat_id"] != "10" || actionCard["message_id"] != "40" ||
+		!strings.Contains(actionCard["reply_markup"], "入库伴奏") ||
 		!strings.Contains(actionCard["reply_markup"], "播放") || !strings.Contains(actionCard["reply_markup"], "选择歌单") {
 		t.Fatalf("accompaniment action card = %#v", actionCard)
 	}
@@ -341,21 +354,13 @@ func TestAccompanimentResumesPollingWithoutResubmittingAndDeliversAudio(t *testi
 	if !ok {
 		t.Fatalf("accompaniment action %q was not retained", token)
 	}
-	if _, err := os.Stat(action.localPath); err != nil || !strings.HasPrefix(filepath.Clean(action.localPath),
-		filepath.Clean(accompanimentTempRoot)+string(os.PathSeparator)) {
+	if body, err := os.ReadFile(action.localPath); err != nil || string(body) != "instrumental" || action.storage != "LOCAL" ||
+		!sameMusicActionMessage(action.origin, &tb.Message{ID: 40, Chat: &tb.Chat{ID: 10}}) ||
+		!strings.HasPrefix(filepath.Clean(action.localPath),
+			filepath.Clean(accompanimentTempRoot)+string(os.PathSeparator)) {
 		t.Fatalf("accompaniment staging file = %q, err=%v", action.localPath, err)
 	}
 	t.Cleanup(func() { removeAccompanimentTempFile(action) })
-	job, _, err = queue.next(ctx)
-	if err != nil || job.state != "delivering" {
-		t.Fatalf("pre-delivery state was not persisted: %+v, %v", job, err)
-	}
-	if err := app.processAccompanimentJob(ctx, job, mode); err != nil {
-		t.Fatal(err)
-	}
-	if len(sent) != 0 {
-		t.Fatal("recovered an uncertain delivery by sending the audio a second time")
-	}
 	if _, _, err := queue.next(ctx); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("finished job still in queue: %v", err)
 	}

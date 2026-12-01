@@ -13,7 +13,6 @@ import (
 	"github.com/nichuanfang/gymdl/internal/gin/controller/web"
 	"github.com/nichuanfang/gymdl/internal/mvsep"
 	"github.com/nichuanfang/gymdl/internal/storage"
-	"github.com/nichuanfang/gymdl/processor"
 	"github.com/nichuanfang/gymdl/processor/music"
 	"github.com/nichuanfang/gymdl/utils"
 	tb "gopkg.in/telebot.v4"
@@ -155,6 +154,7 @@ func (app *BotApp) startAccompanimentWorker() {
 	}()
 	go func() {
 		defer close(state.done)
+		client := mvsep.New(app.cfg.Telegram.Accompaniment.APIKey)
 		ticker := time.NewTicker(15 * time.Second)
 		defer ticker.Stop()
 		for ctx.Err() == nil {
@@ -162,7 +162,7 @@ func (app *BotApp) startAccompanimentWorker() {
 			job, mode, err := state.queue.next(ctx)
 			state.queueMu.Unlock()
 			if err == nil {
-				if err := app.processAccompanimentJob(ctx, job, mode); err == nil {
+				if err := app.processAccompanimentJob(ctx, job, mode, client); err == nil {
 					continue
 				}
 				if ctx.Err() == nil {
@@ -194,17 +194,19 @@ func (app *BotApp) stopAccompaniment() {
 }
 
 var errAccompanimentDeliveryUncertain = errors.New("accompaniment delivery status unknown")
+var errAccompanimentCardUpdate = errors.New("accompaniment completion card update failed")
 
-func (app *BotApp) processAccompanimentJob(ctx context.Context, job accompanimentJob, mode int) error {
+func (app *BotApp) processAccompanimentJob(ctx context.Context, job accompanimentJob, mode int, client accompanimentService) error {
 	queue := app.accompaniment.queue
 	var result error
 	switch job.state {
 	case "submitting":
 		result = mvsep.ErrSubmit
 	case "delivering":
+		// A legacy job may have already sent an audio message.
 		result = errAccompanimentDeliveryUncertain
 	case "queued", "polling":
-		result = app.runAccompanimentJob(ctx, &job, mode)
+		result = app.extractQueuedAccompaniment(ctx, &job, mode, client)
 	default:
 		result = mvsep.ErrResult
 	}
@@ -215,13 +217,16 @@ func (app *BotApp) processAccompanimentJob(ctx context.Context, job accompanimen
 	if errors.As(result, &persistFailure) {
 		return result
 	}
-	// A completed or ambiguous job must never send audio or upload twice.
+	// A completed or ambiguous job must never submit the source twice.
 	if err := queue.change(ctx, job, "finished"); err != nil {
 		return err
 	}
-	text := accompanimentStatus(result, accompanimentTitle(job.file))
+	if result == nil {
+		return nil
+	}
+	text := accompanimentStatus(result)
 	message := &tb.Message{ID: job.message, Chat: &tb.Chat{ID: job.user}}
-	if _, err := app.bot.Edit(message, text, &tb.ReplyMarkup{}); err != nil && ctx.Err() == nil && result != nil {
+	if _, err := app.bot.Edit(message, text, &tb.ReplyMarkup{}); err != nil && ctx.Err() == nil {
 		_, _ = app.bot.Send(tb.ChatID(job.user), text)
 	}
 	return nil
@@ -233,10 +238,6 @@ type accompanimentService interface {
 	Submit(context.Context, string) (string, error)
 	Result(context.Context, string) (string, error)
 	Download(context.Context, string, io.Writer) error
-}
-
-func (app *BotApp) runAccompanimentJob(ctx context.Context, job *accompanimentJob, mode int) error {
-	return app.extractQueuedAccompaniment(ctx, job, mode, mvsep.New(app.cfg.Telegram.Accompaniment.APIKey))
 }
 
 func (app *BotApp) extractQueuedAccompaniment(ctx context.Context, job *accompanimentJob, mode int, client accompanimentService) error {
@@ -295,7 +296,7 @@ func (app *BotApp) extractQueuedAccompaniment(ctx context.Context, job *accompan
 		}
 	}
 	message := &tb.Message{ID: job.message, Chat: &tb.Chat{ID: job.user}}
-	_, _ = app.bot.Edit(message, "《"+accompanimentTitle(job.file)+"》正在等待 MVSep 分离。完成后会在私聊发送伴奏。", &tb.ReplyMarkup{})
+	_, _ = app.bot.Edit(message, "《"+accompanimentTitle(job.file)+"》正在等待 MVSep 分离。完成后会更新此卡片。", &tb.ReplyMarkup{})
 	result, err := waitAccompaniment(workCtx, client, job.hash)
 	if err != nil {
 		return err
@@ -313,32 +314,14 @@ func (app *BotApp) extractQueuedAccompaniment(ctx context.Context, job *accompan
 	if err := workCtx.Err(); err != nil {
 		return err
 	}
-	if err := queue.change(ctx, *job, "delivering"); err != nil {
-		return &accompanimentStateError{err}
-	}
-	audioFile, err := os.Open(output)
-	if err != nil {
-		return mvsep.ErrResult
-	}
-	defer audioFile.Close()
-	// Close the reader on shutdown so an in-flight Telegram upload can stop.
-	stop := context.AfterFunc(workCtx, func() { _ = audioFile.Close() })
-	defer stop()
-	audio := &tb.Audio{File: tb.FromReader(audioFile), FileName: "accompaniment.mp3",
-		Title: accompanimentTitle(job.file) + "（伴奏）", Performer: job.file.Artist}
-	_, err = app.bot.Send(tb.ChatID(job.user), audio)
-	if err != nil {
-		return errAccompanimentDeliveryUncertain
+	if err := app.updateAccompanimentReady(*job, message, output); err != nil {
+		return err
 	}
 	keepOutput = true
-	app.notifyAccompanimentReady(*job, output)
 	return nil
 }
 
-func (app *BotApp) notifyAccompanimentReady(job accompanimentJob, localPath string) {
-	if app.cfg == nil || app.cfg.Tidy == nil || app.cfg.Telegram == nil || app.bot == nil {
-		return
-	}
+func (app *BotApp) updateAccompanimentReady(job accompanimentJob, message *tb.Message, localPath string) error {
 	song := &music.SongInfo{
 		SongName:    accompanimentTitle(job.file) + "（伴奏）",
 		SongArtists: job.file.Artist,
@@ -347,26 +330,23 @@ func (app *BotApp) notifyAccompanimentReady(job accompanimentJob, localPath stri
 		MusicSize:   accompanimentFileSize(localPath),
 		SourceURL:   job.file.Path,
 		MusicPath:   localPath,
-		Tidy:        processor.DetermineTidyType(app.cfg),
+		Tidy:        "LOCAL", // The extracted file is staged locally in both library modes.
 	}
 	token, markup := app.accompanimentActionMarkup(song, job.file.Path)
 	if token == "" || markup == nil {
-		return
+		return mvsep.ErrResult
 	}
 	text := "🎼 <b>" + utils.EscapeHTML(utils.TruncateString(accompanimentTitle(job.file), 80)) +
-		"（伴奏）已提取</b>\n\n🎵 可直接播放上方音频，也可以删除临时文件或入库到曲库。"
-	message, err := app.bot.Send(tb.ChatID(job.user), text, tb.ModeHTML, markup)
-	if err != nil {
-		utils.WarnWithFormat("[Telegram] 伴奏操作卡发送失败")
-		return
-	}
-	action, _ := app.getMusicAction(token)
-	action.userID, action.chatID = job.user, job.user
-	action.origin = message
-	action.markup = cloneMusicActionMarkup(markup)
-	action.localPath = localPath
-	app.storeMusicAction(token, action)
+		"（伴奏）已提取</b>\n\n可点「播放」试听，或将伴奏入库。"
 	app.setMusicActionMessages([]string{token}, message, markup, job.user, job.user)
+	if _, err := app.bot.Edit(message, text, tb.ModeHTML, markup); err != nil {
+		app.musicActionMu.Lock()
+		delete(app.musicActions, token)
+		app.musicActionMu.Unlock()
+		utils.WarnWithFormat("[Telegram] Could not update the accompaniment completion card")
+		return errAccompanimentCardUpdate
+	}
+	return nil
 }
 
 func accompanimentFileSize(path string) int64 {
@@ -396,10 +376,10 @@ func waitAccompaniment(ctx context.Context, client accompanimentService, hash st
 	}
 }
 
-func accompanimentStatus(err error, title string) string {
+func accompanimentStatus(err error) string {
 	switch {
-	case err == nil:
-		return "《" + title + "》的伴奏已发送。"
+	case errors.Is(err, errAccompanimentCardUpdate):
+		return "伴奏已提取，但无法更新操作卡片。你可以到 MVSep 查看结果。"
 	case errors.Is(err, mvsep.ErrPremium):
 		return "MVSep 账户允许使用付费积分。请关闭积分消费，再重新提交。"
 	case errors.Is(err, mvsep.ErrAccount):

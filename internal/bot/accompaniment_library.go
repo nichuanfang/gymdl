@@ -167,18 +167,28 @@ func (app *BotApp) loadAccompanimentLibrary(ctx context.Context, previous *accom
 }
 
 func matchAccompanimentCovers(files []web.FileEntry, songs []discovery.NavidromeAudio) map[string]string {
+	type fileVersion struct {
+		size int64
+		ext  string
+	}
 	exact := make(map[string]string, len(songs))
 	suffix := make(map[string]string, len(songs))
+	byVersion := make(map[fileVersion]discovery.NavidromeAudio, len(songs))
 	for _, song := range songs {
+		version := fileVersion{song.Size, coverFileExtension(song.Suffix, song.Path)}
+		if version.size > 0 && version.ext != "" {
+			if _, duplicate := byVersion[version]; duplicate {
+				byVersion[version] = discovery.NavidromeAudio{}
+			} else {
+				byVersion[version] = song
+			}
+		}
 		key := libraryCoverPath(song.Path)
 		if key == "" {
 			continue
 		}
-		id := song.CoverArt
-		if !web.ValidLibraryCoverID(id) {
-			id = song.ID
-		}
-		if !web.ValidLibraryCoverID(id) {
+		id := navidromeAccompanimentCoverID(song)
+		if id == "" {
 			continue
 		}
 		recordAccompanimentCover(exact, key, id)
@@ -189,18 +199,56 @@ func matchAccompanimentCovers(files []web.FileEntry, songs []discovery.Navidrome
 			}
 		}
 	}
+	fileVersions := make(map[fileVersion]int, len(files))
+	for _, file := range files {
+		fileVersions[fileVersion{file.Size, coverFileExtension(file.Ext, file.Path)}]++
+	}
 	resolved := make(map[string]string, len(files))
 	for _, file := range files {
 		key := libraryCoverPath(file.Path)
 		id, found := exact[key]
 		if !found {
-			id = suffix[key]
+			id, found = suffix[key]
+		}
+		// WebDAV and Navidrome can expose different names for the same
+		// file. Require a unique byte size and format on both sides, plus
+		// matching track metadata before using that file's cover.
+		if !found {
+			version := fileVersion{file.Size, coverFileExtension(file.Ext, file.Path)}
+			if song, ok := byVersion[version]; ok && fileVersions[version] == 1 && sameAccompanimentCoverMetadata(file, song) {
+				id = navidromeAccompanimentCoverID(song)
+			}
 		}
 		if id != "" {
 			resolved[key] = id
 		}
 	}
 	return resolved
+}
+
+func navidromeAccompanimentCoverID(song discovery.NavidromeAudio) string {
+	if web.ValidLibraryCoverID(song.CoverArt) {
+		return song.CoverArt
+	}
+	if web.ValidLibraryCoverID(song.ID) {
+		return song.ID
+	}
+	return ""
+}
+
+func coverFileExtension(ext, filename string) string {
+	if ext == "" {
+		ext = path.Ext(libraryCoverPath(filename))
+	}
+	return strings.ToLower(strings.TrimPrefix(ext, "."))
+}
+
+func sameAccompanimentCoverMetadata(file web.FileEntry, song discovery.NavidromeAudio) bool {
+	title, artist := accompanimentFileIdentity(file)
+	album := discovery.Normalize(song.Album)
+	return discovery.ArtistCreditsOverlap(artist, song.Artist) &&
+		((album != "" && album == discovery.Normalize(file.Album)) ||
+			(song.Title != "" && discovery.Normalize(song.Title) == discovery.Normalize(title)))
 }
 
 func recordAccompanimentCover(covers map[string]string, key, id string) {

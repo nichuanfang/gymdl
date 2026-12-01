@@ -86,3 +86,23 @@ func TestAccompanimentCoverPathsPreferExactAndRejectAmbiguousSuffixes(t *testing
 		t.Fatalf("cover mapping = %v", got)
 	}
 }
+
+func TestAccompanimentCoverMatchesRenamedFileWithVerifiedMetadata(t *testing.T) {
+	files := []web.FileEntry{
+		{Path: "disk/Artist/Album/Artist - First.flac", Name: "Artist - First.flac", Artist: "Artist", Album: "Album", Size: 100},
+		{Path: "disk/Other/Album/Other - Second.flac", Name: "Other - Second.flac", Artist: "Other", Album: "Album", Size: 200},
+		{Path: "disk/Artist/Album/Third.mp3", Name: "Third.mp3", Artist: "Artist", Album: "Album", Size: 300},
+		{Path: "disk/Artist/Album/Fourth.flac", Name: "Fourth.flac", Artist: "Artist", Album: "Album", Size: 400},
+	}
+	songs := []discovery.NavidromeAudio{
+		{Path: "Artist/Album/01 - First.flac", CoverArt: "mf-first", Artist: "Artist", Album: "Album", Title: "First", Size: 100},
+		{Path: "Artist/Album/02 - Second.flac", CoverArt: "mf-second", Artist: "Artist", Album: "Album", Title: "Second", Size: 200},
+		{Path: "Artist/Album/03 - Third.flac", CoverArt: "mf-third", Artist: "Artist", Album: "Album", Title: "Third", Size: 300},
+		{Path: "Artist/Album/04 - Fourth.flac", CoverArt: "mf-fourth", Artist: "Artist", Album: "Album", Title: "Fourth", Size: 400},
+		{Path: "Artist/Album/05 - Fifth.flac", CoverArt: "mf-fifth", Artist: "Artist", Album: "Album", Title: "Fifth", Size: 400},
+	}
+	got := matchAccompanimentCovers(files, songs)
+	if len(got) != 1 || got[files[0].Path] != "mf-first" {
+		t.Fatalf("cover mapping = %v", got)
+	}
+}
