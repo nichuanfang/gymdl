@@ -49,6 +49,13 @@ func TestParsePlaylistSuggestionsRequiresConfiguredExactNames(t *testing.T) {
 			t.Errorf("invalid suggestion %q accepted: %#v", invalid, got)
 		}
 	}
+	ambiguous := []config.PlaylistInfo{{Name: "摇滚"}, {Name: "摇滚乐"}}
+	if got, ok := parsePlaylistSuggestions(`["摇滚乐 - 独立摇滚"]`, ambiguous); ok {
+		t.Fatalf("ambiguous suffix matched more than one playlist: %#v", got)
+	}
+	if got, ok := parsePlaylistSuggestions(`["Hiphop"]`, []config.PlaylistInfo{{Name: "Chillhop&HipHop(Inst)"}, {Name: "Hiphop"}}); !ok || len(got) != 1 || got[0] != "Hiphop" {
+		t.Fatalf("exact short name should win over a longer normalized name: %#v", got)
+	}
 }
 
 func TestCreateAIPlaylistReusesMarkerAndRejectsDuplicateNames(t *testing.T) {
@@ -136,6 +143,7 @@ func TestParsePlaylistSuggestionsAcceptsCommonModelFormatting(t *testing.T) {
 		{name: "configured name ending in punctuation", output: "Chillhop&HipHop(Inst)", want: []string{"Chillhop&HipHop(Inst)"}},
 		{name: "punctuated name with another suggestion", output: "Chillhop&HipHop(Inst),Hiphop", want: []string{"Chillhop&HipHop(Inst)", "Hiphop"}},
 		{name: "json array preserves punctuation in configured names", output: `["Chillhop&HipHop(Inst)","Hiphop"]`, want: []string{"Chillhop&HipHop(Inst)", "Hiphop"}},
+		{name: "json item with explanation", output: `["华语 - 中文演唱","女声（推荐）"]`, want: []string{"华语", "女声"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			got, ok := parsePlaylistSuggestions(test.output, options)
@@ -170,20 +178,13 @@ func TestPlaylistAssignmentAIAvailabilityRequiresEnabledClient(t *testing.T) {
 	oldGlobalAI := core.GlobalAI
 	t.Cleanup(func() { core.GlobalAI = oldGlobalAI })
 	core.GlobalAI = nil
-	searchTool := aichat.Tool{
-		Name: "mcp_webtool_websearch",
-		Parameters: map[string]any{"properties": map[string]any{
-			"query": map[string]any{"type": "string"},
-		}},
-		Run: func(context.Context, map[string]any) (string, error) { return "search results", nil },
-	}
-	app := &BotApp{cfg: &config.Config{AI: &config.AIConfig{Enable: true}}, aiMCPTools: []aichat.Tool{searchTool}}
+	app := &BotApp{cfg: &config.Config{AI: &config.AIConfig{Enable: true}}}
 	if app.playlistAssignmentAIAvailable() {
 		t.Fatal("AI should be unavailable without the initialized client")
 	}
 	core.GlobalAI = &core.AI{}
 	if app.playlistAssignmentAIAvailable() != true {
-		t.Fatal("AI should be available when enabled and initialized")
+		t.Fatal("AI should be available when enabled and initialized even without WebSearch")
 	}
 	app.cfg.AI.Enable = false
 	if app.playlistAssignmentAIAvailable() {
@@ -280,13 +281,16 @@ func TestPlaylistAssignmentAISuggestionsCallsConfiguredModel(t *testing.T) {
 	app.aiMCPTools[0].Run = func(context.Context, map[string]any) (string, error) {
 		return "", errors.New("WebSearch unavailable")
 	}
-	_, unavailable = app.playlistAssignmentAISuggestions(context.Background(), song, assignment)
-	if !unavailable || calls != 2 {
-		t.Fatalf("classification without WebSearch evidence should fail closed, unavailable=%v AI calls=%d", unavailable, calls)
+	suggestions, unavailable := app.playlistAssignmentAISuggestions(context.Background(), song, assignment)
+	if unavailable || len(suggestions) != 1 || suggestions[0] != "华语" || calls != 3 {
+		t.Fatalf("classification should continue without WebSearch evidence: suggestions=%#v unavailable=%v AI calls=%d", suggestions, unavailable, calls)
+	}
+	if !strings.Contains(prompt, "本次没有联网资料") {
+		t.Fatalf("classifier prompt should explicitly say WebSearch was unavailable: %q", prompt)
 	}
 	app.aiMCPTools[0].Run = webSearch.Run
 	classifierOutput = "未知"
-	suggestions, unavailable := app.playlistAssignmentAISuggestions(context.Background(), song, assignment)
+	suggestions, unavailable = app.playlistAssignmentAISuggestions(context.Background(), song, assignment)
 	if unavailable || len(suggestions) != 0 {
 		t.Fatalf("explicit no-match response = %#v, unavailable=%v", suggestions, unavailable)
 	}
@@ -296,7 +300,7 @@ func TestPlaylistAssignmentAISuggestionsCallsConfiguredModel(t *testing.T) {
 		t.Fatalf("formatted classifier recommendation = %#v, unavailable=%v", suggestions, unavailable)
 	}
 	classifierPrompt := playlistClassifierPrompt(song, assignment.playlists, "evidence")
-	if !strings.Contains(classifierPrompt, "无匹配时返回 []") || !strings.Contains(classifierPrompt, "搜索资料不足时") {
+	if !strings.Contains(classifierPrompt, "必须先从候选歌单中选一个最合适的") || !strings.Contains(classifierPrompt, "搜索资料不是必需条件") {
 		t.Fatal("classifier prompt should request a best-fit recommendation and a clear no-match result")
 	}
 	classifierOutput = "华语, 不在可选列表"
