@@ -21,11 +21,14 @@ func TestCandidateSongCardShowsOneTrack(t *testing.T) {
 		{Token: "c", BatchID: batch, Name: "第三首", Title: "第三首", Artist: "丙", Platform: "qq", URL: "https://y.qq.com/n/ryqq/songDetail/3", Owned: true},
 	}
 	text, markup := candidateSongCard(items, 0, true)
-	if strings.Contains(text, "A &amp; B") || strings.Contains(text, "第三首") || !strings.Contains(text, "1 / 3") {
+	if strings.Contains(text, "A &amp; B") || strings.Contains(text, "第三首") || !strings.Contains(text, "1/3") {
 		t.Fatalf("first song was not alone: %s", text)
 	}
-	if !strings.Contains(text, "🎵 <b>推荐 · 网易云</b>\n──────────────────\n1 / 3\n") || !strings.Contains(text, "歌曲: "+fmt.Sprintf(`<a href="%s">第一首</a>`, discoveryListenURL(items[0].URL))) || !strings.Contains(text, "艺人: 甲\n专辑: 甲的专辑") || !strings.Contains(text, "说明: 适合傍晚听") {
-		t.Fatalf("title was not the listen link: %s", text)
+	if !strings.Contains(text, "🎵 <b>推荐</b> · 1/3\n") || !strings.Contains(text, "<b>"+fmt.Sprintf(`<a href="%s">第一首</a>`, discoveryListenURL(items[0].URL))+"</b>") || !strings.Contains(text, "甲 · 甲的专辑") || !strings.Contains(text, "<i>适合傍晚听</i>") || !strings.Contains(text, "网易云") || !strings.Contains(text, "左右翻看，点下载才入库") {
+		t.Fatalf("card layout: %s", text)
+	}
+	if strings.Contains(text, "歌曲:") || strings.Contains(text, "说明:") || strings.Contains(text, "艺人:") {
+		t.Fatalf("form labels returned: %s", text)
 	}
 	labels := buttonTexts(markup)
 	for _, unwanted := range []string{"试听", "下载前 3 首", "全部下载", "1. 第一首", "上一首"} {
@@ -50,7 +53,7 @@ func TestCandidateSongCardShowsOneTrack(t *testing.T) {
 		}
 	}
 	second, secondMarkup := candidateSongCard(items, 1, true)
-	if !strings.Contains(second, `歌曲: <a href="https://music.youtube.com/watch?v=1&amp;list=1">A &amp; B</a>`) || !strings.Contains(second, "艺人: X &lt;Y&gt;") || strings.Contains(second, "第一首") || strings.Contains(second, "专辑:") {
+	if !strings.Contains(second, `<b><a href="https://music.youtube.com/watch?v=1&amp;list=1">A &amp; B</a></b>`) || !strings.Contains(second, "X &lt;Y&gt;") || strings.Contains(second, "第一首") || strings.Contains(second, "专辑:") {
 		t.Fatalf("second song lost its link: %s", second)
 	}
 	if got := buttonRowTexts(secondMarkup); len(got) < 1 || len(got[0]) != 3 || got[0][0] != "下载" || got[0][1] != "上一首" || got[0][2] != "下一首" {
@@ -69,7 +72,7 @@ func TestCandidateSongCardShowsOneTrack(t *testing.T) {
 func TestCandidateSongCardPutsRefreshBesideTheOnlyDownload(t *testing.T) {
 	item := aichat.Candidate{Token: "only", BatchID: "batch", Name: "Only Time", Title: "Only Time", Artist: "Enya", Platform: "qq", URL: "https://y.qq.com/n/ryqq/songDetail/1", IsVIP: true}
 	text, markup := candidateSongCard([]aichat.Candidate{item}, 0, true)
-	if strings.Contains(text, "1 / 1") || !strings.Contains(text, "歌曲: ") || !strings.Contains(text, "VIP") || strings.Contains(text, "专辑:") || strings.Contains(text, "说明:") {
+	if strings.Contains(text, "1/1") || strings.Contains(text, "歌曲:") || !strings.Contains(text, "VIP") || !strings.Contains(text, "点下载才入库") || strings.Contains(text, "专辑:") || strings.Contains(text, "说明:") {
 		t.Fatalf("single card = %s", text)
 	}
 	if got := buttonRowTexts(markup); len(got) != 1 || len(got[0]) != 2 || got[0][0] != "下载" || got[0][1] != "换一批" {

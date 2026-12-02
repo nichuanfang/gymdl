@@ -27,6 +27,7 @@ func libraryQueryKind(text string) (kind, query string, ok bool) {
 		{accompanimentPrefix, libraryPickAccompaniment},
 		{assignLibraryPrefix, libraryPickAssign},
 		{recommendLibraryPrefix, libraryPickRecommend},
+		{musicTagPrefix, libraryPickTags},
 	}
 	for _, option := range options {
 		bare := strings.TrimSpace(option.prefix)
@@ -45,6 +46,8 @@ func librarySelectionTextKind(text string) string {
 		return libraryPickAssign
 	case recommendLibrarySelectionText:
 		return libraryPickRecommend
+	case musicTagSelectionText:
+		return libraryPickTags
 	default:
 		return ""
 	}
@@ -56,6 +59,8 @@ func librarySelectionNotice(kind string) string {
 		return assignLibrarySelectionText
 	case libraryPickRecommend:
 		return recommendLibrarySelectionText
+	case libraryPickTags:
+		return musicTagSelectionText
 	default:
 		return accompanimentSelectionText
 	}
@@ -67,6 +72,8 @@ func libraryPickStartButton(kind string) *tb.QueryResponseButton {
 		return &tb.QueryResponseButton{Text: "打开整理选歌", Start: "assign_search"}
 	case libraryPickRecommend:
 		return &tb.QueryResponseButton{Text: "打开推荐选歌", Start: "recommend_seed"}
+	case libraryPickTags:
+		return &tb.QueryResponseButton{Text: "打开标签选歌", Start: "music_tags"}
 	default:
 		return &tb.QueryResponseButton{Text: "打开伴奏曲库", Start: "accompaniment"}
 	}

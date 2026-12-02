@@ -28,6 +28,10 @@ func (h HistorySource) Enabled() bool {
 // running four aggregations. Every message used to pay that cost.
 const profileCacheTTL = 5 * time.Minute
 
+// longTermWindowDays is the second listening window. It stays fixed so a
+// configured 30-day view can be compared with a year without a schema change.
+const longTermWindowDays = 365
+
 type cachedProfile struct {
 	profile *Profile
 	expires time.Time
@@ -84,27 +88,13 @@ func (h HistorySource) load(ctx context.Context) (*Profile, error) {
 	if days <= 0 {
 		days = 30
 	}
-	profile, err := h.loadWindow(ctx, days)
-	if err != nil {
-		return nil, err
-	}
-	if profile.Scrobbles == 0 && days < 90 {
-		if wider, wideErr := h.loadWindow(ctx, 90); wideErr == nil {
-			return wider, nil
-		}
-	}
-	return profile, nil
-}
-
-func (h HistorySource) loadWindow(ctx context.Context, days int) (*Profile, error) {
 	db, err := sql.Open("pgx", h.DSN)
 	if err != nil {
 		return nil, fmt.Errorf("open history database: %w", err)
 	}
 	defer db.Close()
-	queryCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	queryCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-
 	if err := db.PingContext(queryCtx); err != nil {
 		return nil, fmt.Errorf("connect history database: %w", err)
 	}
@@ -112,9 +102,32 @@ func (h HistorySource) loadWindow(ctx context.Context, days int) (*Profile, erro
 	if !validTableName(table) {
 		return nil, fmt.Errorf("history table name %q is not allowed", table)
 	}
+	recent, err := h.queryWindow(queryCtx, db, table, days)
+	if err != nil {
+		return nil, err
+	}
+	if recent.Scrobbles == 0 && days < 90 {
+		if wider, wideErr := h.queryWindow(queryCtx, db, table, 90); wideErr == nil && wider.Scrobbles > 0 {
+			recent = wider
+		}
+	}
+	if recent.WindowDays < longTermWindowDays && queryCtx.Err() == nil {
+		long, longErr := h.queryWindow(queryCtx, db, table, longTermWindowDays)
+		if longErr == nil && long.Scrobbles > 0 && long.WindowDays != recent.WindowDays {
+			recent.LongWindowDays = long.WindowDays
+			recent.LongScrobbles = long.Scrobbles
+			recent.LongArtists = long.Artists
+			recent.LongTracks = long.Tracks
+			recent.LongAlbums = long.Albums
+		}
+	}
+	return recent, nil
+}
+
+func (h HistorySource) queryWindow(ctx context.Context, db *sql.DB, table string, days int) (*Profile, error) {
 	profile := &Profile{WindowDays: days}
 	countQuery := fmt.Sprintf(`SELECT count(*) FROM %s WHERE date::timestamptz > now() - ($1 || ' days')::interval`, table)
-	if err := db.QueryRowContext(queryCtx, countQuery, days).Scan(&profile.Scrobbles); err != nil {
+	if err := db.QueryRowContext(ctx, countQuery, days).Scan(&profile.Scrobbles); err != nil {
 		return nil, fmt.Errorf("count history rows: %w", err)
 	}
 	if profile.Scrobbles == 0 {
@@ -122,6 +135,7 @@ func (h HistorySource) loadWindow(ctx context.Context, days int) (*Profile, erro
 	}
 	artistQuery := fmt.Sprintf(`SELECT artist FROM %s WHERE date::timestamptz > now() - ($1 || ' days')::interval
 AND coalesce(artist,'') <> '' GROUP BY artist ORDER BY count(*) DESC, artist LIMIT 15`, table)
+	var err error
 	profile.Artists, err = scanStrings(ctx, db, artistQuery, days)
 	if err != nil {
 		return nil, fmt.Errorf("load top artists: %w", err)

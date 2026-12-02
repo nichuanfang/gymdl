@@ -123,13 +123,13 @@ cd webui && npm run dev
 - `/mode ai`、`/mode normal` 可直接切换。`/clear` 清空上下文并退出未执行的 AI 歌单操作，保留当前模式。
 - AI 模式没有固定工具优先级，由模型按意图选择内置工具、本地技能或 MCP 能力。需要具体歌曲时才回查真实平台，结果里带下载/试听按钮。
 - 已入库歌曲会标 `✅`；候选按钮 30 分钟后失效，重新提问即可。同一轮生成过结果后，早先几条回答的按钮仍然可用，不会因为继续聊天而失效。
-- 推荐多首时按钮下方会出现「下载前 3 首 / 全部下载」，按顺序逐首处理；每首仍然走同一套元数据预检与重复确认，不会绕过查重。
+- 推荐结果是一张歌卡：歌名可试听，左右翻看，点「下载」或「剩下的都下载」才入库。每首仍然走同一套元数据预检与重复确认，不会绕过查重。
 - 处理过程中占位消息会显示当前阶段（检索曲目、查曲库、调用外部服务等）；单轮总时长有上限，超时会明确提示而不是一直转圈。
 - 同一聊天内的消息按顺序处理，快速连发不会出现两条回答互相覆盖；不同聊天互不阻塞。
 
 `ai.default_mode` 控制新聊天默认进入哪种模式。`ai.skills_dirs` 下每个子目录放一个 `SKILL.md` 即成为可调用技能；`ai.mcp_servers` 只有 `allowed_tools` 中列出的工具会暴露给模型。收听画像需要配置只读的 `ai.history_dsn`，不可用时自动跳过。
 
-默认挂载 13 个音乐技能：`music-recommendation`（按场景/情绪推荐并回查真实单曲）、`music-discovery-by-artist`（按艺人/单曲找相似）、`music-library-query`（查是否已入库、曲库内容）、`music-download-failure`（判断失败环节）、`music-download-plan`（批量下载顺序与风险）、`music-playlist-curation`（主题歌单整理）、`music-lyrics-search`（查歌词/按歌词找歌）、`music-metadata-normalize`（标签规范化）、`music-favorite-status`（查看收藏同步和入库队列）、`music-rediscover`（找曲库缺少的听过或收藏歌曲）、`music-playlist-lookup`（查看歌单名称和说明）、`music-ai-playlist`（预览新建或更新 AI 歌单，确认后才写入）、`music-accompaniment`（从曲库选歌提取伴奏，确认后才上传）。`ai.enabled_skills` 为空时不会挂载任何技能；部署、运维类技能不要放进这个白名单。收藏同步、遗珠和歌单说明只读，下载仍要点按钮。
+默认挂载 16 个音乐技能：`music-recommendation`（按场景/情绪推荐并回查真实单曲）、`music-discovery-by-artist`（按艺人/单曲找相似）、`music-library-query`（查是否已入库、曲库内容）、`music-library-analysis`（看曲库规模、艺人和已写入的曲风，不把下载登记当曲库）、`music-taste-profile`（只根据收听画像说近期和长期口味，没有流派就不编）、`music-download-failure`（判断失败环节）、`music-download-plan`（批量下载顺序与风险）、`music-playlist-curation`（主题歌单整理）、`music-lyrics-search`（查歌词/按歌词找歌）、`music-metadata-normalize`（标签规范化）、`music-tag-edit`（按检索依据起草标签差异，不直接改文件）、`music-favorite-status`（查看收藏同步和入库队列）、`music-rediscover`（找曲库缺少的听过或收藏歌曲）、`music-playlist-lookup`（查看歌单名称和说明）、`music-ai-playlist`（预览新建或更新 AI 歌单，确认后才写入）、`music-accompaniment`（从曲库选歌提取伴奏，确认后才上传）。`ai.enabled_skills` 为空时不会挂载任何技能；部署、运维类技能不要放进这个白名单。收藏同步、遗珠和歌单说明只读，下载仍要点按钮。
 
 ### 找回遗珠与 CarPlay 收藏入库
 
@@ -138,7 +138,7 @@ cd webui && npm run dev
 - **`/rediscover` 找回遗珠**：每次从曲库缺少的已听或已收藏歌曲里挑一首。可在「更多设置」切换网易云、QQ 音乐或 YouTube。候选来自 Last.fm 历史和已绑定收藏，优先收藏、反复播放但很久没听的歌。歌名可打开平台试听，再决定入库或设为不再推荐。
 - 遗珠和个性化推荐的「换一首」会在原卡继续找歌。「上一首」「下一首」可回看本次已经找到的歌及其入库状态。入库、待确认、重试和详情在原卡查看和处理。新歌曲卡片上的按钮有效期为 7 天，待办和异常可从 `/favorites` 查看。
 - **`/favorites`**：在授权私聊中绑定网易云、QQ 和 YouTube 收藏。先用 CookieCloud 登录网易云／YouTube，QQ 使用 `/qq_login`；选择来源后先核对账号和完整收藏数量，确认才建立基线。也可使用 `/favorites bind netease`、`/favorites bind qq`、`/favorites bind youtube`。
-- **首次接入不会批量下载已有收藏**。历史收藏通过“预览历史收藏”进入推荐后选择下载；设置 `favorites.enable: true` 并重启后，后台默认每 10 分钟检查新喜欢。手机菜单顺序为 `/ai` → `/mode` → `/clear` → `/assign_playlist` → `/playlist_desc` → `/ai_playlist` → `/rediscover` → `/recommend` → `/favorites` → `/audio_check` → `/accompaniment` → `/empty_trash` → `/status` → `/help`。`/qq_login` 仍可在私聊手动发送，不出现在菜单里。
+- **首次接入不会批量下载已有收藏**。历史收藏通过“预览历史收藏”进入推荐后选择下载；设置 `favorites.enable: true` 并重启后，后台默认每 10 分钟检查新喜欢。手机菜单顺序为 `/ai` → `/mode` → `/clear` → `/assign_playlist` → `/playlist_desc` → `/ai_playlist` → `/rediscover` → `/recommend` → `/favorites` → `/audio_check` → `/music_tags` → `/accompaniment` → `/empty_trash` → `/status` → `/help`。`/qq_login` 仍可在私聊手动发送，不出现在菜单里。
 - CarPlay 中在音乐 App 点“喜欢／收藏”即可触发后续同步，无需分享到 TG；车辆有收藏按钮不代表支持 Siri 语音收藏。YouTube 与 YouTube Music 合并相同视频 ID；普通视频点赞会过滤非音乐内容，身份不明确的歌曲留待确认。
 - 优先原平台下载；跨平台仅接受明确的同歌手、同版本候选。现场、翻唱、混音不自动互换。不确定项可在 `/favorites` 核对原链接后确认或跳过。取消喜欢不删除曲库文件。
 - 某一轮读不到完整收藏时保留原基线，只把原因写入日志，不暂停来源，也不推送告警；下一轮到点会再试。账号变化不会改写基线，需要重新预览绑定。手动暂停的来源保持停止，其未开始的自动任务也保持暂停，不会被自动打开。旧版自动暂停会在下一轮恢复；历史快照仍保留。收藏卡片分开显示“同步异常”和“入库异常”。
@@ -312,11 +312,14 @@ ai:
   enabled_skills: # 允许AI模式使用的技能白名单
     - 'music-recommendation'
     - 'music-library-query'
+    - 'music-library-analysis'
+    - 'music-taste-profile'
     - 'music-download-failure'
     - 'music-playlist-curation'
     - 'music-discovery-by-artist'
     - 'music-lyrics-search'
     - 'music-metadata-normalize'
+    - 'music-tag-edit'
     - 'music-download-plan'
     - 'music-favorite-status'
     - 'music-rediscover'
@@ -373,6 +376,7 @@ n8n_config:
 - **`/empty_trash` 清空回收站**：校验歌曲 ID 和相对文件路径，预检 MusicRAG 删除权限及 Pinecone 连通性，再展示待删数量供用户确认（5 分钟内有效）。确认时会重新读取回收站；若内容变化则停止并要求重新确认。清理顺序为 Pinecone 向量、MusicRAG 状态、歌曲文件。失败会报告阶段和文件进度；各删除操作可幂等重试，重新发送 `/empty_trash` 即可重试未完成的清理。
 - **定时清空回收站**：开启 `additional_config.enable_cron` 并配置 OliveTin、Navidrome 和 Pinecone 后，每 30 分钟检查名为「回收站」的歌单。发现歌曲时复用上述清理流程自动删除。手动清空等待确认或其他歌单维护正在运行时，本轮跳过。
 - **`/audio_check` 曲库体检**：在 Telegram 私聊检查低码率、明显损坏、疑似不完整和重复录音。发现一首就暂停，试听、跳过或处理后从原卡片继续。重复录音通过 Chromaprint 指纹比对，可试听两版、保留两版，或确认将其中一版加入 Navidrome「回收站」歌单。损坏检查忽略轻微的末尾解码误差，疑似不完整需要可靠的同版本时长。检查记录和指纹按文件版本缓存，暂时读不到的文件可以稍后重试。需要 `ffprobe`、`ffmpeg` 和 `fpcalc`，另选音源下载仍需确认。
+- **`/music_tags` 音乐标签**：在授权私聊里直接发送会打开和伴奏提取一样的曲库搜索；也可以写成 `/music_tags 歌名`。一次只打开一首。AI 补全只采用联网检索摘录里能对上的字段，没有依据的标为待确认。确认后才改音频标签，并只更新这一首的 MusicRAG。文件流派和检索曲风分开填写。不改文件名、封面或路径。
 
 ### 流程优化进度
 

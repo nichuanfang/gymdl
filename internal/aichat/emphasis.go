@@ -19,11 +19,14 @@ var boldTokens = []string{
 var codeTokens = []string{
 	"/mode", "/ai", "/clear", "/new",
 	"music-recommendation", "music-discovery-by-artist", "music-library-query",
+	"music-library-analysis", "music-taste-profile",
 	"music-download-failure", "music-download-plan", "music-playlist-curation",
 	"music-lyrics-search", "music-metadata-normalize",
+	"music-tag-edit",
 	"music-favorite-status", "music-rediscover", "music-playlist-lookup",
 	"music-ai-playlist", "music-accompaniment",
 	"search_music", "library_stats", "library_search", "library_lookup", "list_active_downloads", "load_skill",
+	"library_profile",
 	"favorite_status", "rediscover_preview", "playlist_catalog",
 	"draft_ai_playlist", "review_playlist", "prepare_accompaniment", "recommend_library_song",
 }

@@ -211,6 +211,19 @@ func TestEnginePromptAllowsDownloadViaButtons(t *testing.T) {
 	}
 }
 
+func TestEnginePromptSeparatesRecentAndLongTaste(t *testing.T) {
+	engine := &Engine{cfg: &config.AIConfig{}}
+	prompt := engine.systemPrompt(&Profile{
+		WindowDays: 30, Scrobbles: 12, Artists: []string{"最近歌手"},
+		LongWindowDays: 365, LongScrobbles: 400, LongArtists: []string{"长期歌手"},
+	})
+	for _, want := range []string{"最近 30 天，12 次", "长期 365 天，400 次", "最近歌手", "长期歌手", "没有流派", "不超过 30 字", "可以分点"} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("prompt missing %q:\n%s", want, prompt)
+		}
+	}
+}
+
 // TestTurnTimeoutBoundsWholeTurn pins the budget that stops a tool-heavy turn
 // from running for several minutes across sequential 90-second requests.
 func TestTurnTimeoutBoundsWholeTurn(t *testing.T) {

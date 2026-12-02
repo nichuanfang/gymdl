@@ -13,6 +13,13 @@ func TestLibraryQueryKindsStaySeparate(t *testing.T) {
 	if !ok || kind != libraryPickAccompaniment || query != "晴天" {
 		t.Fatalf("accompaniment query = %s %q %v", kind, query, ok)
 	}
+	kind, query, ok = libraryQueryKind("标签 晴天")
+	if !ok || kind != libraryPickTags || query != "晴天" {
+		t.Fatalf("tag query = %s %q %v", kind, query, ok)
+	}
+	if librarySelectionTextKind(musicTagSelectionText) != libraryPickTags {
+		t.Fatal("tag selection text was not recognized")
+	}
 	if _, _, ok := libraryQueryKind("歌曲 晴天"); ok {
 		t.Fatal("song command prefix must not open library search")
 	}

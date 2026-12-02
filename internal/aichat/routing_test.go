@@ -60,3 +60,23 @@ func TestPlaylistPhraseDoesNotAlsoSearchSimilarSongs(t *testing.T) {
 	assertSkills(t, RouteSkills("像这首歌生成歌单", mounted), "music-ai-playlist")
 	assertSkills(t, RouteSkills("像周杰伦", mounted), "music-discovery-by-artist")
 }
+
+func TestSkillMatrixKeepsTasteLibraryAndTagsApart(t *testing.T) {
+	mounted := []string{
+		"music-recommendation",
+		"music-discovery-by-artist",
+		"music-library-query",
+		"music-library-analysis",
+		"music-taste-profile",
+		"music-metadata-normalize",
+		"music-tag-edit",
+	}
+	assertSkills(t, RouteSkills("我喜欢的歌手", mounted), "music-taste-profile")
+	assertSkills(t, RouteSkills("按我的口味推荐", mounted), "music-recommendation", "music-taste-profile")
+	assertSkills(t, RouteSkills("推荐像周杰伦的", mounted), "music-discovery-by-artist", "music-recommendation")
+	assertSkills(t, RouteSkills("曲库分析", mounted), "music-library-analysis")
+	assertSkills(t, RouteSkills("库里都是什么风格", mounted), "music-library-analysis")
+	assertSkills(t, RouteSkills("库里有多少首", mounted), "music-library-query")
+	assertSkills(t, RouteSkills("改一下曲风标签", mounted), "music-tag-edit")
+	assertSkills(t, RouteSkills("改标签时流派怎么填才规范", mounted), "music-metadata-normalize", "music-tag-edit")
+}

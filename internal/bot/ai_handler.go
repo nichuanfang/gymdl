@@ -172,7 +172,7 @@ func (app *BotApp) runAITurnLocked(c tb.Context, text string) error {
 	if err != nil {
 		return c.Send("AI 不可用：" + err.Error())
 	}
-	msg, err := c.Bot().Send(c.Chat(), "🤖 正在理解你的需求…")
+	msg, err := c.Bot().Send(c.Chat(), "🤖 先看你想做什么…")
 	if err != nil {
 		return err
 	}
@@ -244,7 +244,7 @@ func (app *BotApp) runAITurnLocked(c tb.Context, text string) error {
 			}
 		}
 	} else if _, editErr := c.Bot().Edit(msg, reply, tb.ModeHTML, tb.NoPreview); editErr != nil {
-		// Never leave the user staring at "正在理解你的需求…": fall back to a
+		// Never leave the user staring at the placeholder: fall back to a
 		// fresh message and delete the placeholder.
 		utils.WarnWithFormat("[AI] 编辑回复失败，改为新消息发送: %v", editErr)
 		if _, sendErr := c.Bot().Send(c.Chat(), reply, tb.ModeHTML, tb.NoPreview); sendErr != nil {
@@ -301,27 +301,34 @@ func candidateSongCard(items []aichat.Candidate, index int, allowBatch bool) (st
 	}
 	item := items[index]
 	var text strings.Builder
-	heading := "推荐"
-	if platform := strings.TrimSpace(item.Platform); platform != "" {
-		heading += " · " + aichat.PlatformLabel(platform)
-	}
-	fmt.Fprintf(&text, "🎵 <b>%s</b>\n", utils.EscapeHTML(heading))
-	text.WriteString("──────────────────\n")
+	text.WriteString("🎵 <b>推荐</b>")
 	if len(items) > 1 {
-		fmt.Fprintf(&text, "%d / %d\n", index+1, len(items))
+		fmt.Fprintf(&text, " · %d/%d", index+1, len(items))
 	}
+	text.WriteByte('\n')
 	title := item.Name
 	if strings.TrimSpace(item.Title) != "" {
 		title = item.Title
 	}
-	fmt.Fprintf(&text, "歌曲: %s\n", discoveryListenTitle(title, item.URL))
+	fmt.Fprintf(&text, "<b>%s</b>\n", discoveryListenTitle(title, item.URL))
+	var identity []string
 	if artist := strings.TrimSpace(item.Artist); artist != "" {
-		fmt.Fprintf(&text, "艺人: %s\n", utils.EscapeHTML(utils.TruncateString(artist, 32)))
+		identity = append(identity, utils.EscapeHTML(utils.TruncateString(artist, 32)))
 	}
 	if album := strings.TrimSpace(item.Album); album != "" {
-		fmt.Fprintf(&text, "专辑: %s\n", utils.EscapeHTML(utils.TruncateString(album, 32)))
+		identity = append(identity, utils.EscapeHTML(utils.TruncateString(album, 32)))
+	}
+	if len(identity) > 0 {
+		text.WriteString(strings.Join(identity, " · "))
+		text.WriteByte('\n')
 	}
 	var flags []string
+	if platform := strings.TrimSpace(item.Platform); platform != "" {
+		flags = append(flags, aichat.PlatformLabel(platform))
+	}
+	if item.Duration > 0 {
+		flags = append(flags, fmt.Sprintf("%d:%02d", item.Duration/60, item.Duration%60))
+	}
 	if item.IsVIP {
 		flags = append(flags, "VIP")
 	}
@@ -333,7 +340,10 @@ func candidateSongCard(items []aichat.Candidate, index int, allowBatch bool) (st
 		text.WriteByte('\n')
 	}
 	if note := strings.TrimSpace(item.Note); note != "" {
-		fmt.Fprintf(&text, "说明: %s\n", utils.EscapeHTML(note))
+		fmt.Fprintf(&text, "<i>%s</i>\n", utils.EscapeHTML(note))
+	}
+	if hint := candidateCardHint(len(items) > 1, item.Owned); hint != "" {
+		fmt.Fprintf(&text, "<i>%s</i>\n", utils.EscapeHTML(hint))
 	}
 	markup := &tb.ReplyMarkup{}
 	downloadable := 0
@@ -377,6 +387,19 @@ func candidateSongCard(items []aichat.Candidate, index int, allowBatch bool) (st
 		markup.Inline(rows...)
 	}
 	return strings.TrimRight(text.String(), "\n"), markup
+}
+
+func candidateCardHint(multiple, owned bool) string {
+	switch {
+	case multiple && !owned:
+		return "左右翻看，点下载才入库"
+	case multiple:
+		return "左右翻看"
+	case !owned:
+		return "点下载才入库"
+	default:
+		return ""
+	}
 }
 
 func visibleAICandidates(items []aichat.Candidate) []aichat.Candidate {

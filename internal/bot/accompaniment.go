@@ -31,6 +31,7 @@ const (
 	libraryPickAccompaniment = "acc"
 	libraryPickAssign        = "assign"
 	libraryPickRecommend     = "recommend"
+	libraryPickTags          = "tags"
 )
 
 var accompanimentEndpoint = tb.InlineButton{Unique: "acc"}
@@ -243,6 +244,8 @@ func (app *BotApp) finishLibrarySelection(c tb.Context, token, kind string) erro
 		return app.openLibraryAssignment(c, selection.file)
 	case libraryPickRecommend:
 		return app.openLibraryRecommendation(c, selection.file)
+	case libraryPickTags:
+		return app.openMusicTagFromLibrary(c, selection.file)
 	default:
 		_, err := app.enqueueAccompanimentSelection(c.Bot(), token, selection)
 		return err

@@ -189,6 +189,7 @@ func (app *BotApp) aiTools() []aichat.Tool {
 				return fmt.Sprintf(`{"library_ready":true,"tracks":%d,"download_registry_tracks":%d,"note":"tracks 是已预热曲库的音频数量。download_registry_tracks 只是下载登记，不是曲库规模，也不能用来判断主题歌单。"}`, tracks, registry), nil
 			},
 		},
+		app.libraryProfileTool(),
 		{
 			Name:        "library_lookup",
 			Description: "在已预热曲库里按歌名和艺人查有没有这首歌。不要用下载登记或统计代替。查不到只表示曲库文件里没有，不是主题歌单没有候选。",

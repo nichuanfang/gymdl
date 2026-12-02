@@ -24,7 +24,10 @@ import (
 // HandleText 精简版交互逻辑
 func (app *BotApp) HandleText(c tb.Context) error {
 	text := c.Text()
-	if text == accompanimentSelectionText || text == accompanimentLegacyText || text == assignLibrarySelectionText || text == recommendLibrarySelectionText {
+	if handled, err := app.handleMusicTagText(c); handled {
+		return err
+	}
+	if text == accompanimentSelectionText || text == accompanimentLegacyText || text == assignLibrarySelectionText || text == recommendLibrarySelectionText || text == musicTagSelectionText {
 		if handled, err := app.handleLibrarySelectionMessage(c); handled {
 			return err
 		}

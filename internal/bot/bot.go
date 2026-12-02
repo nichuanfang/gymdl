@@ -54,6 +54,8 @@ type BotApp struct {
 	audioCheckDone             chan struct{}
 	audioCheckCancel           context.CancelFunc
 	audioCheckStopping         bool
+	musicTagMu                 sync.Mutex
+	musicTagSessions           map[int64]musicTagSession
 	playlistAssignmentMu       sync.Mutex
 	playlistAssignmentRenderMu sync.Mutex
 	playlistAssignments        map[string]pendingPlaylistAssignment

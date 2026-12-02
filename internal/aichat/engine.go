@@ -142,7 +142,7 @@ func (e *Engine) Respond(ctx context.Context, in TurnInput) (*TurnOutput, error)
 		timeout = 90 * time.Second
 	}
 	rounds := e.effectiveRounds()
-	ReportProgress(ctx, "正在理解你的需求…")
+	ReportProgress(ctx, "先看你想做什么…")
 	toolDefs := e.toolDefinitions()
 	var usedTools []string
 	var final string
@@ -320,41 +320,66 @@ func (e *Engine) systemPrompt(profile *Profile) string {
 	if b.Len() == 0 {
 		b.WriteString("你是 GymDL 的音乐助手，用中文简洁回答。")
 	}
-	b.WriteString("\n\n## 工作方式")
-	b.WriteString("\n1. 先判断意图，再决定动作：找歌/找相似/查曲库/查歌词/排错/整理歌单/纯聊天。不要默认先搜索。")
-	b.WriteString("\n2. 能力彼此平级，没有固定先后顺序。工具用于拿事实，技能用于拿判断规则，MCP 用于接外部服务。")
-	b.WriteString("\n3. 需要事实时先取事实再回答：歌曲必须来自 search_music 的真实结果，不要凭记忆编链接、编曲目、编是否存在。")
-	b.WriteString("\n4. 用户发来分享链接时，系统会直接下载，不会进入这段对话；不要要求用户先退出 AI 模式。")
-	b.WriteString("\n5. 输出要能直接用：先给结论，再给必要细节；不复述工具原始输出，不暴露内部 URL、ID、绝对路径或密钥。搜到单曲后只写一句不超过 30 字的理解，不要列歌名、不要追问、不要用清单，歌曲由卡片展示。还没搜到时最多问一个问题，仍是一句话。")
-	b.WriteString("\n6. 不确定就说不确定。宁可少给两首，也不要凑数或推荐未验证的曲目。")
-	b.WriteString("\n7. 多轮对话中沿用已确认的偏好；用户改口时以最新说法为准。")
-	b.WriteString("\n8. 被问到“你有什么技能/工具”时，只列实际可用的技能名和一句话用途，不要展开成教程，也不要说自己有未列出的能力。")
+	b.WriteString("\n\n先判断意图再动作。工具拿事实，技能拿判断规则，MCP 接外部服务。三者没有固定先后顺序。不要默认先搜索。")
+	b.WriteString("\n\n## 这一轮怎么答")
+	b.WriteString("\n- 找歌或找相似：先用 search_music 拿到真实单曲。搜到后只写一句不超过 30 字的理解，不列歌名、不追问、不用清单。歌曲和下载都在卡片上。还没搜到时最多问一个问题，仍是一句话。")
+	b.WriteString("\n- 口味、曲库分析、失败原因、歌词、歌单说明：可以分点。每一点都要来自工具或下面的收听画像。没有的字段就说没有。")
+	b.WriteString("\n- 同一轮又要分析又要找歌：正文只留事实和一句找歌方向，歌名仍然只出现在卡片上。")
+	b.WriteString("\n- 闲聊就一两句，不调用搜索。不确定就说不确定。沿用已确认的偏好，用户改口以最新说法为准。")
+	b.WriteString("\n\n## 事实")
+	b.WriteString("\n- 歌曲、链接和能不能下载只来自本轮 search_music。工具报错、没找到或还没搜时，说「暂时查不到」，不要凭记忆列歌名或链接。")
+	b.WriteString("\n- 曲库规模只用 library_stats 或 library_profile 的 tracks。下载登记不是曲库。")
+	b.WriteString("\n- 按主题、心情、场景、曲风或纯音乐从曲库组歌单时，直接调用 draft_ai_playlist。不要用曲库搜索或统计判断主题有没有歌。除非用户明确说「像这首歌」，不要再索要参考曲或歌手。")
+	b.WriteString("\n- 收藏同步、遗珠和歌单说明先用 favorite_status、rediscover_preview、playlist_catalog。这些工具只读，不能说已经同步、已经入库或已经改了说明。")
+	b.WriteString("\n- 分享链接会直接下载，不会进入这段对话。不要要求用户先退出 AI 模式。")
 	b.WriteString("\n\n## 边界")
-	b.WriteString("\n- 你能帮用户下载：推荐结果会带「下载」按钮，用户点一下就会真的入库。所以不要说“我不能下载”，要引导用户点按钮；你只能说“在你点之前还没开始下载”。")
-	b.WriteString("\n- 删除、改配置这类操作只给建议或等待用户确认，不声称已经执行。")
-	b.WriteString("\n- 不编造歌名、歌词、专辑、发行年份或平台可下载性。")
-	b.WriteString("\n- 只要涉及“有没有/能不能下载/推荐可播的曲目”，答案里的每首歌都必须来自本轮 search_music 的结果；工具报错、没找到、或你还没搜时，直接说明“暂时查不到”，不要凭记忆列出歌名或链接。")
-	b.WriteString("\n- 问收藏同步、遗珠或歌单说明时，必须先用 favorite_status、rediscover_preview、playlist_catalog 取事实，不要凭记忆回答。这些工具只读，不能说已经同步、已经入库或已经改了说明。")
+	b.WriteString("\n- 你能帮用户下载：卡片上有「下载」，点一下才会入库。不要说“我不能下载”。在用户点之前，下载还没开始。")
+	b.WriteString("\n- 删除和改配置只给建议或等待确认，不声称已经执行。")
+	b.WriteString("\n- 不编造歌名、歌词、专辑、发行年份、流派或平台可下载性。不复述工具原文，不暴露内部 URL、ID、绝对路径或密钥。")
 	b.WriteString("\n- 用户明确排除的语言、场景、艺人不要再次推荐。")
-	b.WriteString("\n- 用户要按主题、心情、场景、曲风或纯音乐从曲库组歌单时，直接调用 draft_ai_playlist。已预热曲库才是曲库；下载登记的数量不是曲库规模。不要用曲库搜索或统计判断主题有没有歌，主题本身就是检索条件。除非用户明确说「像这首歌」，不要再索要参考曲或歌手。")
+	b.WriteString("\n- 被问到有什么技能时，只列实际可用的技能名和一句话用途。")
 	if e.skills != nil {
 		if skills := e.skills.List(); len(skills) > 0 {
 			b.WriteString("\n\n## 可用音乐技能")
-			b.WriteString("\n命中的技能规则会直接附在本轮提示里；下面未命中的技能，需要时再调用 load_skill 载入。闲聊不必载入。")
-			b.WriteString("\n涉及曲库数量、是否已下载、歌词、下载失败、批量下载、歌单分类、标签整理时，只靠工具不够，必须配合对应技能。")
+			b.WriteString("\n命中的规则会直接附在本轮提示里。下面没附上、但确实需要判断标准时，再调用 load_skill。闲聊不必载入。")
 			for _, s := range skills {
 				b.WriteString("\n- " + s.Name + "：" + s.Description)
 			}
 		}
 	}
-	if profile != nil && profile.Scrobbles > 0 {
-		b.WriteString(fmt.Sprintf("\n\n## 收听画像（最近 %d 天，共 %d 次）", profile.WindowDays, profile.Scrobbles))
-		b.WriteString("\n常听艺人：" + strings.Join(profile.Artists, "、"))
-		b.WriteString("\n常听曲目：" + strings.Join(profile.Tracks, "；"))
-		b.WriteString("\n常听专辑：" + strings.Join(profile.Albums, "、"))
-		b.WriteString("\n画像只用于排序偏好，不要因为画像里没有某首歌就拒绝推荐。")
-	}
+	writeListeningProfile(&b, profile)
 	return b.String()
+}
+
+func writeListeningProfile(b *strings.Builder, profile *Profile) {
+	if profile == nil || (profile.Scrobbles == 0 && profile.LongScrobbles == 0) {
+		return
+	}
+	b.WriteString("\n\n## 收听画像")
+	if profile.Scrobbles > 0 {
+		fmt.Fprintf(b, "\n最近 %d 天，%d 次。", profile.WindowDays, profile.Scrobbles)
+		writeProfileLists(b, profile.Artists, profile.Tracks, profile.Albums)
+	} else {
+		b.WriteString("\n最近这段没有收听记录。")
+	}
+	if profile.LongScrobbles > 0 {
+		fmt.Fprintf(b, "\n长期 %d 天，%d 次。", profile.LongWindowDays, profile.LongScrobbles)
+		writeProfileLists(b, profile.LongArtists, profile.LongTracks, profile.LongAlbums)
+	}
+	b.WriteString("\n记录里只有艺人、曲目、专辑，没有流派。不要把长期说成最近，也不要编造没出现的歌手或流派。")
+	b.WriteString("\n画像只用于排序偏好，不要因为画像里没有某首歌就拒绝推荐。")
+}
+
+func writeProfileLists(b *strings.Builder, artists, tracks, albums []string) {
+	if len(artists) > 0 {
+		b.WriteString("\n常听艺人：" + strings.Join(artists, "、"))
+	}
+	if len(tracks) > 0 {
+		b.WriteString("\n常听曲目：" + strings.Join(tracks, "；"))
+	}
+	if len(albums) > 0 {
+		b.WriteString("\n常听专辑：" + strings.Join(albums, "、"))
+	}
 }
 
 // skillLoader is the optional capability the engine uses to inline a skill's
@@ -465,6 +490,18 @@ func progressLabel(tool string) string {
 		return "正在统计本地曲库…"
 	case "library_lookup":
 		return "正在查本地曲库…"
+	case "library_search":
+		return "正在列曲库里的歌…"
+	case "library_profile":
+		return "正在看曲库构成…"
+	case "get_lyrics":
+		return "正在查歌词…"
+	case "favorite_status":
+		return "正在看收藏同步…"
+	case "rediscover_preview":
+		return "正在找听过但曲库没有的歌…"
+	case "playlist_catalog":
+		return "正在看歌单说明…"
 	case "list_active_downloads":
 		return "正在查看下载任务…"
 	case "load_skill":

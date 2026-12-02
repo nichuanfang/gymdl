@@ -54,12 +54,19 @@ type SearchResult struct {
 type OwnedFunc func(ctx context.Context, title, artist, url string) (bool, error)
 
 // Profile is the aggregated listening preference injected into the prompt.
+// The long window is a separate count from the same scrobble table. It is not
+// a genre profile: the table has artists, tracks and albums only.
 type Profile struct {
-	WindowDays int
-	Scrobbles  int
-	Artists    []string
-	Tracks     []string
-	Albums     []string
+	WindowDays     int
+	Scrobbles      int
+	Artists        []string
+	Tracks         []string
+	Albums         []string
+	LongWindowDays int
+	LongScrobbles  int
+	LongArtists    []string
+	LongTracks     []string
+	LongAlbums     []string
 }
 
 // Tool is an executable capability exposed to the model.
