@@ -295,7 +295,7 @@ func TestProgressReportsToolStages(t *testing.T) {
 	if len(stages) != 3 {
 		t.Fatalf("got %d stages: %v", len(stages), stages)
 	}
-	if !strings.Contains(stages[0], "检索") {
+	if !strings.Contains(stages[0], "搜索") {
 		t.Errorf("search stage is not descriptive: %q", stages[0])
 	}
 	// A context without a reporter must not panic.

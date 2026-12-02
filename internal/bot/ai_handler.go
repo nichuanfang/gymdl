@@ -153,10 +153,10 @@ func (app *BotApp) runAITurn(c tb.Context, text string) error {
 	_, chatID := aiScope(c)
 	unlock := app.aiTurnLock(chatID)
 	defer unlock()
-	return app.runAITurnLocked(c, text)
+	return app.runAITurnLocked(c, text, nil)
 }
 
-func (app *BotApp) runAITurnLocked(c tb.Context, text string) error {
+func (app *BotApp) runAITurnLocked(c tb.Context, text string, previous []aichat.Candidate) error {
 	userID, chatID := aiScope(c)
 	collector := aichat.NewCollector()
 	builtins := app.aiTools()
@@ -170,91 +170,76 @@ func (app *BotApp) runAITurnLocked(c tb.Context, text string) error {
 		DSN: app.cfg.AI.HistoryDSN, Table: app.cfg.AI.HistoryTable, WindowDay: app.cfg.AI.HistoryWindowDays,
 	}, skills, tools, app.ownedChecker)
 	if err != nil {
-		return c.Send("AI 不可用：" + err.Error())
+		return c.Send(friendlyAIError(err))
 	}
-	msg, err := c.Bot().Send(c.Chat(), "🤖 先看你想做什么…")
+	msg, err := c.Bot().Send(c.Chat(), "🤖 "+aichat.UnderstandingProgress)
 	if err != nil {
 		return err
 	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			_, _ = c.Bot().Edit(msg, "❌ AI 处理异常，请稍后重试。")
+			_ = deliverAIReply(c, msg, "❌ AI 处理异常，请稍后重试。", nil, "")
 		}
 	}()
 	// Provider errors can contain private request details.
 	fail := func(cause error) error {
 		note := friendlyAIError(cause)
 		utils.WarnWithFormat("[AI] 会话失败 chat=%d: %s", chatID, note)
-		_, _ = c.Bot().Edit(msg, "❌ "+note)
-		return nil
+		return deliverAIReply(c, msg, "❌ "+note, nil, "")
 	}
 
 	// Progress edits are throttled: Telegram rate-limits message edits, and a
 	// tool-heavy turn can emit several stages in a row.
-	var progressMu sync.Mutex
-	lastProgress := time.Time{}
+	lastStage := aichat.UnderstandingProgress
+	var lastProgress time.Time
 	progress := func(stage string) {
-		progressMu.Lock()
-		defer progressMu.Unlock()
-		if time.Since(lastProgress) < 1200*time.Millisecond {
+		if stage == lastStage || time.Since(lastProgress) < 1200*time.Millisecond {
 			return
 		}
 		lastProgress = time.Now()
-		_, _ = c.Bot().Edit(msg, "🤖 "+stage)
+		if _, err := c.Bot().Edit(msg, "🤖 "+stage); err == nil {
+			lastStage = stage
+		}
 	}
 	ctx := aichat.WithProgress(aichat.WithCollector(context.Background(), collector), progress)
 	ctx = withAITelegram(ctx, c)
-	out, err := engine.Respond(ctx, aichat.TurnInput{UserID: userID, ChatID: chatID, Text: text})
+	out, err := engine.Respond(ctx, aichat.TurnInput{UserID: userID, ChatID: chatID, Text: text, PreviousCandidates: previous})
 	if err != nil {
 		return fail(err)
 	}
-	reply := aichat.Render(out, app.cfg.AI.DefaultMode, app.aiEnabled(c))
 	cardText, cardMarkup := candidateSongCard(out.Candidates, 0, true)
-	if cardMarkup != nil {
-		// The card is the whole answer. A long write-up would repeat the song
-		// and push the buttons below a wall of text. The listen link must not
-		// become the preview: platform pages advertise the app instead of the cover.
-		preview := app.aiCandidatePreviewURL(firstVisibleCandidate(out.Candidates))
-		if editErr := editDiscoveryText(c.Bot(), msg, cardText, cardMarkup, true, preview); editErr != nil {
-			utils.WarnWithFormat("[AI] 编辑推荐卡片失败，改为新消息发送: %v", editErr)
-			if _, sendErr := sendDiscoveryText(c.Bot(), c.Chat().ID, cardText, cardMarkup, true, preview); sendErr != nil {
-				utils.WarnWithFormat("[AI] 发送推荐卡片失败: %v", sendErr)
-				_, _ = c.Bot().Edit(msg, "❌ 回复发送失败，请重试。", tb.NoPreview)
-				return nil
+	if cardMarkup == nil || out.KeepReply {
+		reply := aichat.Render(out, app.cfg.AI.DefaultMode, true)
+		for _, chunk := range aichat.SplitMessage(reply) {
+			if err := deliverAIReply(c, msg, chunk, nil, ""); err != nil {
+				return err
 			}
-			_ = c.Bot().Delete(msg)
+			msg = nil
 		}
-		app.sendAIFollowUp(c, collector)
-		return nil
 	}
-	if chunks := aichat.SplitMessage(reply); len(chunks) > 1 {
-		// Telegram rejects messages over 4096 characters. The song card is its
-		// own message, so none of these chunks carry the keyboard.
-		for index, chunk := range chunks {
-			if index == 0 {
-				if _, editErr := c.Bot().Edit(msg, chunk, tb.ModeHTML, tb.NoPreview); editErr != nil {
-					if _, sendErr := c.Bot().Send(c.Chat(), chunk, tb.ModeHTML, tb.NoPreview); sendErr != nil {
-						utils.WarnWithFormat("[AI] 发送分片失败: %v", sendErr)
-					}
-				}
-				continue
-			}
-			if _, sendErr := c.Bot().Send(c.Chat(), chunk, tb.ModeHTML, tb.NoPreview); sendErr != nil {
-				utils.WarnWithFormat("[AI] 发送分片失败: %v", sendErr)
-			}
+	if cardMarkup != nil {
+		preview := app.aiCandidatePreviewURL(firstVisibleCandidate(out.Candidates))
+		if err := deliverAIReply(c, msg, cardText, cardMarkup, preview); err != nil {
+			return err
 		}
-	} else if _, editErr := c.Bot().Edit(msg, reply, tb.ModeHTML, tb.NoPreview); editErr != nil {
-		// Never leave the user staring at the placeholder: fall back to a
-		// fresh message and delete the placeholder.
-		utils.WarnWithFormat("[AI] 编辑回复失败，改为新消息发送: %v", editErr)
-		if _, sendErr := c.Bot().Send(c.Chat(), reply, tb.ModeHTML, tb.NoPreview); sendErr != nil {
-			utils.WarnWithFormat("[AI] 发送回复失败: %v", sendErr)
-			_, _ = c.Bot().Edit(msg, "❌ 回复发送失败，请重试。", tb.NoPreview)
-			return nil
-		}
-		_ = c.Bot().Delete(msg)
 	}
 	app.sendAIFollowUp(c, collector)
+	return nil
+}
+
+func deliverAIReply(c tb.Context, placeholder *tb.Message, text string, markup *tb.ReplyMarkup, preview string) error {
+	if placeholder != nil && editDiscoveryText(c.Bot(), placeholder, text, markup, true, preview) == nil {
+		return nil
+	}
+	if _, err := sendDiscoveryText(c.Bot(), c.Chat().ID, text, markup, true, preview); err != nil {
+		if placeholder != nil {
+			_, _ = c.Bot().Edit(placeholder, "❌ 回复发送失败，请重试。", tb.NoPreview)
+		}
+		return err
+	}
+	if placeholder != nil {
+		_ = c.Bot().Delete(placeholder)
+	}
 	return nil
 }
 
@@ -301,16 +286,15 @@ func candidateSongCard(items []aichat.Candidate, index int, allowBatch bool) (st
 	}
 	item := items[index]
 	var text strings.Builder
-	text.WriteString("🎵 <b>推荐</b>")
-	if len(items) > 1 {
-		fmt.Fprintf(&text, " · %d/%d", index+1, len(items))
-	}
-	text.WriteByte('\n')
 	title := item.Name
 	if strings.TrimSpace(item.Title) != "" {
 		title = item.Title
 	}
-	fmt.Fprintf(&text, "<b>%s</b>\n", discoveryListenTitle(title, item.URL))
+	fmt.Fprintf(&text, "🎵 <b>%s</b>", discoveryListenTitle(title, item.URL))
+	if len(items) > 1 {
+		fmt.Fprintf(&text, " · %d/%d", index+1, len(items))
+	}
+	text.WriteByte('\n')
 	var identity []string
 	if artist := strings.TrimSpace(item.Artist); artist != "" {
 		identity = append(identity, utils.EscapeHTML(utils.TruncateString(artist, 32)))
@@ -342,9 +326,6 @@ func candidateSongCard(items []aichat.Candidate, index int, allowBatch bool) (st
 	if note := strings.TrimSpace(item.Note); note != "" {
 		fmt.Fprintf(&text, "<i>%s</i>\n", utils.EscapeHTML(note))
 	}
-	if hint := candidateCardHint(len(items) > 1, item.Owned); hint != "" {
-		fmt.Fprintf(&text, "<i>%s</i>\n", utils.EscapeHTML(hint))
-	}
 	markup := &tb.ReplyMarkup{}
 	downloadable := 0
 	batchID := item.BatchID
@@ -362,11 +343,12 @@ func candidateSongCard(items []aichat.Candidate, index int, allowBatch bool) (st
 	if !item.Owned {
 		primary = append(primary, markup.Data("下载", aiCandidateCallbackUnique, "download", item.Token))
 	}
+	var pager tb.Row
 	if batchID != "" && index > 0 {
-		primary = append(primary, markup.Data("上一首", aiCandidateCallbackUnique, "page", batchID, strconv.Itoa(index-1)))
+		pager = append(pager, markup.Data("← 上一首", aiCandidateCallbackUnique, "page", batchID, strconv.Itoa(index-1)))
 	}
 	if batchID != "" && index+1 < len(items) {
-		primary = append(primary, markup.Data("下一首", aiCandidateCallbackUnique, "page", batchID, strconv.Itoa(index+1)))
+		pager = append(pager, markup.Data("下一首 →", aiCandidateCallbackUnique, "page", batchID, strconv.Itoa(index+1)))
 	}
 	// One song has nothing to page, so the refresh action sits beside download.
 	refreshOnPrimary := batchActions && len(items) == 1
@@ -377,29 +359,23 @@ func candidateSongCard(items []aichat.Candidate, index int, allowBatch bool) (st
 	if len(primary) > 0 {
 		rows = append(rows, primary)
 	}
+	var secondary tb.Row
 	if batchActions && len(items) > 1 && downloadable > 1 {
-		rows = append(rows, markup.Row(markup.Data("剩下的都下载", aiCandidateCallbackUnique, "batch", batchID, "0")))
+		secondary = append(secondary, markup.Data(fmt.Sprintf("下载待入库的 %d 首", downloadable), aiCandidateCallbackUnique, "batch", batchID, "0"))
 	}
 	if batchActions && !refreshOnPrimary {
-		rows = append(rows, markup.Row(markup.Data("换一批", aiCandidateCallbackUnique, "more", batchID)))
+		secondary = append(secondary, markup.Data("换一批", aiCandidateCallbackUnique, "more", batchID))
+	}
+	if len(secondary) > 0 {
+		rows = append(rows, secondary)
+	}
+	if len(pager) > 0 {
+		rows = append(rows, pager)
 	}
 	if len(rows) > 0 {
 		markup.Inline(rows...)
 	}
 	return strings.TrimRight(text.String(), "\n"), markup
-}
-
-func candidateCardHint(multiple, owned bool) string {
-	switch {
-	case multiple && !owned:
-		return "左右翻看，点下载才入库"
-	case multiple:
-		return "左右翻看"
-	case !owned:
-		return "点下载才入库"
-	default:
-		return ""
-	}
 }
 
 func visibleAICandidates(items []aichat.Candidate) []aichat.Candidate {
@@ -464,12 +440,12 @@ func (app *BotApp) HandleAICandidateCallback(c tb.Context) error {
 		}
 		latest := len(items) > 0 && items[0].BatchID == token
 		visible := visibleAICandidates(candidateModelOrder(batch))
+		if index >= len(visible) {
+			return c.Respond(&tb.CallbackResponse{Text: "页码无效", ShowAlert: true})
+		}
 		text, markup := candidateSongCard(visible, index, latest)
 		if markup == nil {
 			return app.expireCandidateMarkup(c)
-		}
-		if index < 0 || index >= len(visible) {
-			index = 0
 		}
 		if err = c.Respond(); err != nil {
 			return err
@@ -486,11 +462,12 @@ func (app *BotApp) HandleAICandidateCallback(c tb.Context) error {
 		if err != nil || len(items) == 0 {
 			return app.expireCandidateMarkup(c)
 		}
-		if _, valid := latestCandidatesForBatch(items, token); !valid {
+		previous, valid := latestCandidatesForBatch(items, token)
+		if !valid {
 			return c.Respond(&tb.CallbackResponse{Text: "这批推荐已不是最新一批，请从最新推荐消息继续。", ShowAlert: true})
 		}
 		_ = c.Respond()
-		return app.runAITurnLocked(c, "换一批，风格保持一致，换一些没推荐过的歌。")
+		return app.runAITurnLocked(c, "换一批，风格保持一致，换一些没推荐过的歌。", candidateModelOrder(previous))
 	}
 	if action == "batch" {
 		if len(args) != 3 {

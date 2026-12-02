@@ -23,9 +23,8 @@ import (
 func (app *BotApp) aiTools() []aichat.Tool {
 	tools := []aichat.Tool{
 		{
-			Name: "search_music",
-			Description: "按具体歌名搜索单曲，返回真实链接。推荐流程必须先自己决定歌名，再逐首调用这里；" +
-				"可以用 titles 一次查多个歌名，比反复调用更快。不要用“雨天通勤”这类场景描述直接搜，否则只会拿到歌单合集。合集和杂音结果会单独返回，不能当作单曲推荐。",
+			Name:        "search_music",
+			Description: "按具体歌名搜索单曲，以本轮编号返回结果。推荐时先选歌名，再用 titles 一次核验多首。场景描述不能直接用来搜歌。合集和杂音没有单曲编号。",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -42,12 +41,7 @@ func (app *BotApp) aiTools() []aichat.Tool {
 				},
 			},
 			Run: func(ctx context.Context, args map[string]any) (string, error) {
-				const (
-					maxQueries    = 5
-					maxSingles    = 8
-					maxOthers     = 3
-					maxToolResult = 6000
-				)
+				const maxQueries, maxSingles, maxOthers = 5, 8, 3
 				queries := make([]string, 0, maxQueries)
 				if keyword, _ := args["keyword"].(string); strings.TrimSpace(keyword) != "" {
 					queries = append(queries, keyword)
@@ -75,68 +69,72 @@ func (app *BotApp) aiTools() []aichat.Tool {
 				}
 
 				var b strings.Builder
-				collected := 0
+				var foundSingles, foundPlaylist, failed, searched bool
+				otherCount := 0
 				rejected := make([]string, 0, len(queries))
+				collector := aichat.CollectorFrom(ctx)
 				for _, query := range queries {
 					if web.IsSceneKeyword(query) {
 						rejected = append(rejected, query)
 						continue
 					}
 					if len(queries) > 1 {
-						b.WriteString("\n## " + query + "\n")
+						b.WriteString("\n## " + utils.TruncateString(query, 80) + "\n")
 					}
 					singles, others, err := web.SearchSinglesForAgent(ctx, query, platforms, limit)
 					if err != nil {
-						// One failing lookup must not discard the others; the
-						// model can still answer with what succeeded.
-						b.WriteString("[检索失败] " + err.Error() + "\n")
+						failed = true
+						b.WriteString("[检索失败] 这次搜索暂时不可用。\n")
 						continue
 					}
-					remaining := maxSingles - collected
-					if remaining <= 0 {
-						b.WriteString("[预算] 已达到本轮单曲结果上限，停止继续检索。\n")
-						break
-					}
-					if len(singles) > remaining {
-						singles = singles[:remaining]
-					}
+					searched = true
+					// Keep enough room under the response limit for each query
+					// in a batched request to return its best matches.
+					singles = singles[:min(len(singles), max(1, maxSingles/len(queries)))]
 					for _, hit := range singles {
 						item := hit.SearchResultItem
-						collected++
-						// The URL stays in the process for the download buttons;
-						// the model does not need to echo it, which saves tokens
-						// and removes an easy way to invent a link.
-						b.WriteString(fmt.Sprintf("[单曲] %s — %s | %s | %ds | vip=%t\n",
-							item.Name, item.Artists, aichat.PlatformLabel(item.Platform), item.DurationSec, item.IsVIP))
-						if collector := aichat.CollectorFrom(ctx); collector != nil {
-							collector.Add([]aichat.SearchResult{{
-								Platform: item.Platform, SongID: item.SongID, SongMID: item.SongMID,
-								Name: item.Name, Artists: item.Artists, Album: item.Album, CoverURL: item.CoverURL,
-								DurationSec: item.DurationSec, URL: item.URL, IsVIP: item.IsVIP,
-							}})
+						if strings.TrimSpace(item.Name) == "" || strings.TrimSpace(item.URL) == "" {
+							continue
 						}
-					}
-					if len(others) > maxOthers {
-						others = others[:maxOthers]
+						foundSingles = true
+						number := collector.AddResult(aichat.SearchResult{
+							Platform: item.Platform, SongID: item.SongID, SongMID: item.SongMID,
+							Name: item.Name, Artists: item.Artists, Album: item.Album, CoverURL: item.CoverURL,
+							DurationSec: item.DurationSec, URL: item.URL, IsVIP: item.IsVIP,
+						})
+						label := "[单曲]"
+						if number > 0 {
+							label = fmt.Sprintf("[单曲 %d]", number)
+						}
+						fmt.Fprintf(&b, "%s %s — %s | %s | %ds | vip=%t\n", label,
+							utils.TruncateString(item.Name, 80), utils.TruncateString(item.Artists, 60),
+							aichat.PlatformLabel(item.Platform), item.DurationSec, item.IsVIP)
 					}
 					for _, hit := range others {
+						foundPlaylist = foundPlaylist || hit.Kind == web.AgentKindPlaylist
+						if otherCount >= maxOthers {
+							continue
+						}
+						otherCount++
 						item := hit.SearchResultItem
 						b.WriteString(fmt.Sprintf("[%s，不可作为单曲下载] %s — %s | %s\n",
-							hit.Kind, item.Name, item.Artists, aichat.PlatformLabel(item.Platform)))
+							hit.Kind, utils.TruncateString(item.Name, 80), utils.TruncateString(item.Artists, 60), aichat.PlatformLabel(item.Platform)))
 					}
 				}
 				if len(rejected) > 0 {
 					b.WriteString("[已拒绝] " + strings.Join(rejected, "、") +
 						" 是场景描述而不是歌名。请先自己决定具体歌名再查。\n")
 				}
-				if collected == 0 {
-					if len(rejected) > 0 {
-						return fmt.Sprintf(`{"results":[],"rejected":%q,"hint":"这些是场景描述而不是歌名；先自己决定具体歌名（可用收听画像里的艺人）再查"}`,
-							strings.Join(rejected, "、")), nil
-					}
-					return `{"results":[],"hint":"没有搜到单曲；先自己给出具体歌名再查，不要用场景词反复搜"}`, nil
+				switch {
+				case foundSingles:
+				case foundPlaylist:
+					b.WriteString("[只有合集] 找到了歌单合集，未搜到可展示的单曲。")
+				case failed && !searched:
+					b.WriteString("[服务暂不可用] 暂时无法搜索歌曲。")
+				case searched:
+					b.WriteString("[无单曲结果] 没搜到合适的单曲。")
 				}
-				return truncateToolResult(strings.TrimSpace(b.String()), maxToolResult), nil
+				return strings.TrimSpace(b.String()), nil
 			},
 		},
 		{

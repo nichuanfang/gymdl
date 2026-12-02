@@ -207,15 +207,29 @@ func (s *Store) Reset(userID, chatID int64) error {
 // AppendMessages trims old rows so a long-running chat cannot grow without
 // bound; the newest maxRows messages are kept for replay.
 func (s *Store) AppendMessages(userID, chatID int64, msgs []Message, maxRows int) error {
+	return s.saveTurn(userID, chatID, msgs, maxRows, nil, false)
+}
+
+// saveTurn commits the replay text and its button targets together.
+func (s *Store) saveTurn(userID, chatID int64, msgs []Message, maxRows int, items []Candidate, pruneCandidates bool) error {
+	now := time.Now().UTC()
+	var expired []string
+	if pruneCandidates {
+		var err error
+		expired, err = s.expiredCandidateTokens(userID, chatID, now.Add(-candidateTTL))
+		if err != nil {
+			return err
+		}
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	now := time.Now().UTC().Format(time.RFC3339Nano)
+	stamp := now.Format(time.RFC3339Nano)
 	for _, m := range msgs {
 		if _, err := tx.Exec(`INSERT INTO ai_chat_messages(user_id, chat_id, role, content, created_at) VALUES (?, ?, ?, ?, ?)`,
-			userID, chatID, m.Role, m.Content, now); err != nil {
+			userID, chatID, m.Role, m.Content, stamp); err != nil {
 			return err
 		}
 	}
@@ -223,6 +237,11 @@ func (s *Store) AppendMessages(userID, chatID int64, msgs []Message, maxRows int
 		if _, err := tx.Exec(`DELETE FROM ai_chat_messages WHERE user_id = ? AND chat_id = ? AND id NOT IN (
 	SELECT id FROM ai_chat_messages WHERE user_id = ? AND chat_id = ? ORDER BY id DESC LIMIT ?
 )`, userID, chatID, userID, chatID, maxRows); err != nil {
+			return err
+		}
+	}
+	if pruneCandidates {
+		if err := saveCandidateRows(tx, userID, chatID, items, expired, stamp); err != nil {
 			return err
 		}
 	}
@@ -300,24 +319,16 @@ FROM ai_chat_candidates WHERE user_id = ? AND chat_id = ? ORDER BY rowid DESC`, 
 }
 
 func (s *Store) SaveCandidates(userID, chatID int64, items []Candidate) error {
-	now := time.Now().UTC()
-	cutoff := now.Add(-candidateTTL)
+	return s.saveTurn(userID, chatID, nil, 0, items, true)
+}
+
+func saveCandidateRows(tx *sql.Tx, userID, chatID int64, items []Candidate, expired []string, stamp string) error {
 	// Only drop candidate rows that are already past their TTL. Wiping the whole
 	// chat used to invalidate the buttons of every earlier answer in the
 	// conversation, so scrolling back and pressing one returned "已过期".
 	// Expiry is evaluated in Go because RFC3339Nano strings are not
 	// fixed-width and therefore not safely comparable in SQL. The scan runs
 	// before the transaction because the SQLite pool holds a single connection.
-	expired, err := s.expiredCandidateTokens(userID, chatID, cutoff)
-	if err != nil {
-		return err
-	}
-
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
 	for _, token := range expired {
 		if _, err := tx.Exec(`DELETE FROM ai_chat_candidates WHERE token = ?`, token); err != nil {
 			return err
@@ -330,7 +341,6 @@ func (s *Store) SaveCandidates(userID, chatID int64, items []Candidate) error {
 )`, userID, chatID, userID, chatID, maxCandidatesPerChat); err != nil {
 		return err
 	}
-	stamp := now.Format(time.RFC3339Nano)
 	for index, c := range items {
 		// Return the same batch key that is persisted so inline buttons can stay
 		// bound to the exact recommendation card that created them.
@@ -341,7 +351,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, c.Token, userID, ch
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 func (s *Store) Candidate(token string, userID, chatID int64) (*Candidate, error) {

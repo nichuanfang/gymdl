@@ -162,24 +162,34 @@ func CollectorFrom(ctx context.Context) *Collector {
 }
 
 func (c *Collector) Add(items []SearchResult) {
+	for _, item := range items {
+		c.AddResult(item)
+	}
+}
+
+// AddResult returns the stable, one-based number used by search_music.
+func (c *Collector) AddResult(item SearchResult) int {
 	if c == nil {
-		return
+		return 0
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for _, item := range items {
-		key := item.Platform + ":" + item.SongID
-		duplicate := false
-		for _, existing := range c.results {
-			if existing.Platform+":"+existing.SongID == key {
-				duplicate = true
-				break
-			}
-		}
-		if !duplicate {
-			c.results = append(c.results, item)
+	key := searchResultKey(item)
+	for index, existing := range c.results {
+		if searchResultKey(existing) == key {
+			return index + 1
 		}
 	}
+	c.results = append(c.results, item)
+	return len(c.results)
+}
+
+func searchResultKey(item SearchResult) string {
+	id := candidatePlatformID(item)
+	if id == "" {
+		id = item.URL
+	}
+	return item.Platform + ":" + id
 }
 
 func (c *Collector) Results() []SearchResult {

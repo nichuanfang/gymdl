@@ -12,7 +12,7 @@ func TestRouteSkillsKeepsFavoriteWordOnLibraryQuery(t *testing.T) {
 	}
 	assertSkills(t, RouteSkills("我有没有这首", mounted), "music-library-query")
 	assertSkills(t, RouteSkills("收藏", mounted), "music-library-query")
-	assertSkills(t, RouteSkills("收藏同步上一轮", mounted), "music-library-query", "music-favorite-status")
+	assertSkills(t, RouteSkills("收藏同步上一轮", mounted), "music-favorite-status")
 	assertSkills(t, RouteSkills("遗珠", mounted), "music-rediscover")
 	assertSkills(t, RouteSkills("歌单说明", mounted), "music-playlist-lookup")
 	assertSkills(t, RouteSkills("整理歌单", mounted), "music-playlist-curation")
@@ -79,4 +79,37 @@ func TestSkillMatrixKeepsTasteLibraryAndTagsApart(t *testing.T) {
 	assertSkills(t, RouteSkills("库里有多少首", mounted), "music-library-query")
 	assertSkills(t, RouteSkills("改一下曲风标签", mounted), "music-tag-edit")
 	assertSkills(t, RouteSkills("改标签时流派怎么填才规范", mounted), "music-metadata-normalize", "music-tag-edit")
+}
+
+func TestRouteTurnSkillsUsesCurrentIntentBeforeHistory(t *testing.T) {
+	mounted := []string{
+		"music-recommendation",
+		"music-library-analysis",
+		"music-taste-profile",
+		"music-favorite-status",
+		"music-tag-edit",
+	}
+	history := []Message{
+		{Role: "user", Content: "按我的口味推荐点歌"},
+		{Role: "assistant", Content: "已按最近常听的风格给你一批歌。"},
+	}
+	assertSkills(t, RouteTurnSkills("最近喜欢什么", history, mounted), "music-taste-profile")
+	assertSkills(t, RouteTurnSkills("曲库主要是什么风格", history, mounted), "music-library-analysis")
+	assertSkills(t, RouteTurnSkills("收藏同步为什么失败", history, mounted), "music-favorite-status")
+	assertSkills(t, RouteTurnSkills("帮我补全这首的标签", history, mounted), "music-tag-edit")
+}
+
+func TestRouteTurnSkillsOnlyInheritsForShortRefinements(t *testing.T) {
+	mounted := []string{
+		"music-recommendation",
+		"music-library-analysis",
+		"music-taste-profile",
+	}
+	history := []Message{
+		{Role: "user", Content: "按我的口味推荐点歌"},
+		{Role: "assistant", Content: "给你选了几首。"},
+	}
+	assertSkills(t, RouteTurnSkills("再来一点", history, mounted), "music-recommendation", "music-taste-profile")
+	assertSkills(t, RouteTurnSkills("换个风格呢", history, mounted), "music-recommendation", "music-taste-profile")
+	assertSkills(t, RouteTurnSkills("曲库主要是什么风格", history, mounted), "music-library-analysis")
 }

@@ -34,32 +34,50 @@ func main() {
 	collector := aichat.NewCollector()
 	tools := []aichat.Tool{{
 		Name:        "search_music",
-		Description: "搜索真实歌曲，返回可下载链接。推荐歌曲前必须调用。",
+		Description: "按歌名搜索真实单曲，返回本轮单曲编号。",
 		Parameters: map[string]any{
-			"type":     "object",
-			"required": []string{"keyword"},
+			"type": "object",
 			"properties": map[string]any{
 				"keyword":  map[string]any{"type": "string"},
+				"titles":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 				"platform": map[string]any{"type": "string"},
 			},
 		},
 		Run: func(ctx context.Context, args map[string]any) (string, error) {
 			keyword, _ := args["keyword"].(string)
 			rawPlatform, _ := args["platform"].(string)
-			items, err := web.SearchForAgent(ctx, keyword, strings.Split(rawPlatform, ","), 5)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "[smoke] search %q failed: %v\n", keyword, err)
-				return "", err
+			var queries []string
+			if strings.TrimSpace(keyword) != "" {
+				queries = append(queries, keyword)
 			}
-			fmt.Fprintf(os.Stderr, "[smoke] search %q -> %d items\n", keyword, len(items))
-			lines := make([]string, 0, len(items))
-			for _, item := range items {
-				lines = append(lines, fmt.Sprintf("%s — %s | %s | %s", item.Name, item.Artists, item.Platform, item.URL))
-				collector.Add([]aichat.SearchResult{{
-					Platform: item.Platform, SongID: item.SongID, SongMID: item.SongMID,
-					Name: item.Name, Artists: item.Artists, Album: item.Album,
-					DurationSec: item.DurationSec, URL: item.URL, IsVIP: item.IsVIP,
-				}})
+			if titles, ok := args["titles"].([]any); ok {
+				for _, item := range titles {
+					if title, ok := item.(string); ok && strings.TrimSpace(title) != "" {
+						queries = append(queries, title)
+					}
+				}
+			}
+			var lines []string
+			for _, query := range queries[:min(len(queries), 5)] {
+				items, _, err := web.SearchSinglesForAgent(ctx, query, strings.Split(rawPlatform, ","), 3)
+				if err != nil {
+					lines = append(lines, "[检索失败] 这次搜索暂时不可用。")
+					continue
+				}
+				for _, item := range items {
+					if item.URL == "" || item.Name == "" {
+						continue
+					}
+					number := collector.AddResult(aichat.SearchResult{
+						Platform: item.Platform, SongID: item.SongID, SongMID: item.SongMID,
+						Name: item.Name, Artists: item.Artists, Album: item.Album,
+						DurationSec: item.DurationSec, URL: item.URL, IsVIP: item.IsVIP,
+					})
+					lines = append(lines, fmt.Sprintf("[单曲 %d] %s — %s | %s", number, item.Name, item.Artists, item.Platform))
+				}
+			}
+			if len(lines) == 0 {
+				return "没有搜到合适的单曲。", nil
 			}
 			return strings.Join(lines, "\n"), nil
 		},
