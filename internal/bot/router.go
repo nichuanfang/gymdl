@@ -31,6 +31,7 @@ func (app *BotApp) registerHandlers() {
 	app.bot.Handle("/qq_login", app.QQLoginCommand)
 
 	app.bot.Handle("/status", app.StatusCommand)
+	app.bot.Handle(&serviceStatusEndpoint, app.HandleServiceStatusCallback)
 
 	// 歌单整理
 	app.bot.Handle("/assign_playlist", app.AssignPlaylistCommand)

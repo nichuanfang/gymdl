@@ -56,7 +56,7 @@ func TestFormatServiceStatusKeepsTheQuietAndBusyShapes(t *testing.T) {
 		CookieExists:   true,
 		CookieModTime:  time.Date(2026, 11, 16, 8, 1, 0, 0, time.Local),
 	})
-	for _, want := range []string{"· qq 下载中", "· 还有 1 个", "晴天 — 周杰伦", "待上传 2 个", "Cookie：更新于 11-16 08:01"} {
+	for _, want := range []string{"· qq 下载中", "· 还有 1 个", "晴天 — 周杰伦", "待上传 2 个", "Cookie：文件更新于 11-16 08:01"} {
 		if !strings.Contains(busy, want) {
 			t.Errorf("busy status missing %q:\n%s", want, busy)
 		}

@@ -499,24 +499,24 @@ func TestDiscoveryCardShowsOneSongAtATime(t *testing.T) {
 			t.Fatalf("old button still present: %s", unwanted)
 		}
 	}
-	if !labels["入库"] || !labels["不再推荐"] || !labels["换一首"] || !labels["更多设置"] || !labels["取消"] {
+	if !labels["入库"] || !labels["不再推荐"] || !labels["换一首"] || !labels["更多设置"] || labels["取消"] {
 		t.Fatalf("missing song actions: %#v", labels)
 	}
-	if got := buttonRowTexts(markup); len(got) != 2 || got[0][0] != "入库" || got[0][1] != "不再推荐" || got[1][0] != "换一首" || got[1][1] != "更多设置" || got[1][2] != "取消" {
+	if got := buttonRowTexts(markup); len(got) != 2 || got[0][0] != "入库" || got[0][1] != "换一首" || got[1][0] != "不再推荐" || got[1][1] != "更多设置" {
 		t.Fatalf("button rows = %#v", got)
 	}
-	if markup.InlineKeyboard[0][0].Data != "download|card|0" || markup.InlineKeyboard[1][0].Data != "find|netease|1|card" || markup.InlineKeyboard[1][1].Data != "rediscover_settings|card" || markup.InlineKeyboard[1][2].Data != "cancel|card" {
+	if markup.InlineKeyboard[0][0].Data != "download|card|0" || markup.InlineKeyboard[0][1].Data != "find|netease|1|card" || markup.InlineKeyboard[1][1].Data != "rediscover_settings|card" {
 		t.Fatalf("unexpected callbacks: %#v", markup.InlineKeyboard)
 	}
 	second, secondMarkup := discoveryRecommendationCard(discovery.Card{Token: "card", Tracks: tracks}, 1)
 	if strings.Contains(second, "第一首") || !strings.Contains(second, "第二首") || strings.Contains(second, "本批") {
 		t.Fatalf("second song did not stay on the saved card: %s", second)
 	}
-	if got := buttonRowTexts(secondMarkup); len(got) != 2 || got[0][0] != "入库" || got[0][1] != "不再推荐" || got[1][0] != "换一首" || got[1][1] != "更多设置" || got[1][2] != "取消" {
+	if got := buttonRowTexts(secondMarkup); len(got) != 2 || got[0][0] != "入库" || got[0][1] != "换一首" || got[1][0] != "不再推荐" || got[1][1] != "更多设置" {
 		t.Fatalf("middle action rows = %#v", got)
 	}
 	last, lastMarkup := discoveryRecommendationCard(discovery.Card{Token: "card", Tracks: tracks}, 3)
-	if strings.Contains(last, "第一首") || !strings.Contains(last, "第四首") || !buttonTexts(lastMarkup)["换一首"] || !buttonTexts(lastMarkup)["取消"] {
+	if strings.Contains(last, "第一首") || !strings.Contains(last, "第四首") || !buttonTexts(lastMarkup)["换一首"] || buttonTexts(lastMarkup)["取消"] {
 		t.Fatalf("last song lost its action row: %s %#v", last, buttonTexts(lastMarkup))
 	}
 	skipped, _ := discoveryRecommendationCard(discovery.Card{Token: "card", Tracks: tracks, SkippedOwned: 4}, 0)
@@ -548,7 +548,7 @@ func TestDiscoveryCardShowsOneSongAtATime(t *testing.T) {
 	if !strings.Contains(dismissedText, "不再推荐") || !strings.Contains(dismissedText, "第二首") {
 		t.Fatalf("dismissed song lost its status: %s", dismissedText)
 	}
-	if buttonTexts(dismissedMarkup)["入库"] || buttonTexts(dismissedMarkup)["不再推荐"] || !buttonTexts(dismissedMarkup)["换一首"] || !buttonTexts(dismissedMarkup)["取消"] {
+	if buttonTexts(dismissedMarkup)["入库"] || buttonTexts(dismissedMarkup)["不再推荐"] || !buttonTexts(dismissedMarkup)["换一首"] || buttonTexts(dismissedMarkup)["取消"] {
 		t.Fatalf("dismissed song lost cancel/redraw: %#v", buttonTexts(dismissedMarkup))
 	}
 	if shortMarkup == nil {
@@ -595,7 +595,7 @@ func TestRediscoverCardKeepsTheOriginalFrameAndAddsCompactFacts(t *testing.T) {
 	if text != want {
 		t.Fatalf("card = %q, want %q", text, want)
 	}
-	if got := buttonRowTexts(markup); len(got) != 1 || len(got[0]) != 3 || got[0][0] != "换一首" || got[0][1] != "更多设置" || got[0][2] != "取消" {
+	if got := buttonRowTexts(markup); len(got) != 1 || len(got[0]) != 2 || got[0][0] != "换一首" || got[0][1] != "更多设置" {
 		t.Fatalf("button rows = %#v", got)
 	}
 }
@@ -840,7 +840,7 @@ func TestRediscoverPagerMovesAcrossTheSavedCard(t *testing.T) {
 	if !strings.Contains(text, "第二首") || strings.Contains(text, "本批") || strings.Contains(text, "第 2 首") {
 		t.Fatalf("middle card = %s", text)
 	}
-	if got := buttonRowTexts(markup); len(got) != 2 || got[0][0] != "入库" || got[0][1] != "不再推荐" || got[1][0] != "换一首" || got[1][1] != "更多设置" || got[1][2] != "取消" {
+	if got := buttonRowTexts(markup); len(got) != 2 || got[0][0] != "入库" || got[0][1] != "换一首" || got[1][0] != "不再推荐" || got[1][1] != "更多设置" {
 		t.Fatalf("middle action rows = %#v", got)
 	}
 }
@@ -953,7 +953,7 @@ func TestFavoritesCardSeparatesSourceAndIngestFailures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(text, "2 异常") || !buttonTexts(markup)["重试"] || !buttonTexts(markup)["查看异常"] {
+	if !strings.Contains(text, "2 异常") || !buttonTexts(markup)["重试全部异常"] || !buttonTexts(markup)["查看异常 · 2"] {
 		t.Fatalf("ingest failures = %s %#v", text, buttonTexts(markup))
 	}
 	if strings.Contains(text, "同步异常") {
@@ -984,7 +984,7 @@ func TestFavoritesCardOpensPendingUploadsAndShowsRecoveryHint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(text, "1 待上传") || !buttonTexts(markup)["查看待上传"] || !buttonTexts(markup)["检查上传"] {
+	if !strings.Contains(text, "1 待上传") || !buttonTexts(markup)["查看待上传 · 1"] || !buttonTexts(markup)["检查入库"] {
 		t.Fatalf("favorites pending entry = %s %#v", text, buttonTexts(markup))
 	}
 	jobs, err := store.PendingJobs(ctx, 7)
@@ -1020,7 +1020,7 @@ func TestFavoritesCardKeepsPlatformRowsCompact(t *testing.T) {
 	if strings.Contains(text, "\n\n\n") {
 		t.Fatalf("favorites card has extra blank spacing: %s", text)
 	}
-	if got := buttonRowTexts(markup); len(got) < 4 || !slices.Equal(got[1], []string{"重绑", "暂停", "同步 QQ 音乐"}) || got[len(got)-1][0] != "找回遗珠" || got[len(got)-1][1] != "同步全部" {
+	if got := buttonRowTexts(markup); len(got) != 2 || !slices.Equal(got[0], []string{"同步全部", "刷新状态"}) || !slices.Equal(got[1], []string{"平台设置", "找回遗珠"}) {
 		t.Fatalf("favorites buttons = %#v", got)
 	}
 }
@@ -1266,12 +1266,12 @@ func TestFavoritesCardShowsNamedSyncState(t *testing.T) {
 		t.Fatal(text)
 	}
 	labels := buttonTexts(markup)
-	if !labels["重绑"] || !labels["暂停"] || !labels["绑定QQ音乐"] || !labels["绑定YouTube"] || labels["重新绑定"] {
+	if !labels["平台设置"] || !labels["刷新状态"] || labels["重绑"] || labels["暂停"] || labels["绑定QQ音乐"] {
 		t.Fatalf("buttons = %#v", labels)
 	}
 }
 
-func TestFavoritesCardNamesTheAllPlatformSyncAction(t *testing.T) {
+func TestFavoritesCardOmitsSyncWithoutBindings(t *testing.T) {
 	store, err := discovery.Open(filepath.Join(t.TempDir(), "bot.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -1282,7 +1282,7 @@ func TestFavoritesCardNamesTheAllPlatformSyncAction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !buttonTexts(markup)["同步全部"] || buttonTexts(markup)["现在同步"] {
+	if buttonTexts(markup)["同步全部"] || buttonTexts(markup)["现在同步"] || !buttonTexts(markup)["刷新状态"] {
 		t.Fatalf("sync action = %#v", buttonTexts(markup))
 	}
 }
@@ -1299,10 +1299,10 @@ func TestFavoritesCardOmitsActionsThatHaveNothingToDo(t *testing.T) {
 		t.Fatal(err)
 	}
 	labels := buttonTexts(markup)
-	if labels["同步全部"] || labels["重试"] || labels["处理待确认"] || labels["刷新状态"] {
+	if labels["同步全部"] || labels["重试全部异常"] || labels["处理待确认 · 1"] {
 		t.Fatalf("idle favorites card offered empty actions: %#v\n%s", labels, text)
 	}
-	if !labels["绑定网易云"] || !labels["找回遗珠"] {
+	if !labels["平台设置"] || !labels["刷新状态"] || !labels["找回遗珠"] {
 		t.Fatalf("useful actions missing: %#v", labels)
 	}
 	if _, err = store.Enqueue(context.Background(), 7, 7, discovery.Track{Platform: "netease", ID: "9", Title: "失败的歌", Artist: "甲", URL: "https://music.163.com/song?id=9", Verified: true}); err != nil {
@@ -1319,7 +1319,7 @@ func TestFavoritesCardOmitsActionsThatHaveNothingToDo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !buttonTexts(markup)["重试"] || !buttonTexts(markup)["查看异常"] {
+	if !buttonTexts(markup)["重试全部异常"] || !buttonTexts(markup)["查看异常 · 1"] {
 		t.Fatal("failed job did not offer retry and inspection")
 	}
 }
@@ -1365,7 +1365,7 @@ func TestRediscoverMenuAsksOnlyForPlatform(t *testing.T) {
 		t.Fatalf("platform menu = %q", text)
 	}
 	labels := buttonTexts(markup)
-	for _, required := range []string{"随机选择 QQ / 网易云", "网易云", "QQ 音乐", "YouTube"} {
+	for _, required := range []string{"自动选择（网易云 / QQ）", "网易云", "QQ 音乐", "YouTube"} {
 		if !labels[required] {
 			t.Fatalf("missing platform option %q: %#v", required, labels)
 		}
@@ -1408,10 +1408,10 @@ func TestRediscoverStartsWithOneRandomCatalog(t *testing.T) {
 			Tracks: []discovery.Track{{Platform: want, Title: "遗珠", Artist: "歌手"}},
 		}
 		_, markup := discoveryRecommendationCard(card, 0)
-		if got := buttonRowTexts(markup)[1][0]; got != "换一首" {
+		if got := buttonRowTexts(markup)[0][1]; got != "换一首" {
 			t.Fatalf("random card action = %q", got)
 		}
-		if got := markup.InlineKeyboard[1][0].Data; got != "find_auto|1|card" {
+		if got := markup.InlineKeyboard[0][1].Data; got != "find_auto|1|card" {
 			t.Fatalf("random card callback = %q", got)
 		}
 	}
@@ -1582,7 +1582,7 @@ func TestRediscoverProgressFollowsTheDownload(t *testing.T) {
 func TestCompletedRecommendationOffersTheIngestedCard(t *testing.T) {
 	track := discovery.Track{Platform: "netease", ID: "1", Title: "执迷不悔", Artist: "谭咏麟", IngestID: "job123456789abc", CardAction: discovery.Completed}
 	_, markup := discoveryRecommendationCard(discovery.Card{Token: "card", Tracks: []discovery.Track{track}, Requested: 1}, 0)
-	if got := buttonRowTexts(markup); len(got) != 2 || len(got[0]) != 1 || got[0][0] != "查看歌曲" || got[1][0] != "换一首" || got[1][1] != "更多设置" || got[1][2] != "取消" {
+	if got := buttonRowTexts(markup); len(got) != 2 || len(got[0]) != 1 || got[0][0] != "查看歌曲" || got[1][0] != "换一首" || got[1][1] != "更多设置" {
 		t.Fatalf("completed rediscover rows = %#v", got)
 	}
 	if markup.InlineKeyboard[0][0].Data != "view|job123456789abc" {
@@ -1591,7 +1591,7 @@ func TestCompletedRecommendationOffersTheIngestedCard(t *testing.T) {
 	tasteTrack := track
 	tasteTrack.CardAction = discovery.Completed
 	_, tasteMarkup := discoveryRecommendationCard(discovery.Card{Token: "card", Kind: discovery.TasteCardKind, Taste: &discovery.TasteCard{}, Tracks: []discovery.Track{tasteTrack}}, 0)
-	if got := buttonRowTexts(tasteMarkup); len(got) != 3 || got[0][0] != "查看歌曲" || got[1][0] != "换一首" || got[1][1] != "更多设置" || got[2][0] != "像曲库这首" {
+	if got := buttonRowTexts(tasteMarkup); len(got) != 2 || got[0][0] != "查看歌曲" || got[1][0] != "换一首" || got[1][1] != "更多设置" {
 		t.Fatalf("completed taste rows = %#v", got)
 	}
 	running := track

@@ -254,7 +254,7 @@ func discoveryPlatformMenu() (string, *tb.ReplyMarkup) {
 	markup := &tb.ReplyMarkup{}
 	appendDiscoveryRows(markup,
 		markup.Row(markup.Data("网易云", discoveryCallbackUnique, "source", "netease"), markup.Data("QQ 音乐", discoveryCallbackUnique, "source", "qq")),
-		markup.Row(markup.Data("随机选择 QQ / 网易云", discoveryCallbackUnique, "find_auto", "1")),
+		markup.Row(markup.Data(discoveryAutoPlatformLabel, discoveryCallbackUnique, "find_auto", "1")),
 		markup.Row(markup.Data("YouTube", discoveryCallbackUnique, "source", "youtube")),
 		markup.Row(markup.Data("取消", discoveryCallbackUnique, "cancel", "menu"), markup.Data("收藏同步", discoveryCallbackUnique, "favorites", "menu")),
 	)
@@ -455,10 +455,10 @@ func discoveryRecommendationCard(card discovery.Card, page int) (string, *tb.Rep
 	markup := &tb.ReplyMarkup{}
 	if len(card.Tracks) == 0 {
 		if card.Taste != nil {
-			appendTasteActions(markup, card)
+			appendTasteActions(markup, card, 0)
 			return "🎵 <b>个性化推荐</b>\n\n" + tasteSeedLine(card) + utils.EscapeHTML(card.Taste.Notice), markup
 		}
-		if card.Managed && card.Kind == "recommend" {
+		if card.Kind == "recommend" {
 			appendRediscoverActions(markup, card, 0)
 			notice := card.Notice
 			if notice == "" {
@@ -531,7 +531,7 @@ func discoverySongButtons(markup *tb.ReplyMarkup, card discovery.Card, page int)
 	}
 	track := card.Tracks[page]
 	index := strconv.Itoa(page)
-	if track.CardAction == "" {
+	if track.CardAction == "" && card.Kind == discovery.FavoriteBatchKind {
 		appendDiscoveryRows(markup, markup.Row(
 			markup.Data("入库", discoveryCallbackUnique, "download", card.Token, index),
 			markup.Data("不再推荐", discoveryCallbackUnique, "ignore", card.Token, index),
@@ -559,17 +559,21 @@ func discoverySongButtons(markup *tb.ReplyMarkup, card discovery.Card, page int)
 		))
 	}
 	if card.Taste != nil {
-		appendTasteActions(markup, card)
+		appendTasteActions(markup, card, page)
 		return
 	}
-	next := markup.Data("换一首", discoveryCallbackUnique, "find", track.Platform, strconv.Itoa(rediscoverCardRequested(card)), card.Token)
-	if card.AutoPlatform {
-		next = markup.Data("换一首", discoveryCallbackUnique, "find_auto", strconv.Itoa(rediscoverCardRequested(card)), card.Token)
+	if card.Kind == discovery.FavoriteBatchKind {
+		next := markup.Data("换一首", discoveryCallbackUnique, "find", track.Platform, strconv.Itoa(rediscoverCardRequested(card)), card.Token)
+		if card.AutoPlatform {
+			next = markup.Data("换一首", discoveryCallbackUnique, "find_auto", strconv.Itoa(rediscoverCardRequested(card)), card.Token)
+		}
+		appendDiscoveryRows(markup, markup.Row(next,
+			markup.Data("更多设置", discoveryCallbackUnique, "rediscover_settings", card.Token),
+			markup.Data("取消", discoveryCallbackUnique, "cancel", card.Token),
+		))
+		return
 	}
-	appendDiscoveryRows(markup, markup.Row(next,
-		markup.Data("更多设置", discoveryCallbackUnique, "rediscover_settings", card.Token),
-		markup.Data("取消", discoveryCallbackUnique, "cancel", card.Token),
-	))
+	appendRediscoverActions(markup, card, page)
 }
 
 func (app *BotApp) showRediscoverSettings(c tb.Context, token string) error {
@@ -595,14 +599,26 @@ func (app *BotApp) showRediscoverSettings(c tb.Context, token string) error {
 
 func rediscoverSettingsMarkup(card discovery.Card) *tb.ReplyMarkup {
 	markup := &tb.ReplyMarkup{}
+	platform := card.FindPlatform
+	if platform == "" && card.Page >= 0 && card.Page < len(card.Tracks) {
+		platform = card.Tracks[card.Page].Platform
+	}
+	button := func(label, value string) tb.Btn {
+		return markup.Data(discoverySelectedLabel(label, !card.AutoPlatform && platform == value), discoveryCallbackUnique, "rediscover_platform", card.Token, value)
+	}
+	close := markup.Data("关闭", discoveryCallbackUnique, "cancel", card.Token)
+	if card.Managed && len(card.Tracks) > 0 {
+		close = songCardButton(markup, card, "关闭", "close", card.Page)
+	}
 	markup.Inline(
 		markup.Row(
-			markup.Data("网易云", discoveryCallbackUnique, "rediscover_platform", card.Token, "netease"),
-			markup.Data("QQ 音乐", discoveryCallbackUnique, "rediscover_platform", card.Token, "qq"),
+			button("网易云", "netease"),
+			button("QQ 音乐", "qq"),
 		),
-		markup.Row(markup.Data("YouTube", discoveryCallbackUnique, "rediscover_platform", card.Token, "youtube")),
-		markup.Row(markup.Data("随机选择 QQ / 网易云", discoveryCallbackUnique, "find_auto", "1", card.Token)),
+		markup.Row(button("YouTube", "youtube")),
+		markup.Row(markup.Data(discoverySelectedLabel(discoveryAutoPlatformLabel, card.AutoPlatform), discoveryCallbackUnique, "find_auto", "1", card.Token)),
 		markup.Row(markup.Data("返回歌曲卡片", discoveryCallbackUnique, "rediscover_back", card.Token)),
+		markup.Row(close),
 	)
 	return markup
 }
@@ -1152,6 +1168,21 @@ func sendDiscoveryText(bot tb.API, chatID int64, text string, markup *tb.ReplyMa
 }
 
 func (app *BotApp) renderFavorites(ctx context.Context, user int64) (string, *tb.ReplyMarkup, error) {
+	return app.renderFavoriteCard(ctx, user, false)
+}
+
+func (app *BotApp) showFavoriteSettings(c tb.Context, notice string) error {
+	text, markup, err := app.renderFavoriteCard(context.Background(), c.Sender().ID, true)
+	if err != nil {
+		return answerOnCard(c, utils.EscapeHTML(err.Error()), discoveryFavoritesShortcut(), true)
+	}
+	if notice != "" {
+		text = utils.EscapeHTML(notice) + "\n\n" + text
+	}
+	return answerOnCard(c, text, markup, true)
+}
+
+func (app *BotApp) renderFavoriteCard(ctx context.Context, user int64, platformSettings bool) (string, *tb.ReplyMarkup, error) {
 	bindings, err := app.discovery.Store.Bindings(ctx, user)
 	if err != nil {
 		return "", nil, errors.New("读取收藏状态失败")
@@ -1161,7 +1192,11 @@ func (app *BotApp) renderFavorites(ctx context.Context, user int64) (string, *tb
 		return "", nil, errors.New("读取入库队列失败")
 	}
 	var text strings.Builder
-	text.WriteString("🎵 <b>收藏同步</b>\n")
+	if platformSettings {
+		text.WriteString("⚙️ <b>平台设置</b>\n")
+	} else {
+		text.WriteString("🎵 <b>收藏同步</b>\n")
+	}
 	text.WriteString("──────────────────\n")
 	if !app.discovery.Enabled {
 		text.WriteString("<i>自动同步未启用</i>\n")
@@ -1172,12 +1207,15 @@ func (app *BotApp) renderFavorites(ctx context.Context, user int64) (string, *tb
 	}
 	markup := &tb.ReplyMarkup{}
 	var sections []string
+	syncable := false
 	for _, platform := range []string{"netease", "qq", "youtube"} {
 		binding, ok := byPlatform[platform]
 		name := aichat.PlatformLabel(platform)
 		if !ok {
 			sections = append(sections, fmt.Sprintf("<b>%s</b> · 未绑定", utils.EscapeHTML(name)))
-			appendDiscoveryRows(markup, markup.Row(markup.Data("绑定"+strings.ReplaceAll(name, " ", ""), discoveryCallbackUnique, "probe", platform)))
+			if platformSettings {
+				appendDiscoveryRows(markup, markup.Row(markup.Data("绑定"+name, discoveryCallbackUnique, "probe", platform)))
+			}
 			continue
 		}
 		var block strings.Builder
@@ -1200,21 +1238,29 @@ func (app *BotApp) renderFavorites(ctx context.Context, user int64) (string, *tb
 			}
 		}
 		sections = append(sections, block.String())
+		canSync := app.discovery.Enabled && !binding.PausedByUser
+		syncable = syncable || canSync
+		if !platformSettings {
+			continue
+		}
 		action, verb := "pause", "暂停"
 		if binding.PausedByUser {
 			action, verb = "resume", "恢复"
 		}
-		buttons := markup.Row(
-			markup.Data("重绑", discoveryCallbackUnique, "probe", platform),
-			markup.Data(verb, discoveryCallbackUnique, action, platform),
-		)
-		if app.discovery.Enabled && !binding.PausedByUser {
-			buttons = append(buttons, markup.Data("同步 "+name, discoveryCallbackUnique, "sync", platform))
+		var buttons tb.Row
+		if canSync {
+			buttons = append(buttons, markup.Data("同步"+name, discoveryCallbackUnique, "sync", platform))
 		}
+		buttons = append(buttons, markup.Data(verb+name, discoveryCallbackUnique, action, platform, "platform_settings"))
 		appendDiscoveryRows(markup, buttons)
+		appendDiscoveryRows(markup, markup.Row(markup.Data("重新绑定"+name, discoveryCallbackUnique, "probe", platform)))
 	}
 	if len(sections) > 0 {
 		text.WriteString(strings.Join(sections, "\n\n"))
+	}
+	if platformSettings {
+		appendDiscoveryRows(markup, markup.Row(markup.Data("返回收藏同步", discoveryCallbackUnique, "favorites", "menu")))
+		return text.String(), markup, nil
 	}
 	text.WriteString("\n\n<b>入库</b>\n")
 	var queue []string
@@ -1229,26 +1275,35 @@ func (app *BotApp) renderFavorites(ctx context.Context, user int64) (string, *tb
 		text.WriteString("暂无任务")
 	}
 	text.WriteByte('\n')
-	actions := tb.Row{markup.Data("找回遗珠", discoveryCallbackUnique, "history", "menu")}
-	if app.discovery.Enabled {
+	var actions tb.Row
+	if syncable {
 		actions = append(actions, markup.Data("同步全部", discoveryCallbackUnique, "sync", "menu"))
 	}
+	actions = append(actions, markup.Data("刷新状态", discoveryCallbackUnique, "favorites", "menu"))
 	appendDiscoveryRows(markup, actions)
+	var attention tb.Row
 	if counts[discovery.NeedsConfirmation] > 0 {
-		appendDiscoveryRows(markup, markup.Row(markup.Data("处理待确认", discoveryCallbackUnique, "pending", "0")))
+		attention = append(attention, markup.Data(fmt.Sprintf("处理待确认 · %d", counts[discovery.NeedsConfirmation]), discoveryCallbackUnique, "pending", "0"))
 	}
 	if counts[discovery.Failed] > 0 {
-		appendDiscoveryRows(markup, markup.Row(
-			markup.Data("查看异常", discoveryCallbackUnique, "failed", "0"),
-			markup.Data("重试", discoveryCallbackUnique, "retry", "menu"),
-		))
+		attention = append(attention, markup.Data(fmt.Sprintf("查看异常 · %d", counts[discovery.Failed]), discoveryCallbackUnique, "failed", "0"))
+	}
+	if len(attention) > 0 {
+		appendDiscoveryRows(markup, attention)
 	}
 	if counts[discovery.PendingUpload] > 0 {
 		appendDiscoveryRows(markup, markup.Row(
-			markup.Data("查看待上传", discoveryCallbackUnique, "pending_upload", "0"),
-			markup.Data("检查上传", discoveryCallbackUnique, "status", "menu"),
+			markup.Data(fmt.Sprintf("查看待上传 · %d", counts[discovery.PendingUpload]), discoveryCallbackUnique, "pending_upload", "0"),
+			markup.Data("检查入库", discoveryCallbackUnique, "status", "menu"),
 		))
 	}
+	if counts[discovery.Failed] > 0 {
+		appendDiscoveryRows(markup, markup.Row(markup.Data("重试全部异常", discoveryCallbackUnique, "retry", "menu")))
+	}
+	appendDiscoveryRows(markup, markup.Row(
+		markup.Data("平台设置", discoveryCallbackUnique, "platform_settings", "menu"),
+		markup.Data("找回遗珠", discoveryCallbackUnique, "history", "menu"),
+	))
 	return text.String(), markup, nil
 }
 
@@ -1710,7 +1765,7 @@ func (app *BotApp) HandleDiscoveryCallback(c tb.Context) error {
 			return err
 		}
 		return app.showDiscoveryPendingUpload(c, page)
-	case "probe", "pause", "resume", "sync", "history", "favorites", "retry", "switch_source", "dismiss_job", "status", "accept", "reject":
+	case "probe", "pause", "resume", "sync", "history", "favorites", "platform_settings", "retry", "switch_source", "dismiss_job", "status", "accept", "reject":
 		if err := c.Respond(&tb.CallbackResponse{Text: callbackNotice}); err != nil {
 			return err
 		}
@@ -1718,6 +1773,8 @@ func (app *BotApp) HandleDiscoveryCallback(c tb.Context) error {
 		switch action {
 		case "probe":
 			return app.previewFavoriteBinding(c, key)
+		case "platform_settings":
+			return app.showFavoriteSettings(c, "")
 		case "pause", "resume":
 			if err := app.discovery.Store.Pause(ctx, c.Sender().ID, key, action == "pause"); err != nil {
 				logFavoritePause(key, action == "pause", err)
@@ -1725,10 +1782,14 @@ func (app *BotApp) HandleDiscoveryCallback(c tb.Context) error {
 			}
 			logFavoritePause(key, action == "pause", nil)
 			name := aichat.PlatformLabel(key)
+			notice := "✅ 已恢复" + name + "的自动同步。"
 			if action == "pause" {
-				return app.presentFavorites(c, "✅ 已暂停"+name+"的自动同步。")
+				notice = "✅ 已暂停" + name + "的自动同步。"
 			}
-			return app.presentFavorites(c, "✅ 已恢复"+name+"的自动同步。")
+			if len(args) == 3 && args[2] == "platform_settings" {
+				return app.showFavoriteSettings(c, notice)
+			}
+			return app.presentFavorites(c, notice)
 		case "sync":
 			if key != "menu" && !validRediscoverPlatform(key) {
 				return app.presentFavorites(c, "收藏平台无效。")

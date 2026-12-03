@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +16,10 @@ import (
 	"github.com/nichuanfang/gymdl/utils"
 	tb "gopkg.in/telebot.v4"
 )
+
+const serviceStatusCallbackUnique = "svc_status"
+
+var serviceStatusEndpoint = tb.InlineButton{Unique: serviceStatusCallbackUnique}
 
 type serviceStatus struct {
 	Active             []string
@@ -37,11 +42,74 @@ type serviceStatus struct {
 
 // StatusCommand reports download, upload and cookie state without calling the model.
 func (app *BotApp) StatusCommand(c tb.Context) error {
+	return app.presentServiceStatus(c)
+}
+
+func (app *BotApp) presentServiceStatus(c tb.Context) error {
 	var user int64
 	if c.Sender() != nil {
 		user = c.Sender().ID
 	}
-	return c.Send(formatServiceStatus(app.collectServiceStatus(time.Now(), user)))
+	status := app.collectServiceStatus(time.Now(), user)
+	markup := &tb.ReplyMarkup{}
+	if c.Chat() != nil && user != 0 {
+		button := func(label, action string) tb.Btn {
+			return markup.Data(label, serviceStatusCallbackUnique, action, strconv.FormatInt(user, 10), strconv.FormatInt(c.Chat().ID, 10))
+		}
+		row := markup.Row(button("刷新状态", "refresh"))
+		discoveryReady := app.discoveryAvailable(c) == nil && app.discovery.Store != nil
+		if discoveryReady {
+			row = append(row, button("收藏同步", "favorites"))
+		}
+		appendDiscoveryRows(markup, row)
+		if discoveryReady {
+			var attention tb.Row
+			if status.DiscoveryNeedsReview > 0 {
+				attention = append(attention, button(fmt.Sprintf("处理待确认 · %d", status.DiscoveryNeedsReview), "pending"))
+			}
+			if status.DiscoveryFailed > 0 {
+				attention = append(attention, button(fmt.Sprintf("查看入库异常 · %d", status.DiscoveryFailed), "failed"))
+			}
+			if len(attention) > 0 {
+				appendDiscoveryRows(markup, attention)
+			}
+		}
+	}
+	return answerOnCard(c, formatServiceStatus(status), markup, false)
+}
+
+func (app *BotApp) HandleServiceStatusCallback(c tb.Context) error {
+	args := c.Args()
+	if len(args) != 3 || c.Sender() == nil || c.Chat() == nil || c.Message() == nil ||
+		app.cfg == nil || app.cfg.Telegram == nil || !app.allowedTelegramUser(c.Sender().ID) ||
+		args[1] != strconv.FormatInt(c.Sender().ID, 10) || args[2] != strconv.FormatInt(c.Chat().ID, 10) {
+		return c.Respond(&tb.CallbackResponse{Text: "这张状态卡片不可用，请重新发送 /status。", ShowAlert: true})
+	}
+	action := args[0]
+	if action != "refresh" {
+		if action != "favorites" && action != "pending" && action != "failed" {
+			return c.Respond(&tb.CallbackResponse{Text: "按钮无效，请重新发送 /status。", ShowAlert: true})
+		}
+		if err := app.discoveryAvailable(c); err != nil {
+			return c.Respond(&tb.CallbackResponse{Text: err.Error(), ShowAlert: true})
+		}
+		if app.discovery.Store == nil {
+			return c.Respond(&tb.CallbackResponse{Text: "收藏服务尚未就绪，请稍后重试。", ShowAlert: true})
+		}
+	}
+	if err := c.Respond(); err != nil {
+		return err
+	}
+	switch action {
+	case "favorites":
+		return app.showFavorites(c)
+	case "pending":
+		return app.showDiscoveryPending(c, 0)
+	case "failed":
+		return app.showDiscoveryFailed(c, 0)
+	default:
+		return app.presentServiceStatus(c)
+	}
 }
 
 func (app *BotApp) collectServiceStatus(now time.Time, user int64) serviceStatus {
@@ -219,18 +287,6 @@ func formatServiceStatus(status serviceStatus) string {
 			text.WriteByte('\n')
 		}
 	}
-	if status.LastFailure == "" && status.DiscoveryFailed == 0 {
-		text.WriteString("失败：最近没有失败记录\n")
-	} else if status.LastFailure != "" {
-		text.WriteString("失败：")
-		text.WriteString(status.LastFailure)
-		text.WriteString("\n")
-		if status.DiscoveryFailed > 0 {
-			fmt.Fprintf(&text, "收藏失败：%d 个，发送 /favorites 查看\n", status.DiscoveryFailed)
-		}
-	} else {
-		fmt.Fprintf(&text, "失败：收藏入库异常 %d 个，发送 /favorites 查看\n", status.DiscoveryFailed)
-	}
 
 	pending := make([]string, 0, 3)
 	if status.PendingUnavailable {
@@ -259,13 +315,26 @@ func formatServiceStatus(status serviceStatus) string {
 	} else {
 		text.WriteString("入库：没有待上传\n")
 	}
+	if status.LastFailure == "" && status.DiscoveryFailed == 0 {
+		text.WriteString("失败：最近没有失败记录\n")
+	} else if status.LastFailure != "" {
+		text.WriteString("失败：")
+		text.WriteString(status.LastFailure)
+		text.WriteString("\n")
+		if status.DiscoveryFailed > 0 {
+			fmt.Fprintf(&text, "收藏失败：%d 个，发送 /favorites 查看\n", status.DiscoveryFailed)
+		}
+	} else {
+		fmt.Fprintf(&text, "失败：收藏入库异常 %d 个，发送 /favorites 查看\n", status.DiscoveryFailed)
+	}
+
 	switch {
 	case !status.CookieKnown:
 		text.WriteString("Cookie：未配置")
 	case !status.CookieExists:
 		text.WriteString("Cookie：还没有文件，网易云、B 站、YouTube 下载会失败")
 	default:
-		text.WriteString("Cookie：更新于 ")
+		text.WriteString("Cookie：文件更新于 ")
 		text.WriteString(status.CookieModTime.Format("01-02 15:04"))
 	}
 	return text.String()

@@ -20,6 +20,23 @@ func songCardButton(markup *tb.ReplyMarkup, card discovery.Card, label, action s
 	return markup.Data(label, discoveryCallbackUnique, "song", card.Token, action, strconv.Itoa(page))
 }
 
+func appendRecommendationActions(markup *tb.ReplyMarkup, card discovery.Card, page int, next, settings tb.Btn) {
+	if page >= 0 && page < len(card.Tracks) && card.Tracks[page].CardAction == "" && card.Kind != discovery.FavoriteBatchKind {
+		button := func(label, action string) tb.Btn {
+			if card.Managed {
+				return songCardButton(markup, card, label, action, page)
+			}
+			return markup.Data(label, discoveryCallbackUnique, action, card.Token, strconv.Itoa(page))
+		}
+		appendDiscoveryRows(markup,
+			markup.Row(button("入库", "download"), next),
+			markup.Row(button("不再推荐", "ignore"), settings),
+		)
+		return
+	}
+	appendDiscoveryRows(markup, markup.Row(next, settings))
+}
+
 func songCardButtons(markup *tb.ReplyMarkup, card discovery.Card, page int) {
 	track := card.Tracks[page]
 	button := func(label, action string) tb.Btn {
@@ -27,7 +44,9 @@ func songCardButtons(markup *tb.ReplyMarkup, card discovery.Card, page int) {
 	}
 	switch track.CardAction {
 	case "":
-		appendDiscoveryRows(markup, markup.Row(button("入库", "download"), button("不再推荐", "ignore")))
+		if card.Kind == discovery.FavoriteBatchKind {
+			appendDiscoveryRows(markup, markup.Row(button("入库", "download"), button("不再推荐", "ignore")))
+		}
 	case "dismissed":
 		appendDiscoveryRows(markup, markup.Row(button("恢复推荐", "restore")))
 	case discovery.Queued:
@@ -50,6 +69,13 @@ func songCardButtons(markup *tb.ReplyMarkup, card discovery.Card, page int) {
 		}
 		appendDiscoveryRows(markup, markup.Row(button(label, "detail")))
 	}
+	if card.Kind != discovery.FavoriteBatchKind {
+		if card.Taste != nil {
+			appendTasteActions(markup, card, page)
+		} else {
+			appendRediscoverActions(markup, card, page)
+		}
+	}
 	var nav tb.Row
 	if page > 0 {
 		nav = append(nav, button("上一首", "prev"))
@@ -60,30 +86,24 @@ func songCardButtons(markup *tb.ReplyMarkup, card discovery.Card, page int) {
 	if len(nav) > 0 {
 		appendDiscoveryRows(markup, nav)
 	}
-	switch card.Kind {
-	case discovery.FavoriteBatchKind:
+	if card.Kind == discovery.FavoriteBatchKind {
 		appendDiscoveryRows(markup, markup.Row(button("收藏同步", "overview")))
-	case discovery.TasteCardKind:
-		appendTasteActions(markup, card)
-	default:
-		appendRediscoverActions(markup, card, page)
 	}
 }
 
 func appendRediscoverActions(markup *tb.ReplyMarkup, card discovery.Card, page int) {
 	platform, label := card.FindPlatform, "换一首"
-	close := songCardButton(markup, card, "关闭", "close", page)
 	if len(card.Tracks) == 0 {
 		label = "再找一次"
-		close = markup.Data("关闭", discoveryCallbackUnique, "cancel", card.Token)
 	} else if platform == "" {
 		platform = card.Tracks[page].Platform
 	}
-	next := markup.Data(label, discoveryCallbackUnique, "find", platform, "1", card.Token)
+	limit := strconv.Itoa(rediscoverCardRequested(card))
+	next := markup.Data(label, discoveryCallbackUnique, "find", platform, limit, card.Token)
 	if card.AutoPlatform {
-		next = markup.Data(label, discoveryCallbackUnique, "find_auto", "1", card.Token)
+		next = markup.Data(label, discoveryCallbackUnique, "find_auto", limit, card.Token)
 	}
-	appendDiscoveryRows(markup, markup.Row(next, markup.Data("更多设置", discoveryCallbackUnique, "rediscover_settings", card.Token), close))
+	appendRecommendationActions(markup, card, page, next, markup.Data("更多设置", discoveryCallbackUnique, "rediscover_settings", card.Token))
 	if card.Notice != "" && !card.AutoPlatform && platform != "youtube" {
 		other := otherDiscoveryPlatform(platform)
 		appendDiscoveryRows(markup, markup.Row(markup.Data("试试 "+aichat.PlatformLabel(other), discoveryCallbackUnique, "rediscover_platform", card.Token, other)))
@@ -282,7 +302,9 @@ func (app *BotApp) handleManagedSongAction(c tb.Context, token string, args []st
 		return c.Respond(&tb.CallbackResponse{Text: "卡片已更新或过期，请使用当前按钮"})
 	}
 	action := args[0]
-	if (card.View == "overview" && action != "batch") || card.View == "settings" || (action == "batch" && card.View != "overview") {
+	if (card.View == "overview" && action != "batch") ||
+		(card.View == "settings" && (action != "close" || card.Kind != "recommend")) ||
+		(action == "batch" && card.View != "overview") {
 		return c.Respond(&tb.CallbackResponse{Text: "请使用当前页面的按钮"})
 	}
 	if action == "batch" {

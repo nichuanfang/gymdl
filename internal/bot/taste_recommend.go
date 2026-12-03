@@ -48,7 +48,7 @@ func tasteHistoryOwner(cfg *config.TelegramConfig) int64 {
 	return 0
 }
 
-func appendTasteActions(markup *tb.ReplyMarkup, card discovery.Card) {
+func appendTasteActions(markup *tb.ReplyMarkup, card discovery.Card, page int) {
 	button := func(label string, args ...string) tb.Btn {
 		return markup.Data(label, discoveryCallbackUnique, append([]string{"taste", card.Token}, args...)...)
 	}
@@ -56,10 +56,8 @@ func appendTasteActions(markup *tb.ReplyMarkup, card discovery.Card) {
 	if len(card.Tracks) == 0 {
 		next = "再找一次"
 	}
-	rows := []tb.Row{
-		markup.Row(button(next, "next"), button("更多设置", "settings")),
-		markup.Row(markup.QueryChat("像曲库这首", recommendLibraryPrefix)),
-	}
+	appendRecommendationActions(markup, card, page, button(next, "next"), button("更多设置", "settings"))
+	var rows []tb.Row
 	if card.Taste != nil && card.Taste.Notice != "" && !card.Taste.Request.AutoPlatform {
 		switch card.Taste.Request.Platform {
 		case "netease":
@@ -68,22 +66,42 @@ func appendTasteActions(markup *tb.ReplyMarkup, card discovery.Card) {
 			rows = append(rows, markup.Row(button("试试网易云", "platform", "netease")))
 		}
 	}
-	if card.Taste != nil && strings.TrimSpace(card.Taste.Request.SeedArtist) != "" {
-		rows = append(rows, markup.Row(button("按我的口味", "clear_seed")))
-	}
 	appendDiscoveryRows(markup, rows...)
+}
+
+const discoveryAutoPlatformLabel = "自动选择（网易云 / QQ）"
+
+func discoverySelectedLabel(label string, selected bool) string {
+	if selected {
+		return "✓ " + label
+	}
+	return label
 }
 
 func tasteSettingsMarkup(card discovery.Card) *tb.ReplyMarkup {
 	markup := &tb.ReplyMarkup{}
+	var request discovery.TasteRequest
+	if card.Taste != nil {
+		request = card.Taste.Request
+	}
 	button := func(label string, args ...string) tb.Btn {
+		selected := false
+		switch args[0] {
+		case "scene":
+			filter, _ := request.Filter.WithScene(args[1])
+			selected = filter == request.Filter
+		case "platform":
+			auto := request.AutoPlatform || request.Platform == discovery.TasteBoth
+			selected = (auto && args[1] == discovery.TasteBoth) || (!auto && args[1] == request.Platform)
+		}
+		label = discoverySelectedLabel(label, selected)
 		return markup.Data(label, discoveryCallbackUnique, append([]string{"taste", card.Token}, args...)...)
 	}
 	rows := []tb.Row{
 		markup.Row(button("通勤", "scene", "commute"), button("放松", "scene", "relax"), button("运动", "scene", "workout")),
 		markup.Row(button("睡前", "scene", "sleep"), button("按口味", "scene", "taste")),
 		markup.Row(button("网易云", "platform", "netease"), button("QQ 音乐", "platform", "qq")),
-		markup.Row(button("自动选择（网易云 / QQ）", "platform", discovery.TasteBoth)),
+		markup.Row(button(discoveryAutoPlatformLabel, "platform", discovery.TasteBoth)),
 		markup.Row(markup.QueryChat("像曲库这首", recommendLibraryPrefix)),
 	}
 	if card.Taste != nil && strings.TrimSpace(card.Taste.Request.SeedArtist) != "" {

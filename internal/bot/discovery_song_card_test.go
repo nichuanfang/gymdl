@@ -17,6 +17,150 @@ import (
 	tb "gopkg.in/telebot.v4"
 )
 
+func TestRecommendationCardStateActions(t *testing.T) {
+	for _, kind := range []string{"recommend", discovery.TasteCardKind} {
+		for _, state := range []string{"", "dismissed", discovery.Queued, discovery.NeedsConfirmation, discovery.Failed, discovery.Completed} {
+			t.Run(kind+"/"+state, func(t *testing.T) {
+				card := discovery.Card{Kind: kind, Managed: true, Token: "card", Tracks: []discovery.Track{
+					{Platform: "netease", CardAction: state, IngestID: "job"},
+				}}
+				if kind == discovery.TasteCardKind {
+					card.Taste = &discovery.TasteCard{Request: discovery.TasteRequest{SeedArtist: "Artist"}}
+				}
+				_, markup := discoveryRecommendationCard(card, 0)
+				labels := buttonTexts(markup)
+				if !labels["换一首"] || !labels["更多设置"] || labels["关闭"] || labels["像曲库这首"] || labels["按我的口味"] {
+					t.Fatalf("unexpected main actions: %v", buttonRowTexts(markup))
+				}
+				if labels["入库"] != (state == "") || labels["不再推荐"] != (state == "") {
+					t.Fatalf("song actions do not match state %q: %v", state, buttonRowTexts(markup))
+				}
+				for _, action := range map[string][]string{
+					"dismissed": {"恢复推荐"}, discovery.NeedsConfirmation: {"确认入库", "不再处理"},
+					discovery.Failed: {"重试", "换平台", "不再处理"}, discovery.Completed: {"查看详情"},
+				}[state] {
+					if !labels[action] {
+						t.Fatalf("state %q lost %s", state, action)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestRecommendationEmptyRecoveryActions(t *testing.T) {
+	for _, managed := range []bool{false, true} {
+		for _, kind := range []string{"recommend", discovery.TasteCardKind} {
+			card := discovery.Card{Kind: kind, Managed: managed, Token: "card", FindPlatform: "netease", Notice: "Not found"}
+			if kind == discovery.TasteCardKind {
+				card.Taste = &discovery.TasteCard{Notice: "Not found", Request: discovery.TasteRequest{Platform: "netease"}}
+			}
+			_, markup := discoveryRecommendationCard(card, 0)
+			rows := buttonRowTexts(markup)
+			if len(rows) < 2 || fmt.Sprint(rows[0]) != "[再找一次 更多设置]" || fmt.Sprint(rows[1]) != "[试试 QQ 音乐]" {
+				t.Fatalf("empty %s managed=%t lost recovery actions: %v", kind, managed, rows)
+			}
+		}
+	}
+}
+
+func TestRediscoverSettingsCloseThroughTelebot(t *testing.T) {
+	for _, variant := range []string{"managed", "empty", "legacy"} {
+		t.Run(variant, func(t *testing.T) {
+			store, err := discovery.Open(filepath.Join(t.TempDir(), "close.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			ctx := t.Context()
+			track := discovery.Track{Platform: "netease", ID: "1", Title: "Song", Artist: "Artist"}
+			jobID, err := store.Enqueue(ctx, 1, 1, track)
+			if err != nil {
+				t.Fatal(err)
+			}
+			track.CardAction, track.IngestID = discovery.Queued, jobID
+			card := discovery.Card{User: 1, Chat: 1, MessageID: 42, Kind: "recommend", Managed: variant != "legacy", Tracks: []discovery.Track{track}}
+			if variant == "empty" {
+				card.Tracks = nil
+			}
+			card, err = store.SaveCard(ctx, card)
+			if err != nil {
+				t.Fatal(err)
+			}
+			responses := 0
+			var edits []string
+			var settingsMarkup string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if strings.HasSuffix(r.URL.Path, "answerCallbackQuery") {
+					responses++
+					fmt.Fprint(w, `{"ok":true,"result":true}`)
+					return
+				}
+				var data struct {
+					Text   string `json:"text"`
+					Markup string `json:"reply_markup"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&data); err != nil {
+					t.Error(err)
+				}
+				edits = append(edits, data.Text)
+				settingsMarkup = data.Markup
+				fmt.Fprint(w, `{"ok":true,"result":{"message_id":42,"chat":{"id":1,"type":"private"}}}`)
+			}))
+			defer server.Close()
+			bot, err := tb.NewBot(tb.Settings{Offline: true, Synchronous: true, Token: "1:test", URL: server.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			app := &BotApp{bot: bot, cfg: &config.Config{Telegram: &config.TelegramConfig{AllowedUsers: []string{"1", "2"}}}, discovery: &discovery.Service{Store: store}}
+			bot.Handle(&discoveryEndpoint, app.HandleDiscoveryCallback)
+			click := func(data string, user, chat int64, message int) {
+				bot.ProcessUpdate(tb.Update{Callback: &tb.Callback{ID: "cb", Data: data, Sender: &tb.User{ID: user}, Message: &tb.Message{ID: message, Chat: &tb.Chat{ID: chat, Type: tb.ChatPrivate}}}})
+			}
+			click("\fdiscovery|rediscover_settings|"+card.Token, 1, 1, 42)
+			if len(edits) != 1 {
+				t.Fatal("settings did not open")
+			}
+			var markup tb.ReplyMarkup
+			if err := json.Unmarshal([]byte(settingsMarkup), &markup); err != nil {
+				t.Fatal(err)
+			}
+			rows := markup.InlineKeyboard
+			closeButton := rows[len(rows)-1][0]
+			if len(closeButton.Data) > 64 {
+				t.Fatal("close callback exceeds Telegram limit")
+			}
+			click(closeButton.Data, 2, 1, 42)
+			click(closeButton.Data, 1, 2, 42)
+			click(closeButton.Data, 1, 1, 43)
+			if len(edits) != 1 {
+				t.Fatal("wrong owner, chat or message closed the card")
+			}
+			click(closeButton.Data, 1, 1, 42)
+			if len(edits) != 2 || (!strings.Contains(edits[1], "已关闭") && !strings.Contains(edits[1], "已取消")) {
+				t.Fatalf("close from settings failed: %v", edits)
+			}
+			saved, err := store.Card(ctx, card.Token, 1, 1)
+			if variant == "managed" {
+				if err != nil || saved.View != "closed" {
+					t.Fatalf("card was not closed: %+v %v", saved, err)
+				}
+			} else if err == nil {
+				t.Fatalf("cancelled card is still available: %v", err)
+			}
+			click(closeButton.Data, 1, 1, 42)
+			if responses != 6 || len(edits) != 2 {
+				t.Fatal("repeated close should acknowledge without editing")
+			}
+			job, err := store.Job(ctx, jobID)
+			if err != nil || job.State != discovery.Queued {
+				t.Fatalf("closing cancelled the queued job: %+v %v", job, err)
+			}
+		})
+	}
+}
+
 type downloadRoutingBot struct {
 	tb.API
 	sent []string
