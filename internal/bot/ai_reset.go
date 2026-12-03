@@ -1,6 +1,8 @@
 package bot
 
 import (
+	"context"
+
 	tb "gopkg.in/telebot.v4"
 
 	"github.com/nichuanfang/gymdl/utils"
@@ -16,8 +18,16 @@ func (app *BotApp) AIClearCommand(c tb.Context) error {
 	if err != nil {
 		return err
 	}
-	unlock := app.aiTurnLock(chatID)
+	ctx, ready, unlock, _ := app.enqueueAITurn(context.Background(), userID, chatID, true)
 	defer unlock()
+	select {
+	case <-ready:
+	case <-ctx.Done():
+		return deliverAIReply(c, message, "已由新的清空请求接替。", nil, "")
+	}
+	if ctx.Err() != nil {
+		return deliverAIReply(c, message, "已由新的清空请求接替。", nil, "")
+	}
 	if err := app.aiStore.Reset(userID, chatID); err != nil {
 		utils.WarnWithFormat("[AI] 清空对话失败 chat=%d: %v", chatID, err)
 		if _, editErr := c.Bot().Edit(message, "❌ 清空失败，请稍后重试。"); editErr != nil {

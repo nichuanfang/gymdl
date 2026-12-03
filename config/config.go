@@ -216,7 +216,7 @@ func (c *Config) setDefaults() {
 		if len(c.AI.SkillsDirs) == 0 {
 			c.AI.SkillsDirs = []string{"skills"}
 		}
-		if len(c.AI.EnabledSkills) == 0 {
+		if c.AI.EnabledSkills == nil {
 			c.AI.EnabledSkills = defaultMusicSkills()
 		}
 		if c.AI.MaxToolRounds <= 0 {

@@ -1,6 +1,48 @@
 package config
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/goccy/go-yaml"
+)
+
+func TestAISkillAllowListDistinguishesOmittedAndEmpty(t *testing.T) {
+	for _, tc := range []struct {
+		name, text string
+		disabled   bool
+	}{
+		{"omitted", "ai:\n  enable: true\n", false},
+		{"null", "ai:\n  enabled_skills: null\n", false},
+		{"empty", "ai:\n  enabled_skills: []\n", true},
+		{"explicit", "ai:\n  enabled_skills: [music-library-query]\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var c Config
+			if err := yaml.Unmarshal([]byte(tc.text), &c); err != nil {
+				t.Fatal(err)
+			}
+			c.setDefaults()
+			if (len(c.AI.EnabledSkills) == 0) != tc.disabled {
+				t.Fatalf("disabled=%t, skills=%v", tc.disabled, c.AI.EnabledSkills)
+			}
+			if tc.name == "explicit" && len(c.AI.EnabledSkills) != 1 {
+				t.Fatal("explicit allow-list was replaced")
+			}
+			encoded, err := yaml.Marshal(&c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var reloaded Config
+			if err := yaml.Unmarshal(encoded, &reloaded); err != nil {
+				t.Fatal(err)
+			}
+			reloaded.setDefaults()
+			if (len(reloaded.AI.EnabledSkills) == 0) != tc.disabled {
+				t.Fatal("saving and reloading changed the allow-list")
+			}
+		})
+	}
+}
 
 func TestAISetDefaultsFillsAgentFields(t *testing.T) {
 	c := &Config{}

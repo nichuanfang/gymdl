@@ -270,11 +270,15 @@ func (s *Store) History(userID, chatID int64, limit int) ([]Message, error) {
 	return out, rows.Err()
 }
 
-// MarkCandidateOwned flips the "已入库" badge only after the shared Telegram
-// download path reports at least one stored song.
+// MarkCandidateOwned records a confirmed library match.
 func (s *Store) MarkCandidateOwned(userID, chatID int64, token string) error {
-	_, err := s.db.Exec(`UPDATE ai_chat_candidates SET owned = 1 WHERE token = ? AND user_id = ? AND chat_id = ?`,
-		token, userID, chatID)
+	return s.SetCandidateOwned(userID, chatID, token, true)
+}
+
+// SetCandidateOwned refreshes a badge from the actual library snapshot.
+func (s *Store) SetCandidateOwned(userID, chatID int64, token string, owned bool) error {
+	_, err := s.db.Exec(`UPDATE ai_chat_candidates SET owned = ? WHERE token = ? AND user_id = ? AND chat_id = ?`,
+		boolToInt(owned), token, userID, chatID)
 	return err
 }
 

@@ -62,21 +62,18 @@ func (e *Engine) turnTimeout() time.Duration {
 	if budget < 60*time.Second {
 		budget = 60 * time.Second
 	}
-	if budget > 10*time.Minute {
-		budget = 10 * time.Minute
+	if budget > 3*time.Minute {
+		budget = 3 * time.Minute
 	}
 	return budget
 }
 
-// effectiveRounds is the tool-round budget actually used for this turn. The
-// prompt asks for 1-3 named tracks with one lookup each plus the final answer,
-// so a configured 4 cannot cover a normal recommendation turn; the floor is
-// raised to 6. A larger configured value is always respected. Both the loop and
-// turnTimeout use this, so they cannot disagree.
+// effectiveRounds respects explicit limits. Batched searches let several
+// recommendations share a tool round; only an unset limit uses the default.
 func (e *Engine) effectiveRounds() int {
 	rounds := e.cfg.MaxToolRounds
-	if rounds < 6 {
-		rounds = 6
+	if rounds <= 0 {
+		rounds = 4
 	}
 	return rounds
 }
@@ -123,6 +120,7 @@ func (e *Engine) Respond(ctx context.Context, in TurnInput) (*TurnOutput, error)
 	if err != nil {
 		return nil, err
 	}
+	history = boundedHistory(history)
 	profile, profileErr := e.history.Load(ctx)
 	collector := CollectorFrom(ctx)
 	if collector == nil {
@@ -164,6 +162,7 @@ func (e *Engine) Respond(ctx context.Context, in TurnInput) (*TurnOutput, error)
 	toolDefs := e.toolDefinitions()
 	var usedTools []string
 	var final string
+	toolBytesLeft := maxToolOutputBytes
 	for round := 0; round <= rounds; round++ {
 		req := openai.ChatCompletionRequest{
 			Model:       e.cfg.Model,
@@ -171,9 +170,19 @@ func (e *Engine) Respond(ctx context.Context, in TurnInput) (*TurnOutput, error)
 			Temperature: 0.4,
 			MaxTokens:   1200,
 		}
-		if len(toolDefs) > 0 && round < rounds {
+		if len(toolDefs) > 0 && round < rounds && toolBytesLeft > 0 {
 			req.Tools = toolDefs
 			req.ToolChoice = "auto"
+		}
+		// Count the complete request, including tool schemas and arguments.
+		// History and tool result budgets handle normal growth; this final
+		// guard also catches oversized configured prompts or remote schemas.
+		encoded, err := json.Marshal(req)
+		if err != nil {
+			return nil, fmt.Errorf("encode AI request: %w", err)
+		}
+		if len(encoded) > maxContextBytes {
+			return nil, fmt.Errorf("context budget exceeded")
 		}
 		reqCtx, cancel := context.WithTimeout(ctx, timeout)
 		resp, err := e.client.CreateChatCompletion(reqCtx, req)
@@ -206,7 +215,12 @@ func (e *Engine) Respond(ctx context.Context, in TurnInput) (*TurnOutput, error)
 				return nil, err
 			}
 			ReportProgress(ctx, progressLabel(call.Function.Name))
-			result := e.runTool(ctx, call.Function.Name, call.Function.Arguments, &usedTools)
+			result := `{"error":"本轮工具结果已达上限，请根据已有结果回答。"}`
+			if toolBytesLeft > 0 {
+				result = e.runTool(ctx, call.Function.Name, call.Function.Arguments, &usedTools)
+				result = boundedToolResult(result, min(maxToolResultBytes, toolBytesLeft))
+				toolBytesLeft -= len(result)
+			}
 			// Some gateways reject tool messages with blank content, and an
 			// empty payload also gives the model nothing to reason about.
 			if strings.TrimSpace(result) == "" {
@@ -224,6 +238,9 @@ func (e *Engine) Respond(ctx context.Context, in TurnInput) (*TurnOutput, error)
 	}
 	reply, keepReply, numbers := parseSongCards(final)
 	candidates := e.candidates(ctx, in, collector.Results(), numbers, reply, keepReply)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if reply == "" && len(candidates) == 0 {
 		reply = "这次没有可展示的结果。可以补充歌名或艺人后再试。"
 	}

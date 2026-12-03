@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +16,85 @@ import (
 	"go.uber.org/zap"
 	tb "gopkg.in/telebot.v4"
 )
+
+func TestAIClearCancelsActiveAndQueuedTurnsBeforeStartingFresh(t *testing.T) {
+	started := make(chan struct{})
+	var mu sync.Mutex
+	var userPrompts []string
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Messages []aichat.Message `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+			return
+		}
+		last := request.Messages[len(request.Messages)-1].Content
+		mu.Lock()
+		userPrompts = append(userPrompts, last)
+		mu.Unlock()
+		if last == "old" {
+			close(started)
+			select {
+			case <-r.Context().Done():
+			case <-time.After(5 * time.Second):
+				t.Error("clear did not cancel the provider request")
+			}
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"新对话"}}]}`)
+	}))
+	defer model.Close()
+	api, _ := maintTestBot(t)
+	store, err := aichat.OpenStore(filepath.Join(t.TempDir(), "chat.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	app := &BotApp{aiStore: store, cfg: &config.Config{AI: &config.AIConfig{Enable: true, BaseUrl: model.URL, Model: "m", ApiKey: "test-key"}}}
+	done := make(chan error, 2)
+	go func() { done <- app.runAITurn(maintContext(api, 7), "old") }()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("first AI request did not start")
+	}
+	go func() { done <- app.runAITurn(maintContext(api, 7), "queued") }()
+	waitForAITurnLockRefs(t, app, 7, 2)
+	cleared := make(chan error, 1)
+	go func() { cleared <- app.AIClearCommand(maintContext(api, 7)) }()
+	select {
+	case err := <-cleared:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("clear waited for the model instead of cancelling it")
+	}
+	for range 2 {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("cancelled turn did not exit")
+		}
+	}
+	if err := app.runAITurn(maintContext(api, 7), "fresh"); err != nil {
+		t.Fatal(err)
+	}
+	history, err := store.History(7, 7, 20)
+	if err != nil || len(history) != 2 || history[0].Content != "fresh" {
+		t.Fatalf("old context returned after clear: %+v, %v", history, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if strings.Join(userPrompts, ",") != "old,fresh" {
+		t.Fatalf("cancelled queued turn reached the provider: %v", userPrompts)
+	}
+}
 
 func TestAIChatContinuesWithIdlePlaylistAndAfterClear(t *testing.T) {
 	const chatID = int64(7)

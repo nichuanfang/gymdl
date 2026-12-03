@@ -7,14 +7,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/nichuanfang/gymdl/core"
 	"github.com/nichuanfang/gymdl/internal/aichat"
 	"github.com/nichuanfang/gymdl/internal/discovery"
 	"github.com/nichuanfang/gymdl/internal/gin/controller/web"
 	"github.com/nichuanfang/gymdl/internal/gin/task"
-	"github.com/nichuanfang/gymdl/internal/musicdedupe"
 	"github.com/nichuanfang/gymdl/utils"
 )
 
@@ -285,7 +283,7 @@ func (app *BotApp) aiTools() []aichat.Tool {
 				if core.GlobalLrcAPI == nil {
 					return `{"available":false,"reason":"歌词服务未配置"}`, nil
 				}
-				lyrics, err := core.GlobalLrcAPI.GetLyrics(strings.TrimSpace(title), strings.TrimSpace(artist), strings.TrimSpace(album))
+				lyrics, err := core.GlobalLrcAPI.GetLyricsContext(ctx, strings.TrimSpace(title), strings.TrimSpace(artist), strings.TrimSpace(album))
 				if err != nil {
 					return fmt.Sprintf(`{"available":true,"found":false,"reason":%q}`, utils.TruncateString(err.Error(), 200)), nil
 				}
@@ -624,30 +622,39 @@ func toolJSON(payload any) string {
 	return string(data)
 }
 
-// truncateToolResult bounds what a tool returns to the model. The marker tells
-// the model the data is incomplete so it narrows the next query instead of
-// treating a truncated list as exhaustive.
-func truncateToolResult(result string, maxBytes int) string {
-	if maxBytes <= 0 || len(result) <= maxBytes {
-		return result
-	}
-	cut := maxBytes
-	for cut > 0 && !utf8.RuneStart(result[cut]) {
-		cut--
-	}
-	return result[:cut] + "\n[结果已截断，请减少一次查询的歌名数量]"
-}
-
-func (app *BotApp) ownedChecker(ctx context.Context, title, artist, url string) (bool, error) {
-	if app.musicDedupe == nil {
-		return false, nil
-	}
-	identity := musicdedupe.Track{Title: title, Artist: artist, SourceURL: url}
-	match, err := app.musicDedupe.FindDuplicate(ctx, identity)
-	if err != nil {
+func (app *BotApp) ownedChecker(ctx context.Context, title, artist, _ string) (bool, error) {
+	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	return match != nil, nil
+	// Badge checks must not wait eight seconds per recommendation while the
+	// background library scan is still warming up.
+	snapshot := app.accompanimentLibrary()
+	if snapshot == nil {
+		return false, fmt.Errorf("曲库还在预热")
+	}
+	_, found := findWarmedTrack(snapshot.Files, title, artist)
+	return found, nil
+}
+
+// refreshAICandidateOwnership reuses the warmed snapshot without doing network
+// I/O in a callback. Download records remain a separate preflight signal.
+func (app *BotApp) refreshAICandidateOwnership(userID, chatID int64, items []aichat.Candidate) {
+	snapshot := app.accompanimentLibrary()
+	if snapshot == nil {
+		return
+	}
+	for i := range items {
+		_, owned := findWarmedTrack(snapshot.Files, items[i].Name, items[i].Artist)
+		if items[i].Owned == owned {
+			continue
+		}
+		items[i].Owned = owned
+		if app.aiStore != nil {
+			if err := app.aiStore.SetCandidateOwned(userID, chatID, items[i].Token, owned); err != nil {
+				utils.WarnWithFormat("[AI] 更新候选曲库状态失败")
+			}
+		}
+	}
 }
 
 func splitPlatforms(value any) []string {

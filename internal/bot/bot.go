@@ -66,6 +66,8 @@ type BotApp struct {
 	aiMCP                      []*aichat.MCPClient
 	aiMCPMu                    sync.Mutex
 	aiMCPTools                 []aichat.Tool
+	aiMCPRetryAt               time.Time
+	aiMCPRefreshing            bool
 	aiTurnMu                   sync.Mutex
 	aiTurnLocks                map[int64]*aiTurnLockEntry
 	aiBatchRunning             map[int64]struct{}
@@ -89,8 +91,14 @@ type BotApp struct {
 }
 
 type aiTurnLockEntry struct {
-	mu   sync.Mutex
-	refs int
+	refs  int
+	queue []*aiTurnWaiter
+}
+
+type aiTurnWaiter struct {
+	ready  chan struct{}
+	cancel context.CancelFunc
+	userID int64
 }
 
 // NewBotApp 创建机器人

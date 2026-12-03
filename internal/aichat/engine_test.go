@@ -103,7 +103,7 @@ func TestEngineLetsModelChooseToolByIntent(t *testing.T) {
 func TestEngineDoesNotRunToolsOnFinalRound(t *testing.T) {
 	const toolCall = `[{"id":"c1","type":"function","function":{"name":"check","arguments":"{}"}}]`
 	model := &fakeModel{}
-	for range 7 {
+	for range 4 {
 		model.responses = append(model.responses, completion("", toolCall))
 	}
 	server := httptest.NewServer(model)
@@ -119,7 +119,7 @@ func TestEngineDoesNotRunToolsOnFinalRound(t *testing.T) {
 	if _, err := engine.Respond(context.Background(), TurnInput{UserID: 1, ChatID: 1, Text: "检查"}); err != nil {
 		t.Fatal(err)
 	}
-	if calls != 6 || len(model.requests) != 7 || model.requests[6]["tools"] != nil {
+	if calls != 3 || len(model.requests) != 4 || model.requests[3]["tools"] != nil {
 		t.Fatalf("final response exceeded the tool budget: %d calls in %d requests", calls, len(model.requests))
 	}
 }
@@ -234,22 +234,24 @@ func TestTurnTimeoutBoundsWholeTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Configured 4 rounds are lifted to the 6-round floor (one lookup per
-	// recommended track plus the final answer), so the budget follows that.
-	if got := engine.turnTimeout(); got != 105*time.Second {
-		t.Fatalf("turn timeout = %v, want 105s for the effective 6 rounds", got)
+	if got := engine.turnTimeout(); got != 75*time.Second {
+		t.Fatalf("turn timeout = %v, want 75s for 4 tool rounds", got)
 	}
-	if got := engine.effectiveRounds(); got != 6 {
-		t.Fatalf("effective rounds = %d, want 6", got)
+	if got := engine.effectiveRounds(); got != 4 {
+		t.Fatalf("effective rounds = %d, want 4", got)
 	}
 	small, err := NewEngine(&config.AIConfig{ApiKey: "k", Model: "m", MaxToolRounds: 1, RequestTimeoutSeconds: 5},
 		store, HistorySource{}, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 6 rounds x 5s x 1.5 = 45s, below the 60s floor.
+	// Short requests retain the 60-second minimum for the whole turn.
 	if got := small.turnTimeout(); got != 60*time.Second {
 		t.Fatalf("short turn budget = %v, want the 60s floor", got)
+	}
+	engine.cfg.RequestTimeoutSeconds = 90
+	if got := engine.turnTimeout(); got != 3*time.Minute {
+		t.Fatalf("default turn budget = %v, want the 3m ceiling", got)
 	}
 }
 

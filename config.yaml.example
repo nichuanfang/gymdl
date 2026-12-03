@@ -140,7 +140,7 @@ ai:
   max_suggestions: 10  # 单次最多展示的候选数
   skills_dirs:  # 本地技能目录
     - "skills"
-  enabled_skills:  # 允许AI模式使用的技能白名单
+  enabled_skills:  # Skill allow-list; omit for defaults, use [] to disable all skills
     - "music-recommendation"
     - "music-library-query"
     - "music-library-analysis"

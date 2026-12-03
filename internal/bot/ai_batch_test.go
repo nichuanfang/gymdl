@@ -8,6 +8,7 @@ import (
 
 	"github.com/nichuanfang/gymdl/internal/aichat"
 	"github.com/nichuanfang/gymdl/internal/bot/dispatch"
+	"github.com/nichuanfang/gymdl/internal/gin/controller/web"
 	"github.com/nichuanfang/gymdl/internal/musicdedupe"
 	"github.com/nichuanfang/gymdl/processor/music"
 	tb "gopkg.in/telebot.v4"
@@ -107,7 +108,7 @@ func TestLatestCandidatesForBatchRejectsStaleButtons(t *testing.T) {
 	}
 }
 
-func TestCandidateMarkedOwnedOnlyAfterSuccessfulImportCallback(t *testing.T) {
+func TestCandidateMarkedOwnedOnlyAfterLibraryConfirmation(t *testing.T) {
 	aiStore, err := aichat.OpenStore(filepath.Join(t.TempDir(), "ai.sqlite3"))
 	if err != nil {
 		t.Fatal(err)
@@ -147,11 +148,42 @@ func TestCandidateMarkedOwnedOnlyAfterSuccessfulImportCallback(t *testing.T) {
 
 	session.OnMusicDownloaded([]*music.SongInfo{{SongName: "Test Song", SongArtists: "Test Artist"}})
 	candidate, err = aiStore.Candidate("candidate-1", 20, 10)
+	if err != nil || candidate == nil || candidate.Owned {
+		t.Fatal("download completion without library confirmation marked the candidate owned")
+	}
+	app.accompaniment.library = &accompanimentLibrarySnapshot{Files: []web.FileEntry{{Name: "Test Song.flac"}}}
+	session.OnMusicDownloaded([]*music.SongInfo{{SongName: "Test Song", SongArtists: "Test Artist"}})
+	candidate, err = aiStore.Candidate("candidate-1", 20, 10)
 	if err != nil || candidate == nil || !candidate.Owned {
 		t.Fatalf("successful import should mark candidate owned: candidate=%#v err=%v", candidate, err)
 	}
 	if !callbackCalled {
 		t.Fatal("original import callback was not preserved")
+	}
+}
+
+func TestCandidateOwnershipUsesLibraryInsteadOfDownloadRegistry(t *testing.T) {
+	store, err := musicdedupe.Open(filepath.Join(t.TempDir(), "dedupe.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	const oldURL = "https://music.example/deleted"
+	if err := store.RecordSuccessfulDownload(t.Context(), musicdedupe.Track{Title: "Deleted", Artist: "Artist", SourceURL: oldURL}); err != nil {
+		t.Fatal(err)
+	}
+	app := &BotApp{musicDedupe: store}
+	app.accompaniment.library = &accompanimentLibrarySnapshot{Files: []web.FileEntry{{Name: "Imported.flac", Artist: "Artist"}}}
+	if owned, err := app.ownedChecker(t.Context(), "Imported", "Artist", ""); err != nil || !owned {
+		t.Fatalf("manually imported file was not owned: %v", err)
+	}
+	if owned, err := app.ownedChecker(t.Context(), "Deleted", "Artist", oldURL); err != nil || owned {
+		t.Fatalf("download registry was mistaken for a library match: %v", err)
+	}
+	items := []aichat.Candidate{{Name: "Deleted", Artist: "Artist", Owned: true}, {Name: "Imported", Artist: "Artist"}}
+	app.refreshAICandidateOwnership(1, 1, items)
+	if items[0].Owned || !items[1].Owned {
+		t.Fatal("cached badges did not follow the refreshed library")
 	}
 }
 

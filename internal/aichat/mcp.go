@@ -78,6 +78,8 @@ func (m *MCPClient) Tools(ctx context.Context) ([]Tool, error) {
 	}
 	listed, err := c.ListTools(ctx, mcp.ListToolsRequest{})
 	if err != nil {
+		// Discovery retries must not reuse a failed session forever.
+		m.reset()
 		return nil, fmt.Errorf("mcp %s: list tools: %w", m.cfg.Name, err)
 	}
 	out := make([]Tool, 0, len(listed.Tools))

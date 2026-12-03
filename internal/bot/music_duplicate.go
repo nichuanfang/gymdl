@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/nichuanfang/gymdl/config"
 	"github.com/nichuanfang/gymdl/core/linkparser"
+	"github.com/nichuanfang/gymdl/internal/aichat"
 	"github.com/nichuanfang/gymdl/internal/audiodupe"
 	"github.com/nichuanfang/gymdl/internal/bot/dispatch"
 	"github.com/nichuanfang/gymdl/internal/musicdedupe"
@@ -152,8 +153,10 @@ func (app *BotApp) attachDownloadRecorder(session *dispatch.Session, kind proces
 			if session.Context != nil && session.Context.Chat() != nil {
 				chatID = session.Context.Chat().ID
 			}
-			if err := app.aiStore.MarkCandidateOwned(userID, chatID, session.CandidateToken); err != nil {
-				utils.WarnWithFormat("[AI] 下载已入库，但更新候选状态失败: %v", err)
+			// A completed download may still be waiting for WebDAV upload.
+			// Only the warmed file library can confirm the badge.
+			if candidate, err := app.aiStore.Candidate(session.CandidateToken, userID, chatID); err == nil && candidate != nil {
+				app.refreshAICandidateOwnership(userID, chatID, []aichat.Candidate{*candidate})
 			}
 		}
 		if previousCallback != nil {

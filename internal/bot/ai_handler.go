@@ -57,26 +57,68 @@ func (app *BotApp) initAI() {
 
 func (app *BotApp) loadAIMCPTools(ctx context.Context) []aichat.Tool {
 	app.aiMCPMu.Lock()
-	defer app.aiMCPMu.Unlock()
+	if app.aiMCPRefreshing {
+		cached := append([]aichat.Tool(nil), app.aiMCPTools...)
+		app.aiMCPMu.Unlock()
+		return cached
+	}
+	app.aiMCPRefreshing = true
+	app.aiMCPMu.Unlock()
+	return app.discoverAIMCPTools(ctx)
+}
 
+func (app *BotApp) discoverAIMCPTools(ctx context.Context) []aichat.Tool {
+	// Do not hold the cache lock during discovery: other chats can keep using
+	// healthy tools while one failed endpoint is retried.
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
 	tools, failures := aichat.LoadMCPToolsWithErrors(ctx, app.aiMCP)
+	app.aiMCPMu.Lock()
+	defer app.aiMCPMu.Unlock()
+	app.aiMCPRefreshing = false
+	app.aiMCPRetryAt = time.Time{}
+	if len(failures) > 0 {
+		app.aiMCPRetryAt = time.Now().Add(30 * time.Second)
+		tools = aichat.MergeTools(tools, app.aiMCPTools)
+	}
 	app.aiMCPTools = tools
-	for _, err := range failures {
-		utils.WarnWithFormat("[AI] MCP 工具加载失败，将在歌单整理时重试: %v", err)
+	if len(failures) > 0 && ctx.Err() == nil {
+		utils.WarnWithFormat("[AI] %d 个 MCP 服务加载失败，冷却后将在后续对话中重试", len(failures))
 	}
 	return append([]aichat.Tool(nil), tools...)
 }
 
 func (app *BotApp) currentAIMCPTools() []aichat.Tool {
-	app.aiMCPMu.Lock()
-	defer app.aiMCPMu.Unlock()
-	return append([]aichat.Tool(nil), app.aiMCPTools...)
+	return app.currentAIMCPToolsContext(context.Background())
 }
 
-// aiInflight serialises turns per chat. telebot runs every handler in its own
-// goroutine, so two quick messages used to run two overlapping LLM + provider
-// searches that both wrote the same history row set.
+func (app *BotApp) currentAIMCPToolsContext(ctx context.Context) []aichat.Tool {
+	app.aiMCPMu.Lock()
+	retry := !app.aiMCPRefreshing && !app.aiMCPRetryAt.IsZero() && !time.Now().Before(app.aiMCPRetryAt)
+	if retry {
+		app.aiMCPRefreshing = true
+	}
+	cached := append([]aichat.Tool(nil), app.aiMCPTools...)
+	app.aiMCPMu.Unlock()
+	if retry {
+		return app.discoverAIMCPTools(ctx)
+	}
+	return cached
+}
+
+// aiTurnLock is used by callers that need an uncancellable, ordered barrier.
 func (app *BotApp) aiTurnLock(chatID int64) func() {
+	_, ready, unlock, _ := app.enqueueAITurn(context.Background(), 0, chatID, false)
+	<-ready
+	return unlock
+}
+
+// enqueueAITurn grants a chat's turn to waiters in arrival order. Clear queues
+// its barrier and cancels that user's outstanding turns under the same lock,
+// so later messages cannot slip into the old conversation.
+func (app *BotApp) enqueueAITurn(parent context.Context, userID, chatID int64, clear bool) (context.Context, <-chan struct{}, func(), bool) {
+	ctx, cancel := context.WithCancel(parent)
+	waiter := &aiTurnWaiter{ready: make(chan struct{}), cancel: cancel, userID: userID}
 	app.aiTurnMu.Lock()
 	if app.aiTurnLocks == nil {
 		app.aiTurnLocks = make(map[int64]*aiTurnLockEntry)
@@ -86,24 +128,43 @@ func (app *BotApp) aiTurnLock(chatID int64) func() {
 		entry = &aiTurnLockEntry{}
 		app.aiTurnLocks[chatID] = entry
 	}
+	if clear {
+		for _, pending := range entry.queue {
+			if pending.userID == userID {
+				pending.cancel()
+			}
+		}
+	}
+	queued := len(entry.queue) > 0
+	entry.queue = append(entry.queue, waiter)
 	entry.refs++
+	if !queued {
+		close(waiter.ready)
+	}
 	app.aiTurnMu.Unlock()
-	entry.mu.Lock()
 	var unlockOnce sync.Once
-	return func() {
+	unlock := func() {
 		unlockOnce.Do(func() {
-			entry.mu.Unlock()
+			cancel()
 			app.aiTurnMu.Lock()
+			defer app.aiTurnMu.Unlock()
+			for i, pending := range entry.queue {
+				if pending != waiter {
+					continue
+				}
+				entry.queue = append(entry.queue[:i], entry.queue[i+1:]...)
+				if i == 0 && len(entry.queue) > 0 {
+					close(entry.queue[0].ready)
+				}
+				break
+			}
 			entry.refs--
-			// Count both the current holder and queued turns. Removing an entry
-			// while a waiter still references it would let the next turn create a
-			// second mutex for the same chat and run concurrently.
 			if entry.refs == 0 && app.aiTurnLocks[chatID] == entry {
 				delete(app.aiTurnLocks, chatID)
 			}
-			app.aiTurnMu.Unlock()
 		})
 	}
+	return ctx, waiter.ready, unlock, queued
 }
 
 func (app *BotApp) aiAvailable() bool {
@@ -147,16 +208,41 @@ func aiScope(c tb.Context) (int64, int64) {
 }
 
 func (app *BotApp) runAITurn(c tb.Context, text string) error {
+	return app.runQueuedAITurn(c, func(ctx context.Context, msg *tb.Message) error {
+		return app.runAITurnLocked(ctx, c, msg, text, nil)
+	})
+}
+
+func (app *BotApp) runQueuedAITurn(c tb.Context, work func(context.Context, *tb.Message) error) error {
 	if !app.aiAvailable() {
 		return c.Send("AI 模式未启用，请先在配置中开启 ai.enable。")
 	}
-	_, chatID := aiScope(c)
-	unlock := app.aiTurnLock(chatID)
+	userID, chatID := aiScope(c)
+	ctx, ready, unlock, queued := app.enqueueAITurn(context.Background(), userID, chatID, false)
 	defer unlock()
-	return app.runAITurnLocked(c, text, nil)
+	text := "🤖 " + aichat.UnderstandingProgress
+	if queued {
+		text = "⏳ 已排队，等待上一条回答。发送 /clear 可取消并清空对话。"
+	}
+	msg, err := c.Bot().Send(c.Chat(), text)
+	if err != nil {
+		return err
+	}
+	select {
+	case <-ready:
+	case <-ctx.Done():
+		return deliverAIReply(c, msg, "已取消本轮 AI 请求。", nil, "")
+	}
+	if ctx.Err() != nil {
+		return deliverAIReply(c, msg, "已取消本轮 AI 请求。", nil, "")
+	}
+	if queued {
+		_, _ = c.Bot().Edit(msg, "🤖 "+aichat.UnderstandingProgress)
+	}
+	return work(ctx, msg)
 }
 
-func (app *BotApp) runAITurnLocked(c tb.Context, text string, previous []aichat.Candidate) error {
+func (app *BotApp) runAITurnLocked(parent context.Context, c tb.Context, msg *tb.Message, text string, previous []aichat.Candidate) error {
 	userID, chatID := aiScope(c)
 	collector := aichat.NewCollector()
 	builtins := app.aiTools()
@@ -165,16 +251,12 @@ func (app *BotApp) runAITurnLocked(c tb.Context, text string, previous []aichat.
 		skills = app.aiSkills
 		builtins = append(builtins, app.aiSkills.Tool())
 	}
-	tools := aichat.MergeTools(builtins, app.currentAIMCPTools())
+	tools := aichat.MergeTools(builtins, app.currentAIMCPToolsContext(parent))
 	engine, err := aichat.NewEngine(app.cfg.AI, app.aiStore, aichat.HistorySource{
 		DSN: app.cfg.AI.HistoryDSN, Table: app.cfg.AI.HistoryTable, WindowDay: app.cfg.AI.HistoryWindowDays,
 	}, skills, tools, app.ownedChecker)
 	if err != nil {
-		return c.Send(friendlyAIError(err))
-	}
-	msg, err := c.Bot().Send(c.Chat(), "🤖 "+aichat.UnderstandingProgress)
-	if err != nil {
-		return err
+		return deliverAIReply(c, msg, friendlyAIError(err), nil, "")
 	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
@@ -183,6 +265,9 @@ func (app *BotApp) runAITurnLocked(c tb.Context, text string, previous []aichat.
 	}()
 	// Provider errors can contain private request details.
 	fail := func(cause error) error {
+		if errors.Is(parent.Err(), context.Canceled) {
+			return deliverAIReply(c, msg, "已取消本轮 AI 请求。", nil, "")
+		}
 		note := friendlyAIError(cause)
 		utils.WarnWithFormat("[AI] 会话失败 chat=%d: %s", chatID, note)
 		return deliverAIReply(c, msg, "❌ "+note, nil, "")
@@ -201,11 +286,14 @@ func (app *BotApp) runAITurnLocked(c tb.Context, text string, previous []aichat.
 			lastStage = stage
 		}
 	}
-	ctx := aichat.WithProgress(aichat.WithCollector(context.Background(), collector), progress)
+	ctx := aichat.WithProgress(aichat.WithCollector(parent, collector), progress)
 	ctx = withAITelegram(ctx, c)
 	out, err := engine.Respond(ctx, aichat.TurnInput{UserID: userID, ChatID: chatID, Text: text, PreviousCandidates: previous})
 	if err != nil {
 		return fail(err)
+	}
+	if parent.Err() != nil {
+		return fail(parent.Err())
 	}
 	cardText, cardMarkup := candidateSongCard(out.Candidates, 0, true)
 	if cardMarkup == nil || out.KeepReply {
@@ -267,6 +355,8 @@ func friendlyAIError(cause error) string {
 		return "AI 服务响应超时，请稍后重试。"
 	case strings.Contains(text, "配置不完整"):
 		return "AI 配置不完整，请先在配置中填好 model 和 api_key。"
+	case strings.Contains(lower, "context budget"):
+		return "这次内容或工具定义过长，请缩短问题、减少挂载工具，或用 /clear 清空上下文后重试。"
 	case strings.Contains(lower, "context length"), strings.Contains(lower, "maximum context"), strings.Contains(lower, "too many tokens"), strings.Contains(lower, "token limit"):
 		return "这次对话太长了，用 /clear 清空上下文后再试。"
 	}
@@ -438,6 +528,7 @@ func (app *BotApp) HandleAICandidateCallback(c tb.Context) error {
 		if len(batch) == 0 {
 			return app.expireCandidateMarkup(c)
 		}
+		app.refreshAICandidateOwnership(userID, chatID, batch)
 		latest := len(items) > 0 && items[0].BatchID == token
 		visible := visibleAICandidates(candidateModelOrder(batch))
 		if index >= len(visible) {
@@ -453,21 +544,21 @@ func (app *BotApp) HandleAICandidateCallback(c tb.Context) error {
 		return editDiscoveryText(c.Bot(), c.Message(), text, markup, true, app.aiCandidatePreviewURL(visible[index]))
 	}
 	if action == "more" {
-		unlock := app.aiTurnLock(chatID)
-		defer unlock()
 		if len(args) != 2 || token == "" {
 			return app.expireCandidateMarkup(c)
 		}
-		items, err := app.aiStore.Candidates(userID, chatID)
-		if err != nil || len(items) == 0 {
-			return app.expireCandidateMarkup(c)
-		}
-		previous, valid := latestCandidatesForBatch(items, token)
-		if !valid {
-			return c.Respond(&tb.CallbackResponse{Text: "这批推荐已不是最新一批，请从最新推荐消息继续。", ShowAlert: true})
-		}
 		_ = c.Respond()
-		return app.runAITurnLocked(c, "换一批，风格保持一致，换一些没推荐过的歌。", candidateModelOrder(previous))
+		return app.runQueuedAITurn(c, func(ctx context.Context, msg *tb.Message) error {
+			items, err := app.aiStore.Candidates(userID, chatID)
+			if err != nil || len(items) == 0 {
+				return deliverAIReply(c, msg, "这批推荐已过期，请重新提问。", nil, "")
+			}
+			previous, valid := latestCandidatesForBatch(items, token)
+			if !valid {
+				return deliverAIReply(c, msg, "这批推荐已不是最新一批，请从最新推荐消息继续。", nil, "")
+			}
+			return app.runAITurnLocked(ctx, c, msg, "换一批，风格保持一致，换一些没推荐过的歌。", candidateModelOrder(previous))
+		})
 	}
 	if action == "batch" {
 		if len(args) != 3 {
@@ -487,6 +578,9 @@ func (app *BotApp) HandleAICandidateCallback(c tb.Context) error {
 		_ = c.Respond()
 		return c.Send(candidate.URL)
 	case "download":
+		items := []aichat.Candidate{*candidate}
+		app.refreshAICandidateOwnership(userID, chatID, items)
+		candidate = &items[0]
 		if candidate.Owned {
 			return c.Respond(&tb.CallbackResponse{Text: "这首已经入库了", ShowAlert: true})
 		}
@@ -589,6 +683,7 @@ func (app *BotApp) startAIBatchDownload(c tb.Context, batchID, limitArg string) 
 	// Candidates come back newest-first. Slice only after restoring card order.
 	batch := visibleAICandidates(candidateModelOrder(current))
 	batch = batch[:min(limit, len(batch))]
+	app.refreshAICandidateOwnership(userID, chatID, batch)
 	queued := 0
 	for _, item := range batch {
 		if item.Owned {

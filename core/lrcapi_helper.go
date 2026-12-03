@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -94,6 +95,11 @@ func (l *LrcAPI) CheckConnection() bool {
 
 // GetLyrics 获取单曲歌词（优先匹配）
 func (l *LrcAPI) GetLyrics(title, artist, album string) (string, error) {
+	return l.GetLyricsContext(context.Background(), title, artist, album)
+}
+
+// GetLyricsContext lets interactive callers cancel an in-flight lyrics query.
+func (l *LrcAPI) GetLyricsContext(ctx context.Context, title, artist, album string) (string, error) {
 	if title == "" {
 		return "", fmt.Errorf("title cannot be empty")
 	}
@@ -109,7 +115,7 @@ func (l *LrcAPI) GetLyrics(title, artist, album string) (string, error) {
 
 	reqURL := l.buildURL("/api/v1/lyrics/advance", params)
 
-	req, err := http.NewRequest(http.MethodGet, reqURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
 		return "", fmt.Errorf("failed to build request: %w", err)
 	}

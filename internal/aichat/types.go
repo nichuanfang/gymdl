@@ -50,7 +50,7 @@ type SearchResult struct {
 	IsVIP       bool
 }
 
-// OwnedFunc reports whether a track has already been downloaded.
+// OwnedFunc reports whether a track is present in the library snapshot.
 type OwnedFunc func(ctx context.Context, title, artist, url string) (bool, error)
 
 // Profile is the aggregated listening preference injected into the prompt.

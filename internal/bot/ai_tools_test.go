@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/nichuanfang/gymdl/config"
 	"github.com/nichuanfang/gymdl/core"
@@ -73,6 +72,40 @@ func TestGetLyricsReturnsLyricsFromService(t *testing.T) {
 	}
 	if !strings.Contains(result, "故事的小黄花") || !strings.Contains(result, `"found":true`) {
 		t.Fatalf("lyrics not returned: %s", result)
+	}
+}
+
+func TestGetLyricsStopsWhenTurnIsCancelled(t *testing.T) {
+	started := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		select {
+		case <-r.Context().Done():
+		case <-time.After(3 * time.Second):
+			t.Error("lyrics request ignored cancellation")
+		}
+	}))
+	defer server.Close()
+	previous := core.GlobalLrcAPI
+	core.GlobalLrcAPI = &core.LrcAPI{Config: &config.LrcAPIConfig{Enable: true, LrcApiUrl: server.URL}}
+	t.Cleanup(func() { core.GlobalLrcAPI = previous })
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		_, _ = toolByName(t, (&BotApp{}).aiTools(), "get_lyrics").Run(ctx, map[string]any{"title": "晴天"})
+		close(done)
+	}()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("lyrics request never started")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("cancelled lyrics tool kept the chat blocked")
 	}
 }
 
@@ -413,14 +446,4 @@ type previewLibrary struct{}
 
 func (previewLibrary) Contains(context.Context, discovery.Track) (bool, error) {
 	return false, nil
-}
-
-func TestTruncateToolResultKeepsUTF8Boundary(t *testing.T) {
-	result := truncateToolResult(strings.Repeat("歌", 100), 31)
-	if !strings.Contains(result, "[结果已截断") {
-		t.Fatalf("truncation marker missing: %q", result)
-	}
-	if !utf8.ValidString(result) {
-		t.Fatalf("truncation split a UTF-8 sequence: %q", result)
-	}
 }

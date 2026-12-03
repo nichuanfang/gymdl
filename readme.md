@@ -284,7 +284,10 @@ Docker 镜像已包含媒体依赖。本地二进制还需安装 FFmpeg 等所�
 | 歌单整理 | `playlist_organizer` | 连接 Navidrome / OliveTin；Bot 选择页另需 HTTPS WebApp 地址 |
 | AI 对话与工具 | `ai` | 模型 API、本地音乐技能、MCP 工具白名单 |
 | AI 歌单与向量索引 | `ai_playlist` | Pinecone、Embedding 与文本模型，需与入库索引匹配 |
+| Last.fm 收听同步 | `lastfm`、`ai.history_write_dsn` | 默认关闭；填写用户名、API Key 与 Postgres 写入 DSN 后启用，增量同步收听记录 |
 | 旧数据导入 | `n8n_config` | 可选，一次性读取旧 MusicRAG 数据 |
+
+AI 对话按聊天排队，`/clear` 可取消当前用户正在执行和等待的 AI 请求并清空上下文。`ai.max_tool_rounds` 按配置限制工具轮数，单轮处理最多 3 分钟；`ai.enabled_skills: []` 可关闭全部技能，省略时使用默认音乐技能。
 
 设置页保存配置时不回显密钥，留空保留原值，清除使用对应按钮。目前仅 `tidy.dist_dir` 和 `additional_config.music_mode` 支持热加载，并仅作用于保存后的新任务；其余配置保存后需重启。
 
