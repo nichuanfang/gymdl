@@ -1,495 +1,361 @@
 <h1 align="center">🎵 GYMDL</h1>
-<p align="center">跨平台智能音乐下载与管理工具</p>
+<p align="center">从音乐链接到私人曲库：下载、整理、发现与管理。</p>
 
 <p align="center">
-    <a href="#"><img src="https://img.shields.io/badge/Go-1.24+-00ADD8?logo=go" /></a>
-    <a href="#"><img src="https://img.shields.io/badge/License-MIT-green" /></a>
-    <a href="https://github.com/nichuanfang/gymdl/releases"><img src="https://img.shields.io/github/v/release/nichuanfang/gymdl?logo=github" /></a>
-    <a href="https://github.com/nichuanfang/gymdl/pkgs/container/gymdl"><img src="https://img.shields.io/badge/GHCR-gymdl-blue?logo=docker" /></a>
-    <a href="#"><img src="https://img.shields.io/badge/Telegram-Bot-blue?logo=telegram" /></a>
+  <a href="https://go.dev/"><img alt="Go 1.24.3 or newer" src="https://img.shields.io/badge/Go-1.24.3+-00ADD8?logo=go" /></a>
+  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-green" /></a>
+  <a href="https://github.com/nichuanfang/gymdl/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/nichuanfang/gymdl?logo=github" /></a>
+  <a href="https://github.com/nichuanfang/gymdl/pkgs/container/gymdl"><img alt="Docker image" src="https://img.shields.io/badge/GHCR-gymdl-blue?logo=docker" /></a>
 </p>
 
----
+<p align="center">
+  <a href="#界面预览">界面预览</a> ·
+  <a href="#架构设计">架构设计</a> ·
+  <a href="#工作流程">工作流程</a> ·
+  <a href="#快速开始">快速开始</a> ·
+  <a href="docs/usage.md">进阶使用</a> ·
+  <a href="#开发与验证">开发与验证</a>
+</p>
 
-## 🧭 项目简介
+## 项目简介
 
-**GYMDL** 是一款跨平台智能音乐下载与管理工具，基于 Go 开发，支持自动识别主流音乐平台链接，并实现高效下载、解密与整理。同时提供
-CookieCloud 自动同步登录、WebDAV 上传、目录监控、Telegram Bot 控制与通知，以及内置 WebUI（下载 / 搜索 / 历史 / 文件库 / 日志 / 设置 / QQ 扫码登录）等功能，让音乐管理更智能、更便捷。
+GYMDL 是基于 Go 的自托管音乐下载与管理工具。通过 Telegram Bot 或内置 WebUI 提交链接、搜索歌曲，将音乐整理到本地目录或通过 WebDAV 上传至 NAS；还可以连接 Navidrome，完成收藏同步、音乐推荐、歌单整理和曲库维护。
 
-- **当前版本**：[`v1.5.10`](https://github.com/nichuanfang/gymdl/releases)（多平台二进制 + Docker 镜像）
-- **运行形态**：本地二进制 / Docker / NAS，均可叠加 Telegram Bot 与 WebUI
+可运行于 VPS、NAS 或个人电脑，支持 Docker 与本地二进制部署。基础下载不依赖 AI、Pinecone 或 n8n，按需要接入扩展服务即可。
 
----
+| 能力 | 可以做什么 |
+| --- | --- |
+| 多平台下载 | 识别音乐与视频分享链接，按平台调用处理器和媒体工具 |
+| 曲库整理 | 处理标签、歌词与封面，整理到本地目录或 WebDAV；远端离线时暂存补传 |
+| 下载查重 | 下载前进行元数据预检，结合曲库与下载记录检查重复，疑似重复时提示确认 |
+| Web 控制台 | 搜索、下载、历史、文件试听、收听报告、收藏、歌单、查重、日志与设置 |
+| Telegram Bot | 链接下载、进度通知、歌曲卡片、QQ 扫码登录与曲库维护命令 |
+| 音乐发现 | 推荐新歌、找回听过但未入库的歌曲，绑定收藏后同步新增喜欢 |
+| AI 与歌单 | 对话助手、本地音乐技能与 MCP 工具；基于曲库检索生成歌单，预览确认后写入 |
+| 后台任务 | CookieCloud 同步、目录监控、定时任务和持久化的收藏入库队列 |
 
-## ✨ 核心特性
-
-| 功能                                                            | 状态      |
-| --------------------------------------------------------------- | --------- |
-| 主流音乐平台：Apple Music、Spotify、YouTube Music、SoundCloud 等 | ✅        |
-| 智能链接识别与解析                                              | ✅        |
-| CookieCloud 自动同步登录状态                                    | ✅        |
-| WebDAV 自动上传整理后的音乐                                     | ✅        |
-| Telegram Bot 控制下载、接收通知                                 | ✅        |
-| 定时任务调度（gocron）                                          | ✅        |
-| 目录监控 / 下载器监控                                           | ✅        |
-| QQ 音乐下载                                                     | ✅        |
-| 网易云音乐下载                                                  | ✅        |
-| Apple Music 下载                                                | ✅        |
-| YouTube Music 下载                                              | ✅        |
-| SoundCloud 下载                                                 | ✅        |
-| Spotify 下载                                                    | ✅        |
-| AI 助手                                                         | ✅        |
-| 集成 n8n                                                        | ✅        |
-| Web UI（下载 / 搜索 / 历史 / 文件库 / 日志 / 设置 / QQ 登录）     | ✅        |
-| 视频下载（YouTube、Bilibili、抖音等）                           | ✅        |
-| 多个通知渠道                                                    | ⚠️ 规划中 |
-
----
-
-## 🎧 支持的平台
+## 支持的平台
 
 ### 音乐
 
-| 平台            | 链接示例                                                        | 说明                          |
-| --------------- | --------------------------------------------------------------- | ----------------------------- |
-| 网易云音乐      | `music.163.com/#/song?id=...`、`163cn.tv/...`                   | 支持歌曲 / 歌单 / 专辑 / 电台 |
-| QQ 音乐         | `y.qq.com/...`、`i.y.qq.com/n2/m/share/details/...`             | 需配合 QQMusicApi 使用        |
-| Apple Music     | `music.apple.com/.../song/...`、`.../album/...`                 | 支持歌曲 / 专辑 / 播放列表    |
-| YouTube Music   | `music.youtube.com/watch?v=...`                                 | 基于 yt-dlp                   |
-| SoundCloud      | `soundcloud.com/...`、`snd.sc/...`                              | 支持曲目 / Set                |
-| Spotify         | `open.spotify.com/track/...`                                    | 支持 track / album / playlist |
+| 平台 | 链接示例 | 接入说明 |
+| --- | --- | --- |
+| 网易云音乐 | `music.163.com/#/song?id=...`、`163cn.tv/...` | 歌曲、歌单、专辑、电台；按资源需要登录 |
+| QQ 音乐 | `y.qq.com/...`、`i.y.qq.com/n2/m/share/details/...` | 配合 [QQMusicApi](https://github.com/nichuanfang/QQMusicApi)，支持扫码登录 |
+| Apple Music | `music.apple.com/.../song/...`、`.../album/...` | 歌曲、专辑、播放列表；使用 gamdl |
+| YouTube Music | `music.youtube.com/watch?v=...` | 使用 yt-dlp |
+| SoundCloud | `soundcloud.com/...`、`snd.sc/...` | 曲目、Set；使用 yt-dlp |
+| Spotify | `open.spotify.com/track/...` | track、album、playlist；使用 spotdl，音源可用性受其匹配结果影响 |
 
-### 视频
+### 视频与音频提取
 
-| 平台     | 链接示例                            |
-| -------- | ----------------------------------- |
-| YouTube  | `youtube.com/watch?v=...`、`youtu.be/...` |
-| Bilibili | `bilibili.com/video/BV...`、`b23.tv/...` |
-| 抖音     | `douyin.com/video/...`、`v.douyin.com/...` |
-| 小红书   | 站内分享链接                        |
+支持 YouTube、Bilibili、抖音、小红书分享链接。设置 `additional_config.music_mode: true` 后，视频平台链接优先走音频下载。
 
-> 💡 `additional_config.music_mode` 开启后，视频平台链接会优先转为音频下载。
+平台登录要求、会员权限、地区限制与可下载音质随平台和资源而异；CookieCloud 用于同步登录状态，QQ 音乐也可通过扫码登录。高音质获取仍取决于账号权益与音源可用性。
 
----
+## 界面预览
 
-## 🕸️ 架构图
+以下截图来自当前 `webui` 源码的本地浏览器运行，API 使用演示数据；歌曲、账号、统计和服务状态均为示例。
 
-### 五层架构
+**仪表盘**：集中查看活跃任务、近期下载结果与服务连接状态。
 
-<a href="#"><img src="img/architecture.svg" /></a>
-
-### n8n 架构
-
-<a href="#"><img src="img/n8n_automation.svg" /></a>
-
----
-
-## 🖥️ Web UI
-
-内置 Web UI，提供以下功能：
-
-- **仪表盘**：各服务在线状态总览
-- **下载**：粘贴链接提交下载，实时查看任务进度
-- **搜索**：多平台（网易云 / QQ 等）关键词搜索，支持 10/20/50/100 条合并分页，点击下载时进行重复预检
-- **历史**：查看已完成/失败的下载记录（持久化到 `data/gymdl.sqlite3`）
-- **文件库**：浏览整理后的音乐文件，支持在当前目录子树按歌曲名/歌手/专辑搜索，并支持试听/删除
-- **设置**：在线编辑并保存 `config.yaml` + CookieCloud 手动同步 + 容器重启
-- **日志**：实时 SSE 日志流，支持级别过滤 / 暂停 / 搜索
-- **QQ 登录**：浏览器内扫码登录 QQ 音乐，无需 Bot
-
-**启用方式**：`config.yaml` 中设置 `web_config.enable: true`，访问 `http://localhost:8080`。
-
-**开发模式**：
-```bash
-# 终端 1: 启动后端
-go run main.go -c config.yaml
-
-# 终端 2: 启动前端（Vite 会将 /api 代理到 8080）
-cd webui && npm run dev
-```
-
-**关于认证**：WebUI 默认保持兼容模式、不要求登录。启用 `web_config.auth` 后，配置、搜索、任务、日志和文件接口均需要登录，会话有效期 12 小时；密钥值不会回显，留空保持原值，需清除时使用字段旁的“清除”操作。反向代理部署请使用 HTTPS。
-
-**关于服务重启**：Docker 部署下，Compose 示例已启用配置页的“容器重启”按钮（`GYMDL_WEBUI_RESTART_ENABLED=true`）；按钮只在容器中显示，存在进行中的下载任务时会拒绝重启。
-
-**关于热加载**：目前仅 `tidy.dist_dir` 和 `additional_config.music_mode` 支持热加载，并应用于保存后的新任务；运行中的任务保留启动时快照，其余配置保存后需重启服务。
-
-### Telegram 智能体
-
-开启 `ai.enable` 后，Bot 有两种对话方式，按聊天分别记住模式：
-
-- 普通模式：和原来一样，发送链接直接下载；想和智能体对话时用 `/ai <内容>`，可以一直带 `/ai` 连续追问。
-- AI 模式：`/mode` 切换到 AI 后，直接发文字就会进入智能体；发链接仍然优先下载，不会打断上下文。
-- `/mode ai`、`/mode normal` 可直接切换。`/clear` 清空上下文并退出未执行的 AI 歌单操作，保留当前模式。
-- AI 模式没有固定工具优先级，由模型按意图选择内置工具、本地技能或 MCP 能力。需要具体歌曲时才回查真实平台，结果里带下载/试听按钮。
-- 已入库歌曲会标 `✅`；候选按钮 30 分钟后失效，重新提问即可。同一轮生成过结果后，早先几条回答的按钮仍然可用，不会因为继续聊天而失效。
-- 推荐结果是一张歌卡：歌名可试听，左右翻看，点「下载」或「剩下的都下载」才入库。每首仍然走同一套元数据预检与重复确认，不会绕过查重。
-- 处理过程中占位消息会显示当前阶段（检索曲目、查曲库、调用外部服务等）；单轮总时长有上限，超时会明确提示而不是一直转圈。
-- 同一聊天内的消息按顺序处理，快速连发不会出现两条回答互相覆盖；不同聊天互不阻塞。
-
-`ai.default_mode` 控制新聊天默认进入哪种模式。`ai.skills_dirs` 下每个子目录放一个 `SKILL.md` 即成为可调用技能；`ai.mcp_servers` 只有 `allowed_tools` 中列出的工具会暴露给模型。收听画像需要配置只读的 `ai.history_dsn`，不可用时自动跳过。
-
-默认挂载 16 个音乐技能：`music-recommendation`（按场景/情绪推荐并回查真实单曲）、`music-discovery-by-artist`（按艺人/单曲找相似）、`music-library-query`（查是否已入库、曲库内容）、`music-library-analysis`（看曲库规模、艺人和已写入的曲风，不把下载登记当曲库）、`music-taste-profile`（只根据收听画像说近期和长期口味，没有流派就不编）、`music-download-failure`（判断失败环节）、`music-download-plan`（批量下载顺序与风险）、`music-playlist-curation`（主题歌单整理）、`music-lyrics-search`（查歌词/按歌词找歌）、`music-metadata-normalize`（标签规范化）、`music-tag-edit`（按检索依据起草标签差异，不直接改文件）、`music-favorite-status`（查看收藏同步和入库队列）、`music-rediscover`（找曲库缺少的听过或收藏歌曲）、`music-playlist-lookup`（查看歌单名称和说明）、`music-ai-playlist`（预览新建或更新 AI 歌单，确认后才写入）、`music-accompaniment`（从曲库选歌提取伴奏，确认后才上传）。`ai.enabled_skills` 为空时不会挂载任何技能；部署、运维类技能不要放进这个白名单。收藏同步、遗珠和歌单说明只读，下载仍要点按钮。
-
-### 找回遗珠与 CarPlay 收藏入库
-
-- **`/recommend` 个性化推荐**：每次从网易云和 QQ 音乐推荐一首，结合近期收听、收藏、曲库标签和 Last.fm 相似艺人寻找新歌。可点「场景」选通勤、放松、运动或睡前，也支持 `/recommend 粤语爵士`、`/recommend qq 放松 纯音乐`。歌名可打开平台试听，点「入库」才下载。需要确认时直接在原卡片处理。推荐与遗珠共用「不再推荐」和最近 30 天的展示去重记录。
-
-- **`/rediscover` 找回遗珠**：每次从曲库缺少的已听或已收藏歌曲里挑一首。可在「更多设置」切换网易云、QQ 音乐或 YouTube。候选来自 Last.fm 历史和已绑定收藏，优先收藏、反复播放但很久没听的歌。歌名可打开平台试听，再决定入库或设为不再推荐。
-- 遗珠和个性化推荐的「换一首」会在原卡继续找歌。「上一首」「下一首」可回看本次已经找到的歌及其入库状态。入库、待确认、重试和详情在原卡查看和处理。新歌曲卡片上的按钮有效期为 7 天，待办和异常可从 `/favorites` 查看。
-- **`/favorites`**：在授权私聊中绑定网易云、QQ 和 YouTube 收藏。先用 CookieCloud 登录网易云／YouTube，QQ 使用 `/qq_login`；选择来源后先核对账号和完整收藏数量，确认才建立基线。也可使用 `/favorites bind netease`、`/favorites bind qq`、`/favorites bind youtube`。
-- **首次接入不会批量下载已有收藏**。历史收藏通过“预览历史收藏”进入推荐后选择下载；设置 `favorites.enable: true` 并重启后，后台默认每 10 分钟检查新喜欢。手机菜单顺序为 `/ai` → `/mode` → `/clear` → `/assign_playlist` → `/playlist_desc` → `/ai_playlist` → `/rediscover` → `/recommend` → `/favorites` → `/audio_check` → `/music_tags` → `/accompaniment` → `/empty_trash` → `/status` → `/help`。`/qq_login` 仍可在私聊手动发送，不出现在菜单里。
-- CarPlay 中在音乐 App 点“喜欢／收藏”即可触发后续同步，无需分享到 TG；车辆有收藏按钮不代表支持 Siri 语音收藏。YouTube 与 YouTube Music 合并相同视频 ID；普通视频点赞会过滤非音乐内容，身份不明确的歌曲留待确认。
-- 优先原平台下载；跨平台仅接受明确的同歌手、同版本候选。现场、翻唱、混音不自动互换。不确定项可在 `/favorites` 核对原链接后确认或跳过。取消喜欢不删除曲库文件。
-- 某一轮读不到完整收藏时保留原基线，只把原因写入日志，不暂停来源，也不推送告警；下一轮到点会再试。账号变化不会改写基线，需要重新预览绑定。手动暂停的来源保持停止，其未开始的自动任务也保持暂停，不会被自动打开。旧版自动暂停会在下一轮恢复；历史快照仍保留。收藏卡片分开显示“同步异常”和“入库异常”。
-- 自动任务串行执行，并与 Bot／WebUI 共用音乐执行锁。状态与基线保存在 `data/gymdl.sqlite3`，重启可恢复。后台每轮有新增时发送一条静默批次卡，手动同步完成后可在原卡点「查看本批」。批次卡可逐首翻看，状态原位更新。下载后 NAS 离线的任务显示“待上传或曲库确认”，临时失败最多重试三次。
-- 启用前先执行镜像内的只读检查：`docker exec gymdl ./discovery-check -c config.yaml -platform all`。它只读取历史、曲库和平台收藏，输出连接结果及数量，不建立基线、不下载、不改 SQLite。可将 `all` 改为 `history`、`library`、`netease`、`qq` 或 `youtube` 单独排查。镜像会预装 yt-dlp；本机运行需要先安装 requirements.txt 中的媒体工具。平台拒绝完整读取或未返回稳定账号标识时，该来源会明确报错，不能以空收藏建立基线。
-
-
----
-
-## ⚙️ 快速开始
-
-### 1️⃣ 获取项目并编译
-
-```bash
-git clone https://github.com/nichuanfang/gymdl.git
-cd gymdl
-make release
-```
-
-> 💡 `make release` 会先编译 WebUI（`make webui`，输出到 `web/dist` 供 `go:embed`），再交叉编译各平台二进制到 `release/` 目录，并把 `config.yaml.example`、`requirements.txt` 等一起打包。仅编译后端时可先跳过 WebUI 步骤（但 WebUI 资源将不可用）。
-
-也可以直接下载 [Releases](https://github.com/nichuanfang/gymdl/releases) 中对应平台的压缩包。
-
-### 2️⃣ 配置文件 `config.yaml` 示例
+![GYMDL 仪表盘：下载统计、服务健康状态与运行信息](img/screenshots/dashboard.png)
 
 <details>
-<summary>点击展开 YAML 配置示例</summary>
+<summary>文件库：目录浏览、格式筛选与试听</summary>
 
-```yaml
-# GYMDL 配置文件
-# 以下为详细配置项说明
+支持按歌名、歌手或专辑搜索当前目录子树，并筛选近期文件、无损格式和大文件。
 
-
-# 运行与网络
-# Web 服务配置
-web_config:
-  enable: false # 是否启用 web 服务
-  app_domain: 'localhost' # web 服务域名
-  https: false # 是否开启 HTTPS
-  app_port: 8080 # web 服务监听端口
-  gin_mode: 'debug' # Gin 运行模式: 可选 [debug, release, test]
-  auth: # WebUI 管理登录；密码在配置文件中为明文，请限制文件权限
-    enable: false # 是否启用 WebUI 登录门禁
-    username: '' # 管理员用户名
-    password: '' # 管理员密码；也可通过环境变量覆盖
-
-# NAS 断网或 WebDAV 暂时不可用时，文件会先移入 `data/webdav_pending`，下载任务照常完成并显示“待上传”。服务每分钟探测一次 NAS，恢复后自动补传并删除本地副本；无需重新下载。该目录必须随 `./data` 一起持久化。
-
-# 日志配置
-log:
-  mode: 1 # 日志模式: 1=标准输出, 2=日志文件, 3=标准输出+文件
-  level: 2 # 日志等级: 1=debug, 2=info, 3=warn, 4=error, 5=fatal
-  file: 'data/logs/run.log' # 日志文件路径
-  max_size_mb: 500 # 单个日志文件上限（MB），达到后自动轮转
-
-# 代理配置
-proxy:
-  enable: false # 是否启用代理
-  scheme: '' # 代理协议: http/https/socks5
-  host: '127.0.0.1' # 代理主机
-  port: 10809 # 代理端口
-  user: '' # 代理用户名
-  pass: '' # 代理密码
-  auth: false # 是否启用代理认证
-
-# 下载与后台任务
-# 附加配置
-additional_config:
-  enable_cron: false # 是否启用定时任务功能 只有开启此配置才会尝试同步cookie文件(重要)
-  enable_monitor: false # 是否启用目录监听 开启后监听下载目录使用um cli自动解密
-  monitor_dirs:
-    - '' # 监听的目录,下载器监控
-  music_mode: false # 是否启用音乐模式 视频平台链接优先转为音频
-
-# 通知与外部服务
-# Telegram 配置
-telegram:
-  enable: true # 是否启用 Telegram 通知服务
-  mode: 1 # 运行模式: 1=长轮询, 2=Webhook (推荐开发用1, 生产用2)
-  chat_id: '' # 机器人 chat_id
-  bot_token: '' # Telegram Bot Token
-  allowed_users:
-    - '' # 用户白名单列表 (Telegram 用户 ID)
-  webhook_url: '' # Webhook 地址 (mode=2 时必填)
-  webhook_port: 9000 # Webhook 模式下监听端口
-  accompaniment:
-    enable: false # 启用 MVSep 免费档伴奏提取
-    api_key: '' # MVSep API token
-
-# qq音乐api配置
-qq_music_api:
-  enable: false #是否启用
-  endpoint: '' #服务地址 如果需要proxy_url代理 必须填公网地址 否则无法访问
-  proxy_url: '' #代理地址 国外服务器需要配置以绕过地区限制
-  vip_level: vip #qq会员级别,可选vip或者svip,影响音质
-  login_type: 0 #登录方式: 0未登录 1微信 2QQ
-  refresh_key: '' #用于刷新已失效的musickey musickey1小时会过期
-  refresh_token: '' #用于刷新已失效的musickey musickey1小时会过期
-  access_token: '' #用于刷新已失效的musickey musickey1小时会过期
-  music_id: '' #用于刷新已失效的musickey musickey1小时会过期
-  str_music_id: '' #用于刷新已失效的musickey
-  open_id: '' #用于刷新已失效的musickey musickey1小时会过期
-  union_id: '' #用于刷新已失效的musickey musickey1小时会过期
-  music_key: '' #用于刷新已失效的musickey musickey1小时会过期
-  expired_at: 0 #用于刷新已失效的musickey musickey1小时会过期
-
-# lrcapi 配置
-lrc_api:
-  enable: false # 是否启用lrcapi歌词服务
-  lrc_api_url: '' # lrcapi服务url
-  api_key: '' # 认证key
-  lrc_api_host: '' # lrcapi服务主机名 需要容器名+frp访问才需要设置
-
-# CookieCloud 配置
-cookie_cloud:
-  mode: 1 # cookiecloud同步模式: 1定时刷新 2webhook 默认为1 当同步模式为2时必须启用Gin Web服务
-  cookiecloud_url: '' # CookieCloud 服务地址
-  cookiecloud_uuid: '' # CookieCloud UUID
-  cookiecloud_key: '' # CookieCloud key (多个同步端需填写同一个key，否则会解密失败)
-  cookie_file_path: '' # Cookie 文件存储目录
-  cookie_file: '' # Cookie 文件名
-  expire_time: 180 # Cookie 文件过期时间(分钟)
-
-# 曲库与文件整理
-# 资源整理配置
-tidy:
-  mode: 1 # 资源整理模式: 1=整理到 dist_dir, 2=整理到 webdav_dir
-  dist_dir: 'data/dist' # 当 mode=1 时使用的本地整理目录
-
-# WebDAV 配置
-webdav:
-  webdav_url: '' # WebDAV 服务地址
-  webdav_user: '' # WebDAV 用户名
-  webdav_pass: '' # WebDAV 密码
-  webdav_dir: '' # WebDAV 目标路径
-  webdav_host: '' # webdav主机名 需要容器名+frp访问才需要设置
-
-# 歌单整理服务
-playlist_organizer:
-  olivetin_url: '' # OliveTin地址，例如 http://olivetin:1337
-  olivetin_username: '' # 可选的 OliveTin Basic Auth 用户名
-  olivetin_password: '' # 可选的 OliveTin Basic Auth 密码
-  navidrome_url: '' # Navidrome地址
-  navidrome_username: '' # Navidrome用户名
-  navidrome_password: '' # Navidrome密码
-  web_app_url: '' # Nginx 上 Telegram 歌单选择页面地址，例如 https://webapp.example.com
-  playlist_assist: false # 是否使用 AI 为歌单整理预选分类
-  auto_assign: false # 自动整理：AI 选中歌单后直接归档，只有匹配不到歌单时才停下手动选择
-  # 歌单名称和描述保存在 SQLite，用 /playlist_desc 或控制台维护
-
-# 收藏自动入库与遗珠找回
-favorites:
-  enable: false # 先通过 /favorites 预览并绑定，再开启新增收藏自动入库
-  poll_interval_minutes: 10 # 收藏轮询间隔（分钟）
-  summary_interval_minutes: 30 # 处理结果汇总间隔（分钟）
-
-# AI 助手配置
-ai:
-  enable: false # 是否启用 AI 功能
-  base_url: '' # AI 接口的 Base URL
-  model: '' # 使用的 AI 模型名称
-  api_key: '' # AI 服务的 API Key
-  system_prompt: '' # 默认系统提示词
-  default_mode: false # 私聊是否默认进入AI模式
-  max_tool_rounds: 4 # 单轮对话最多工具调用轮数
-  request_timeout_seconds: 90 # 单次AI请求超时(秒)
-  history_window_days: 30 # 收听历史画像窗口(天)
-  max_suggestions: 10 # 单次最多展示的候选数
-  skills_dirs: # 本地技能目录
-    - 'skills'
-  enabled_skills: # 允许AI模式使用的技能白名单
-    - 'music-recommendation'
-    - 'music-library-query'
-    - 'music-library-analysis'
-    - 'music-taste-profile'
-    - 'music-download-failure'
-    - 'music-playlist-curation'
-    - 'music-discovery-by-artist'
-    - 'music-lyrics-search'
-    - 'music-metadata-normalize'
-    - 'music-tag-edit'
-    - 'music-download-plan'
-    - 'music-favorite-status'
-    - 'music-rediscover'
-    - 'music-playlist-lookup'
-    - 'music-ai-playlist'
-    - 'music-accompaniment'
-  mcp_servers: # MCP服务列表，只暴露 allowed_tools 中的工具
-    - name: ''
-      url: ''
-      token: ''
-      allowed_tools: # 允许调用的工具名白名单
-        - ''
-      timeout_seconds: 20 # 单次调用超时(秒)
-  history_dsn: '' # 收听历史Postgres只读DSN
-  history_table: 'music_scrobble_records' # 收听历史表名
-
-# AI 智能歌单生成
-ai_playlist:
-  pinecone_host: '' # Pinecone index host，例如 https://<index>.svc.<region>.pinecone.io
-  pinecone_api_key: '' # Pinecone API Key
-  pinecone_namespace: 'data-music' # 必须与 MusicRAG 写入的 namespace 一致
-  embedding_base_url: '' # 向量模型 API 地址；留空时使用 ai.base_url
-  embedding_api_key: '' # 向量模型 API Key；留空时使用 ai.api_key
-  embedding_model: 'text-embedding-3-small' # 填嵌入服务返回的模型 ID；模型与 1536 维索引必须匹配
-  query_model: '' # 检索意图模型；留空时使用 ai.model
-  playlist_model: '' # 歌单编排模型；留空时使用 ai.model
-  playlist_size: 80 # 每个歌单目标歌曲数
-  candidate_count: 150 # Pinecone 最大召回数量
-
-# n8n 数据桥接
-# N8N配置
-n8n_config:
-  enable: false # 是否启用n8n
-  n8n_base_url: '' # 自建n8n的地址
-  api_key: '' # n8n Public API密钥，用于MusicRAG状态表读取、新增和清理
-  music_rag_table_id: '' # n8n music_rag数据表ID
-```
+![GYMDL 文件库：搜索、筛选与音乐文件列表](img/screenshots/library.png)
 
 </details>
 
-> ℹ️ **提示**：展开查看每个字段的详细注释说明，方便初学者直接修改配置。完整模板见仓库中的 [`config.yaml.example`](config.yaml.example)。
+<details>
+<summary>收藏同步：来源绑定、同步状态与待确认歌曲</summary>
 
-> 📚 **歌单配置**：连接信息归属 `playlist_organizer`。歌单名称和描述只保存在 SQLite。每天 04:10 从 Navidrome 同步名称，已有描述保持不变；新歌单的第一句描述来自 Navidrome 备注。用 `/playlist_desc` 或控制台修改描述。
+首次绑定先核对账号并建立基线，已有收藏不会批量下载。新增收藏进入入库队列，版本不明确的歌曲留待确认。
 
-> 🎼 **歌单整理**：`/assign_playlist` 默认逐首手动确认。每首歌先展示歌曲卡片；开启 AI 建议后，WebSearch 和分类完成时才显示长期使用的 Nginx 歌单选择页面，确保 AI 匹配能作为默认勾选项。等待期间可跳过本首或结束整理；AI 不可用时仍可手动选择。整理过程中随时可点卡片底部的「⚡ 自动整理剩余歌曲」切到半自动：AI 选中歌单就直接归档并继续下一首，只有 AI 匹配不到歌单或调用失败时才停下等你选；点「✋ 改为手动确认」可切回。把 `playlist_organizer.auto_assign` 设为 `true` 则从第一首起就半自动。两种方式都需要开启 `playlist_organizer.playlist_assist` 和 `ai.enable`，会使用歌曲来源备注协助核验。MusicRAG 仍消费 n8n `music_rag` 表；请配置 `n8n_config.n8n_base_url`、有数据表行读取/新增/删除权限的 `n8n_config.api_key` 和 `n8n_config.music_rag_table_id`。未配置时歌单仍会更新，但机器人会明确提示 MusicRAG 状态未同步；`/empty_trash` 必须配置状态表桥接后才会执行。
-- **`/accompaniment` 提取伴奏**：注册 [MVSep 免费账户](https://mvsep.com/en/plans)，取得 API token，关闭账户里的付费积分消费，然后配置 `telegram.accompaniment.enable` 和 `telegram.accompaniment.api_key`。在 [@BotFather](https://t.me/BotFather) 用 `/setinline` 启用机器人的 Inline Mode，再用 `/setinlinefeedback` 设为 100%，点选后即可自动弹出私聊确认。未开启反馈时，可点所选结果下方的「在机器人私聊确认」。授权私聊里发送 `/accompaniment`，点「搜索曲库」，按歌名、歌手或专辑筛选。也可在指令后用自然语言找歌，例如 `/accompaniment 周杰伦那首歌词有故事的小黄花的歌`。Gymdl 会用 AI 和现有找歌能力核对真实曲目，再按匹配度展示已入库的版本。AI 不可用时按曲库关键词筛选。选中歌曲后在机器人私聊确认上传，任务进入 SQLite 队列并逐首处理。MVSep 使用 BS RoFormer 124 bands，完成后在私聊通知并回传 320 kbps MP3。免费档最多 50 次/天，单文件上限 100 MB、10 分钟。
+![GYMDL 收藏同步：平台账号、队列统计与待确认歌曲](img/screenshots/favorites.png)
 
-> 🤖 **AI 智能歌单**：`/ai_playlist` 在 gymdl 中直接调用 AI、Pinecone 和 Navidrome，可从已有的 `[AI]` 歌单中选择空歌单或已有曲目的歌单。文本模型复用 `ai.base_url`、`ai.api_key` 和 `ai.model`；Embedding 可单独设置 `embedding_base_url`、`embedding_api_key` 与服务返回的模型 ID。Embedding 模型、namespace 和 1536 维索引必须与 MusicRAG 入库配置一致；检索意图和歌单编排模型可通过 `query_model` / `playlist_model` 覆盖。
+</details>
 
-### 歌单与回收站流程
+## 架构设计
 
-- **`/assign_playlist` 歌单整理**：gymdl 先读取第一首待整理歌曲并展示原有风格的歌曲卡片。启用 AI 归档建议后，WebSearch 和分类在后台运行；完成后再显示 Nginx 歌单选择页，并把建议设为默认勾选项，避免旧页面先打开时收不到建议。等待期间仍可跳过本首或结束整理；AI 不可用或没有可靠匹配时可手动选择。建议会使用歌曲名、艺人、专辑、来源备注和同歌手已有归档。用户逐首核对并确认后，gymdl 补加歌曲、同步 MusicRAG 状态，再展示下一首；失败时可安全重试，状态表按歌曲 ID 去重。切到半自动（卡片上的「⚡ 自动整理剩余歌曲」或 `playlist_organizer.auto_assign: true`）后，AI 给出歌单就自动归档并继续，只有匹配不到歌单或 AI 调用失败时才停下来等手动选择。
-- **`/ai_playlist` AI 智能歌单**：读取所有 `[AI]` 歌单，包括已有曲目的歌单。用户选择目标后发送生成要求或快捷主题，GymDL 将备注和要求改写为检索描述，再通过 Embedding 和 Pinecone 召回候选歌曲；检查歌曲仍在 Navidrome 曲库后由 AI 编排并展示预览，可调整要求或换一版。确认时会复核预览时的歌单曲目快照，再替换整份歌单；确认前不改动曲目。计划和原有曲目快照保存在 `data/gymdl.sqlite3`，部分替换或复核失败后可安全续跑。AI 编排失败时会使用规则排序兜底；失效 Pinecone 向量按批删除，避免逐首发起请求。
-- **`/empty_trash` 清空回收站**：校验歌曲 ID 和相对文件路径，预检 MusicRAG 删除权限及 Pinecone 连通性，再展示待删数量供用户确认（5 分钟内有效）。确认时会重新读取回收站；若内容变化则停止并要求重新确认。清理顺序为 Pinecone 向量、MusicRAG 状态、歌曲文件。失败会报告阶段和文件进度；各删除操作可幂等重试，重新发送 `/empty_trash` 即可重试未完成的清理。
-- **定时清空回收站**：开启 `additional_config.enable_cron` 并配置 OliveTin、Navidrome 和 Pinecone 后，每 30 分钟检查名为「回收站」的歌单。发现歌曲时复用上述清理流程自动删除。手动清空等待确认或其他歌单维护正在运行时，本轮跳过。
-- **`/audio_check` 曲库体检**：在 Telegram 私聊检查低码率、明显损坏、疑似不完整和重复录音。发现一首就暂停，试听、跳过或处理后从原卡片继续。重复录音通过 Chromaprint 指纹比对，可试听两版、保留两版，或确认将其中一版加入 Navidrome「回收站」歌单。损坏检查忽略轻微的末尾解码误差，疑似不完整需要可靠的同版本时长。检查记录和指纹按文件版本缓存，暂时读不到的文件可以稍后重试。需要 `ffprobe`、`ffmpeg` 和 `fpcalc`，另选音源下载仍需确认。
-- **`/music_tags` 音乐标签**：在授权私聊里直接发送会打开和伴奏提取一样的曲库搜索；也可以写成 `/music_tags 歌名`。一次只打开一首。AI 补全只采用联网检索摘录里能对上的字段，没有依据的标为待确认。确认后才改音频标签，并只更新这一首的 MusicRAG。文件流派和检索曲风分开填写。不改文件名、封面或路径。
+WebUI 由 Vue 3、TypeScript、Naive UI 与 Vite 构建，打包后通过 Go `embed` 随后端分发。后端使用 Gin 提供 API，Telegram 与 Web 入口复用音乐处理链；SQLite 保存运行状态，音频文件存入本地目录或 WebDAV。
 
-### 流程优化进度
-
-已完成：清空回收站增加数量预览和确认；确认后复核回收站内容；先删 Pinecone 向量，避免向量删除失败时先清空 MusicRAG 状态；失败后可安全重跑删除流程。AI 歌单将计划持久化到 SQLite，写入或复核失败后可续跑并只补齐缺项；用实际歌曲 ID 完成复核，省去重复读取歌单列表；失效 Pinecone 向量改为每批最多 1,000 个 ID 删除。
-
-后续建议：
-
-1. **压缩 AI 编排输入并测量开销**：当前最多向规划模型传递 `candidate_count` 首候选，包含歌曲描述等元数据。先记录请求大小和耗时，再精简或截短对选曲帮助有限的字段。
-2. **迁移 MusicRAG 状态存储**：MusicRAG 状态记录仍通过 n8n Data Tables API 读写或清理。完成独立存储迁移并验证后，才能进一步解除这部分 n8n 依赖。
-
----
-
-### 3️⃣ 运行 GYMDL
-
-**方式一：源码运行**
-```bash
-git clone https://github.com/nichuanfang/gymdl.git
-cd gymdl
-go mod tidy
-go run main.go
+```mermaid
+flowchart TB
+    subgraph entry[交互与触发]
+        direction LR
+        Web["WebUI · Vue 3 / Naive UI"]
+        Bot[Telegram Bot]
+        Background[定时任务 / 目录监控]
+        Web ~~~ Bot ~~~ Background
+    end
+    subgraph app[GYMDL · Go 单进程]
+        direction LR
+        API["Gin API / 会话认证 / SSE"]
+        Features[音乐发现 / AI 助手 / 歌单编排]
+        Pipeline["链接识别 / 平台处理器<br/>共享音乐下载与整理链路"]
+        API ~~~ Features ~~~ Pipeline
+    end
+    subgraph providers[平台与外部能力 · 按需配置]
+        direction LR
+        Media["音乐平台 / QQMusicApi / CookieCloud<br/>yt-dlp / gamdl / spotdl / FFmpeg"]
+        Library["Navidrome / OliveTin<br/>模型 API / Pinecone / MCP"]
+        Media ~~~ Library
+    end
+    subgraph storage[持久化]
+        direction LR
+        DB["SQLite · data/gymdl.sqlite3<br/>任务 / 收藏 / 歌单 / MusicRAG"]
+        Files["本地音乐目录 / WebDAV<br/>离线文件暂存后自动补传"]
+        DB ~~~ Files
+    end
+    entry --> app
+    app --> providers
+    app --> storage
 ```
 
-**方式二：二进制运行**
-```bash
-./gymdl -c config.yaml
+这些方框代表代码职责与依赖关系，GYMDL 核心运行在一个 Go 进程中。平台处理器调用外部媒体工具；Navidrome、OliveTin、模型服务等独立部署。
+
+| 模块 | 源码位置 | 职责 |
+| --- | --- | --- |
+| 启动与配置 | `main.go`、`config/` | 装配服务、加载配置、管理运行时配置快照 |
+| 用户入口 | `internal/bot/`、`internal/gin/`、`webui/` | Bot 交互、HTTP API、Web 控制台 |
+| 链接与处理器 | `core/linkparser/`、`processor/music/`、`processor/video/` | 识别平台，执行音乐或视频处理 |
+| 文件与外部服务 | `core/` | 解密、WebDAV、离线补传、CookieCloud、歌词等服务 |
+| 音乐发现 | `internal/discovery/` | 推荐、遗珠、收藏基线与入库队列 |
+| 曲库与状态 | `internal/musicrag/`、`internal/musicdedupe/`、`internal/storage/` | 曲库索引、重复检查、SQLite 状态 |
+| 后台运行 | `internal/cron/`、`internal/monitor/` | 调度、目录监听与自动处理 |
+
+MusicRAG 状态已存入本地 SQLite，索引与歌单编排由 gymdl 执行。`n8n_config` 仅用于一次性读取旧的 n8n `music_rag` 表，导入不会修改远端数据；新部署无需搭建旧版 n8n 工作流。
+
+## 工作流程
+
+### 从链接到入库
+
+音乐入口复用 `processor/music/workflow.go` 的执行锁，串行完成下载、文件处理和整理，避免不同任务共用临时目录产生冲突。视频下载由对应的视频处理器处理。
+
+```mermaid
+flowchart TD
+    Input[提交音乐链接 / 搜索选歌] --> Parse[识别平台、读取元数据与查重]
+    Parse --> Check{发现重复或需要确认?}
+    Check -- 是 --> Confirm[展示预检结果，等待用户选择]
+    Confirm -- 继续 --> Gate["进入共享音乐执行锁<br/>平台下载 → 文件处理 → 整理"]
+    Check -- 否 --> Gate
+    Gate --> Store{整理目标}
+    Store -- 本地 --> Local[移动到本地音乐目录]
+    Store -- WebDAV --> Remote{上传成功?}
+    Remote -- 是 --> Uploaded[远端文件已上传]
+    Remote -- 否 --> Pending["本地待上传队列<br/>恢复后自动补传"]
+    Local --> Result[记录结果并更新进度]
+    Uploaded --> Result
+    Pending --> Result
 ```
 
-**方式三：Docker Compose（推荐）**
+“下载完成”“待上传”和“曲库已确认”是不同状态。NAS 暂时不可用时，文件保存在 `data/webdav_pending`；服务每分钟探测一次，恢复后自动补传，无需重新下载。
+
+### 收藏自动入库
+
+```mermaid
+flowchart TD
+    Preview[读取收藏，核对账号与完整数量] --> Bind["用户确认，建立首次基线<br/>已有收藏不会批量下载"]
+    Bind --> Poll[启用 favorites 后定期读取收藏]
+    Poll --> Valid{账号一致且读取完整?}
+    Valid -- 否 --> Keep[保留原基线，记录原因，下一轮重试]
+    Valid -- 是 --> Diff[与基线对比，筛选新增收藏]
+    Diff --> Match{版本与曲库检查}
+    Match -- 已入库 --> Skip[跳过重复]
+    Match -- 不确定 --> Confirm[在 Bot / WebUI 等待确认]
+    Match -- 可入库 --> Queue[写入 SQLite 队列]
+    Confirm -- 确认 --> Queue
+    Queue --> Shared["复用共享音乐链路<br/>更新入库结果与异常状态"]
+```
+
+自动任务串行执行，状态与基线随 SQLite 持久化，重启可恢复。取消平台收藏不会删除已有曲库文件。账号变化时需重新预览绑定，读取失败时不会用空收藏覆盖基线。
+
+### AI 智能歌单
+
+`/ai_playlist` 或 WebUI 的 AI 歌单页面使用以下流程；只有确认后才写入歌单，详情见[使用指南](docs/usage.md#歌单与回收站流程)。
+
+```mermaid
+sequenceDiagram
+    actor User as 用户
+    participant G as GYMDL
+    participant AI as 模型 API
+    participant P as Pinecone
+    participant N as Navidrome / OliveTin
+    User->>G: 选择目标歌单，描述主题
+    G->>AI: 改写检索意图并生成 Embedding
+    G->>P: 召回曲库候选
+    G->>N: 核验歌曲仍在曲库
+    G->>AI: 编排候选歌曲
+    G-->>User: 展示预览，可调整或换一版
+    User->>G: 确认
+    G->>N: 复核歌单快照并写入曲目
+    G-->>User: 返回执行结果
+```
+
+## 快速开始
+
+### 1. 选择部署方式
+
+| 场景 | 建议方式 | 整理目标 |
+| --- | --- | --- |
+| VPS + NAS | Docker，Bot 或 WebUI 提交任务 | `tidy.mode: 2`，WebDAV 上传 NAS |
+| NAS 本机 | Docker，本地挂载音乐目录 | `tidy.mode: 1`，整理到挂载目录 |
+| Windows / macOS / Linux | 下载二进制或本机编译 | 本地整理，可配合目录监控 |
+
+### 2. 准备配置
+
+从仓库或 [Releases](https://github.com/nichuanfang/gymdl/releases) 获取 `config.yaml.example`，复制后按需修改：
 
 ```bash
-# 1. 准备配置与目录
 cp config.yaml.example config.yaml
 mkdir -p data
+```
 
-# 2. 准备 Compose 文件（需先创建外部网络 mynet）
+初次体验 WebUI，可先在配置中修改以下字段。它们是完整配置的局部片段，完整模板见 [`config.yaml.example`](config.yaml.example)。
+
+```yaml
+web_config:
+  enable: true
+  app_port: 8080
+
+telegram:
+  enable: false # 使用 Bot 时再填写凭据并启用
+
+tidy:
+  mode: 1
+  dist_dir: "data/dist"
+```
+
+示例配置默认不启用 WebUI，也不启用收藏自动入库。接入 Bot 时填写 `telegram.bot_token`、`chat_id` 与 `allowed_users`；平台登录和外部服务按下一节配置。
+
+### 3. 启动服务
+
+**Docker Compose（推荐）**
+
+```bash
 cp docker-compose.yml.example docker-compose.yml
-docker network create mynet   # 若已存在可跳过
-
-# 3. 启动
+# 示例依赖外部网络 mynet；已存在时跳过
+docker network create mynet
 docker compose up -d
 ```
 
-> 镜像：`ghcr.io/nichuanfang/gymdl:latest`。当前发布镜像目标平台为 `linux/amd64`，ARM 主机通过 Compose 示例中的 `platform: linux/amd64` 模拟运行。
-> Compose 示例必须挂载 `./config.yaml` 与 `./data`（SQLite、历史、下载目录、日志、临时文件等均在其中），否则将无法启动或丢失数据。歌单描述在数据库里，不需要单独的歌单配置文件。
+仓库 Compose 示例使用 `expose`，供同一 Docker 网络中的反向代理访问，**不会向宿主机发布端口**。需要从本机浏览器访问时，在 `gymdl` 服务下添加：
 
-> [!TIP]
-> 推荐的三种运行模式
->
-> 1. vps 运行，telegram 接收用户消息，通过 webdav 整理入库
-> 2. nas 运行，telegram 接收用户消息，直接整理到 nas 目录
-> 3. win/mac 运行，通过下载器监控解锁客户端应用，整理入库
+```yaml
+    ports:
+      - "127.0.0.1:8080:8080"
+```
 
----
+设置 `web_config.enable: true` 后访问 `http://localhost:8080`。远程服务器可通过 SSH 隧道访问本机绑定端口，或使用反向代理和 HTTPS，并启用 `web_config.auth` 管理登录。
 
-### 4️⃣ 使用流程
+镜像为 `ghcr.io/nichuanfang/gymdl:latest`，生产环境可改为 Releases 中对应的版本标签。当前发布镜像面向 `linux/amd64`，Compose 示例也指定了该平台；ARM 主机运行需要模拟支持，或使用适配本机架构的二进制。
 
-1. 安装 [CookieCloud 插件](https://chrome.google.com/webstore/detail/cookiecloud/ffjiejobkoibkjlhjnlgmcnnigeelbdl)
-2. 登录音乐平台并同步 Cookie（需会员）
-3. 配置 `config.yaml`
-4. 配置好必要的运行环境
-5. 使用 `gymdl`
+**本地二进制**
 
-> ⚡ **小贴士**：确保你的 Cookie 有效，否则下载高音质音乐可能失败。
+从 [Releases](https://github.com/nichuanfang/gymdl/releases) 下载对应系统与架构的压缩包，解压后准备配置。将二进制按实际文件名运行，例如：
 
----
+```bash
+./gymdl-linux-amd64 -c config.yaml
+```
 
-### 5️⃣ 高音质下载前置条件
+Docker 镜像已包含媒体依赖。本地二进制还需安装 FFmpeg 等所需工具，以及 [`requirements.txt`](requirements.txt) 中的 Python 下载器；仅有 Go 二进制不等于已安装全部平台运行环境。
 
-| 条件                 | 说明     |
-| -------------------- | -------- |
-| 科学上网             | ✅       |
-| 登录音乐平台会员账号 | ✅       |
-| CookieCloud 已同步   | ✅       |
+### 4. 完成首次下载
 
-| 部署方式       | 说明                                                                                                          |
-| -------------- | ------------------------------------------------------------------------------------------------------------- |
-| 🐳 Docker 部署 | • 直接使用官方镜像，内置 `ffmpeg` / `ffprobe` / `MP4Box` / `N_m3u8DL-RE` / `aria2` / Playwright 等运行依赖     |
-| 💻 本地部署    | 需额外安装：`Python(3.12+)`、`ffmpeg` / `ffprobe`、`N_m3u8DL-RE`、`MP4Box`                                   |
+1. 按平台准备账号登录；使用 CookieCloud 时启用 `additional_config.enable_cron` 并填写 `cookie_cloud`。
+2. QQ 音乐配置 `qq_music_api.endpoint` 并启用，通过 WebUI 或 Bot 的 `/qq_login` 登录。
+3. 在 WebUI「下载」粘贴链接，或在「搜索」中选歌下载；Bot 可直接接收分享链接。
+4. 在下载页或历史查看结果，在文件库确认整理后的文件。需要确认重复或版本时，先处理提示。
 
----
+## 配置与可选服务
 
-## 📁 数据与目录说明
+| 需求 | 主要配置 | 说明 |
+| --- | --- | --- |
+| Web 控制台 | `web_config`、`web_config.auth` | 默认兼容模式无需登录；启用认证后会话有效期 12 小时 |
+| Bot 控制 | `telegram` | 长轮询或 Webhook，限制允许访问的用户 |
+| 平台登录 | `cookie_cloud`、`qq_music_api` | CookieCloud 同步依赖调度开关；QQ 支持扫码 |
+| 本地 / 远端整理 | `tidy`、`webdav` | 模式 1 为本地，模式 2 为 WebDAV |
+| 歌词补全 | `lrc_api` | 按需接入歌词服务 |
+| 收藏自动入库 | `favorites` | 先预览绑定，再启用新增收藏同步；默认关闭 |
+| 歌单整理 | `playlist_organizer` | 连接 Navidrome / OliveTin；Bot 选择页另需 HTTPS WebApp 地址 |
+| AI 对话与工具 | `ai` | 模型 API、本地音乐技能、MCP 工具白名单 |
+| AI 歌单与向量索引 | `ai_playlist` | Pinecone、Embedding 与文本模型，需与入库索引匹配 |
+| 旧数据导入 | `n8n_config` | 可选，一次性读取旧 MusicRAG 数据 |
 
-| 路径                 | 说明                                                   |
-| -------------------- | ------------------------------------------------------ |
-| `data/gymdl.sqlite3` | WebUI 历史 / 任务持久化数据库                          |
-| `data/dist`          | `tidy.mode=1` 时的本地整理目录                         |
-| `data/temp`          | 下载临时目录（启动时清理）                             |
-| `data/webdav_pending` | WebDAV 待上传队列（NAS 恢复后自动补传；不要手动清理） |
-| `data/logs`          | 日志文件目录（`log.mode` 含文件时）                    |
-| `data/temp/musickey.json` | QQ 音乐运行时凭证缓存（不会随每次登录改写 `config.yaml`） |
+设置页保存配置时不回显密钥，留空保留原值，清除使用对应按钮。目前仅 `tidy.dist_dir` 和 `additional_config.music_mode` 支持热加载，并仅作用于保存后的新任务；其余配置保存后需重启。
 
----
+Compose 示例设置了 `GYMDL_WEBUI_RESTART_ENABLED=true`，可使用设置页的容器重启按钮；有下载任务进行时拒绝重启。
 
-## 🤝 贡献指南
+完整交互、16 个音乐技能、CarPlay 收藏入库与歌单维护说明见[进阶使用指南](docs/usage.md)。
 
-❤️ 欢迎提交 **Issue** 或 **Pull Request**
+## 数据与恢复
 
-- 保持代码风格一致
-- PR 前使用 `go fmt` 格式化代码
-- PR 中详细说明改动内容
+| 路径 | 用途 |
+| --- | --- |
+| `config.yaml` | 运行配置与凭据 |
+| `data/gymdl.sqlite3` | 历史、查重记录、收藏基线、队列、歌单计划与 MusicRAG 状态 |
+| `data/dist` | 默认本地整理目录，可用 `tidy.dist_dir` 修改 |
+| `data/webdav_pending` | NAS 离线时的待上传文件，恢复后自动补传 |
+| `data/logs` | 文件日志，是否写入由 `log.mode` 控制 |
+| `data/temp` | 下载与处理临时文件；含 QQ 音乐运行时凭据缓存 `musickey.json` |
 
----
+Docker 部署需持久化 `./config.yaml` 和整个 `./data`；自定义音乐目录也要单独挂载。SQLite 中的歌单名称和描述无需另建配置文件。备份时应保留配置、数据库和待上传文件；在线复制 SQLite 主文件可能遗漏 WAL 中的写入，应使用一致性备份或停服备份。
 
-## 📜 许可证
+## 常用入口与排查
 
-MIT License ([LICENSE](LICENSE))
+| 入口 / 现象 | 说明或检查方式 |
+| --- | --- |
+| `/recommend`、`/rediscover` | 推荐新歌或找回曲库缺少的已听歌曲，点入库才下载 |
+| `/favorites` | 预览与绑定平台收藏，查看待办和入库异常 |
+| `/assign_playlist`、`/playlist_desc` | 整理歌单、维护歌单描述 |
+| `/ai_playlist`、`/ai`、`/mode` | AI 歌单、单次对话、切换聊天模式 |
+| `/audio_check`、`/music_tags`、`/accompaniment` | 曲库体检、标签修订、确认后提取伴奏 |
+| WebUI 无法访问 | 检查 `web_config.enable`、监听端口、Compose 映射或反向代理；`expose` 不发布端口 |
+| 高音质下载失败 | 检查平台账号权益、Cookie / QQ 登录、地区限制及该平台下载工具 |
+| 文件尚未出现在 NAS | 区分下载、待上传与曲库扫描；检查 WebDAV 连接和待上传队列 |
+| 收藏无法完整读取 | 保留基线，核对账号和平台连接；不要以空结果重新绑定 |
 
----
+收藏功能启用前，可执行只读连接检查（容器名称按实际情况替换）：
 
-## 📬 联系方式
+```bash
+docker exec gymdl ./discovery-check -c config.yaml -platform all
+```
 
-- GitHub：[@nichuanfang](https://github.com/nichuanfang)
-- Email：[f18326186224@gmail.com](mailto:f18326186224@gmail.com)
+也可将 `all` 换为 `history`、`library`、`netease`、`qq` 或 `youtube`。该检查不建立收藏基线、不下载、不修改 SQLite。
 
-> 💬 _“愿你的音乐，永不停歇。”_ 🎧
+## 开发与验证
+
+本机准备 Go **1.24.3+** 与兼容 Vite 的 Node.js（Docker 前端构建使用 Node 24；当前 Vite 要求 `^20.19.0 || >=22.12.0`）。完整编译前必须构建 WebUI，后端通过 `web/dist` 嵌入静态资源。
+
+```bash
+git clone https://github.com/nichuanfang/gymdl.git
+cd gymdl
+cp config.yaml.example config.yaml
+
+# 构建前端并同步到 web/dist；需要 npm 和 rsync
+make webui
+
+# 仅构建当前平台
+go build -o gymdl .
+./gymdl -c config.yaml
+```
+
+前端开发可在另一终端执行 `npm run dev --prefix webui`，Vite 会将 `/api` 代理到 `localhost:8080`。需先在配置中启用 Web 服务。
+
+修改 Go 文件后使用 `gofmt`，验证时执行：
+
+```bash
+go build -p 1 ./...
+go test -p 1 ./...
+git diff --check
+```
+
+`make release` 用于构建多平台发布产物，日常开发按需构建当前平台即可。欢迎通过 [Issue](https://github.com/nichuanfang/gymdl/issues) 或 Pull Request 反馈问题与贡献改进。
+
+## 许可证与联系
+
+[MIT License](LICENSE) · [@nichuanfang](https://github.com/nichuanfang) · [Email](mailto:f18326186224@gmail.com)
