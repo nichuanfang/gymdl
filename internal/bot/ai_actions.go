@@ -103,13 +103,13 @@ func (app *BotApp) reviewPlaylistTool(ctx context.Context, args map[string]any) 
 }
 
 func (app *BotApp) finishNamedPlaylistReview(session pendingAIPlaylistSession, review *playlistReviewSession) {
-	defer app.finishAIPlaylistRun(session.chatID)
 	ctx, cancel := context.WithTimeout(context.Background(), aiPlaylistRunTimeout)
 	app.loadPlaylistReviewTarget(ctx, review)
 	if review.live && review.stage == playlistReviewTheme && review.theme != "" && !review.editing {
 		app.generatePlaylistReview(ctx, review)
 	}
 	cancel()
+	app.finishAIPlaylistRun(session.chatID)
 	updated, ok := app.updatePlaylistReview(session, review, false)
 	if ok && !app.editAIPlaylistSessionCard(updated) {
 		app.notifyAIPlaylistEditFailed(updated, "卡片暂时无法更新，重新发送 /ai_playlist 可继续。")

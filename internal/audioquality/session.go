@@ -45,6 +45,13 @@ func (s *Store) PauseSession(ctx context.Context, chat int64, token string) erro
 	return err
 }
 
+// CloseSession removes a finished card so a later restart neither restores it
+// nor reopens a review the user has already dismissed.
+func (s *Store) CloseSession(ctx context.Context, chat int64, token string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM audio_quality_sessions WHERE chat_id=? AND token=?`, chat, token)
+	return err
+}
+
 func (s *Store) Sessions(ctx context.Context) ([]Session, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT chat_id,token,phase,expires_at,payload
 		FROM audio_quality_sessions WHERE phase IN (?,?,?,?) OR expires_at>?

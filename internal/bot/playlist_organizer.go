@@ -1495,6 +1495,17 @@ func (app *BotApp) startPlaylistAssignmentForSong(c tb.Context, target *pendingM
 		playlistAssist = app.cfg.PlaylistOrganizer.PlaylistAssist
 		autoAssign = app.cfg.PlaylistOrganizer.AutoAssign
 	}
+	if app.playlistCatalog != nil {
+		syncCtx, syncCancel := context.WithTimeout(context.Background(), playlistAssignmentTimeout)
+		live, errLive := organizer.managementPlaylists(syncCtx)
+		if errLive == nil {
+			errLive = syncManagementCatalog(syncCtx, app.playlistCatalog, live)
+		}
+		syncCancel()
+		if errLive != nil {
+			return c.Send("刷新整理目标失败，请稍后重试；尚未修改歌曲。")
+		}
+	}
 	loadCtx, loadCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	entries, _, err := loadTidyPlaylists(loadCtx, app.playlistCatalog)
 	loadCancel()

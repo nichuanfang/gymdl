@@ -16,6 +16,7 @@ import (
 	"github.com/nichuanfang/gymdl/internal/aichat"
 	"github.com/nichuanfang/gymdl/internal/discovery"
 	"github.com/nichuanfang/gymdl/internal/musicrag"
+	"github.com/nichuanfang/gymdl/internal/playlistcatalog"
 	"github.com/nichuanfang/gymdl/utils"
 	"github.com/sashabaranov/go-openai"
 	"go.uber.org/zap"
@@ -29,10 +30,11 @@ const (
 )
 
 type aiPlaylist struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	SongCount   int    `json:"song_count"`
+	Theme       *string `json:"-"`
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	Description string  `json:"description"`
+	SongCount   int     `json:"song_count"`
 }
 
 type aiPlaylistCandidate struct {
@@ -115,6 +117,7 @@ type aiPlaylistFailure struct {
 }
 
 type aiPlaylistService struct {
+	catalog         *playlistcatalog.Store
 	config          *config.AIPlaylistConfig
 	aiConfig        *config.AIConfig
 	organizer       *playlistOrganizerService
@@ -193,6 +196,7 @@ func (app *BotApp) openAIPlaylistService() (*aiPlaylistService, error) {
 	if err != nil {
 		return nil, err
 	}
+	service.catalog = app.playlistCatalog
 	service.mcpTools = app.currentAIMCPTools
 	return service, nil
 }

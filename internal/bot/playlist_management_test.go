@@ -204,7 +204,7 @@ func TestManagedAppendResumesAfterRestartWithoutReplacingOrDuplicating(t *testin
 }
 
 func TestManagedReorderPreservesDuplicatesAndResumesPartialReplacement(t *testing.T) {
-	f, s, _ := managementFixture(t, []string{"a", "a", "b"})
+	f, s, _ := managementFixture(t, []string{"b", "a", "a"})
 	snapshot, err := s.organizer.managementSnapshot(t.Context(), aiPlaylist{ID: "playlist", Name: "夜间"})
 	if err != nil {
 		t.Fatal(err)
@@ -214,7 +214,7 @@ func TestManagedReorderPreservesDuplicatesAndResumesPartialReplacement(t *testin
 		t.Fatal(err)
 	}
 	plan, err := managedResumePlan(pendingAIPlaylistSession{operation: playlistReorder, draft: &draft})
-	if err != nil || !slices.Equal(plan.SongIDs, []string{"b", "a", "a"}) {
+	if err != nil || !slices.Equal(plan.SongIDs, []string{"a", "a", "b"}) {
 		t.Fatalf("plan=%+v err=%v", plan, err)
 	}
 	if err := s.resumeStore.Create(t.Context(), plan); err != nil {
@@ -235,7 +235,7 @@ func TestManagedReorderPreservesDuplicatesAndResumesPartialReplacement(t *testin
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if !slices.Equal(f.tracks, []string{"b", "a", "a"}) || !f.meta.Public || f.meta.Comment != "安静的音乐" {
+	if !slices.Equal(f.tracks, []string{"a", "a", "b"}) || !f.meta.Public || f.meta.Comment != "安静的音乐" {
 		t.Fatalf("reorder changed content or metadata: %+v %v", f.meta, f.tracks)
 	}
 }
@@ -454,5 +454,180 @@ func TestWebPreviewMakesAllTracksAvailableForPaging(t *testing.T) {
 	rows := webPreviewSongs(draft, true)
 	if len(rows) != 23 || rows[22].Title != "22" {
 		t.Fatalf("preview truncated songs needed by later pages: %+v", rows)
+	}
+}
+
+func TestPlaylistOrderPresetDetection(t *testing.T) {
+	cases := map[string]string{
+		"按艺人排序":        "artist",
+		"按歌手分组":        "artist",
+		"按年份从早到晚排序":    "year",
+		"按年代排序":        "year",
+		"按听感由舒缓到有活力排序": "flow",
+		"舒缓一点，最后放有活力的": "flow",
+		"先放新歌，最后放老歌":   "",
+		"把活力强的歌放最后":    "",
+	}
+	for request, want := range cases {
+		if got := playlistOrderPreset(request); got != want {
+			t.Fatalf("%q: got %q want %q", request, got, want)
+		}
+	}
+}
+
+func TestPlaylistOrderPresetSortsByArtist(t *testing.T) {
+	tracks := []playlistReviewTrack{
+		{ID: "1", Title: "B2", Artist: "Float", Year: 2019},
+		{ID: "2", Title: "A1", Artist: "Alpha", Year: 2021},
+		{ID: "3", Title: "B1", Artist: "Float", Year: 2017},
+		{ID: "4", Title: "A2", Artist: "Alpha", Year: 2018},
+		{ID: "5", Title: "C1", Artist: "Float", Year: 2017},
+	}
+	ordered, err := sortPlaylistPreset(tracks, "artist", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, 0, len(ordered))
+	for _, track := range ordered {
+		got = append(got, track.ID)
+	}
+	if want := []string{"4", "2", "3", "5", "1"}; !slices.Equal(got, want) {
+		t.Fatalf("ordered=%v want %v", got, want)
+	}
+}
+
+func TestPlaylistOrderPresetSortsByYear(t *testing.T) {
+	tracks := []playlistReviewTrack{
+		{ID: "1", Title: "one", Year: 2020},
+		{ID: "2", Title: "two", Year: 0},
+	}
+	if _, err := sortPlaylistPreset(tracks, "year", nil); err == nil {
+		t.Fatal("expected missing year error")
+	}
+	tracks = []playlistReviewTrack{
+		{ID: "1", Title: "one", Year: 2020},
+		{ID: "2", Title: "two", Year: 1999},
+		{ID: "3", Title: "three", Year: 2020},
+	}
+	ordered, err := sortPlaylistPreset(tracks, "year", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := []string{ordered[0].ID, ordered[1].ID, ordered[2].ID}
+	if want := []string{"2", "1", "3"}; !slices.Equal(got, want) {
+		t.Fatalf("ordered=%v want %v", got, want)
+	}
+}
+
+func TestPlaylistOrderPresetSortsFlowByStoredTags(t *testing.T) {
+	tracks := []playlistReviewTrack{
+		{ID: "rock", Title: "Loud"},
+		{ID: "unknown", Title: "Mystery"},
+		{ID: "calm", Title: "Quiet"},
+		{ID: "mid", Title: "Coffee"},
+	}
+	features := playlistFeatureIndex([]aiPlaylistCandidate{
+		{ID: "rock", Mood: "热血激昂", Genre: "摇滚"},
+		{ID: "calm", Mood: "安静舒缓", Genre: "钢琴"},
+		{ID: "mid", Mood: "温暖惬意", Genre: "爵士"},
+	})
+	ordered, err := sortPlaylistPreset(tracks, "flow", features)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, 0, len(ordered))
+	for _, track := range ordered {
+		got = append(got, track.ID)
+	}
+	if want := []string{"calm", "mid", "unknown", "rock"}; !slices.Equal(got, want) {
+		t.Fatalf("ordered=%v want %v", got, want)
+	}
+}
+
+func TestPlaylistOrderPresetSortsChineseArtistsByPinyin(t *testing.T) {
+	tracks := []playlistReviewTrack{
+		{ID: "zhou", Title: "晴天", Artist: "周杰伦"},
+		{ID: "chen", Title: "十年", Artist: "陈奕迅"},
+		{ID: "alin", Title: "给我一个理由忘记", Artist: "A-Lin"},
+	}
+	ordered, err := sortPlaylistPreset(tracks, "artist", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := []string{ordered[0].ID, ordered[1].ID, ordered[2].ID}
+	if want := []string{"alin", "chen", "zhou"}; !slices.Equal(got, want) {
+		t.Fatalf("ordered=%v want %v", got, want)
+	}
+}
+
+func TestManagedReorderCanBeUndone(t *testing.T) {
+	f, s, _ := managementFixture(t, []string{"b", "a"})
+	snapshot, err := s.organizer.managementSnapshot(t.Context(), aiPlaylist{ID: "playlist", Name: "夜间"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := snapshot.Tracks.trackIDs()
+	draft, err := s.previewPlaylistOrder(t.Context(), snapshot, "按艺人排序")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := managedResumePlan(pendingAIPlaylistSession{operation: playlistReorder, draft: &draft})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.resumeStore.Create(t.Context(), plan); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.applyManagedPlaylist(t.Context(), plan); err != nil {
+		t.Fatal(err)
+	}
+	result, planCreated, err := s.undoPlaylistOrder(t.Context(), aiPlaylistOrderUndo{
+		PlaylistID: "playlist", PlaylistName: "夜间", PreviousIDs: previous, AppliedIDs: plan.SongIDs,
+	})
+	if err != nil || planCreated || result.Count != 2 {
+		t.Fatalf("undo result=%+v planCreated=%t err=%v", result, planCreated, err)
+	}
+	f.mu.Lock()
+	if !slices.Equal(f.tracks, previous) || !f.meta.Public || f.meta.Comment != "安静的音乐" {
+		t.Fatalf("undo did not restore the previous order: %v %+v", f.tracks, f.meta)
+	}
+	f.mu.Unlock()
+	if saved, err := s.resumeStore.Load(t.Context(), "playlist"); err != nil || saved != nil {
+		t.Fatalf("undo left a recovery plan: %+v err=%v", saved, err)
+	}
+}
+
+func TestManagedReorderUndoRejectsLaterEdits(t *testing.T) {
+	f, s, _ := managementFixture(t, []string{"b", "a"})
+	snapshot, err := s.organizer.managementSnapshot(t.Context(), aiPlaylist{ID: "playlist", Name: "夜间"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := snapshot.Tracks.trackIDs()
+	draft, err := s.previewPlaylistOrder(t.Context(), snapshot, "按艺人排序")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := managedResumePlan(pendingAIPlaylistSession{operation: playlistReorder, draft: &draft})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.resumeStore.Create(t.Context(), plan); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.applyManagedPlaylist(t.Context(), plan); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	f.tracks = slices.Clone(f.tracks)
+	f.tracks[0], f.tracks[1] = f.tracks[1], f.tracks[0]
+	f.mu.Unlock()
+	if _, planCreated, err := s.undoPlaylistOrder(t.Context(), aiPlaylistOrderUndo{
+		PlaylistID: "playlist", PlaylistName: "夜间", PreviousIDs: previous, AppliedIDs: plan.SongIDs,
+	}); err == nil || planCreated {
+		t.Fatalf("undo accepted a playlist edited after sorting: err=%v planCreated=%t", err, planCreated)
+	}
+	if saved, err := s.resumeStore.Load(t.Context(), "playlist"); err != nil || saved != nil {
+		t.Fatalf("rejected undo wrote a recovery plan: %+v err=%v", saved, err)
 	}
 }

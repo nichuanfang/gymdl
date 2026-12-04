@@ -232,7 +232,7 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 	}
 	bot.ProcessUpdate(tb.Update{Message: &tb.Message{ID: 7, Chat: chat, Sender: &tb.User{ID: 1}, Text: "/recommend 粤语爵士"}})
 	next("sendMessage", "text", "找适合你的歌")
-	first := next("editMessageText", "text", "个性化推荐 ·")
+	first := next("editMessageText", "text", "猜你喜欢 ·")
 	previewMID := func(data map[string]string) string {
 		t.Helper()
 		var options struct {
@@ -285,7 +285,7 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 	click(1, downloadFirst)
 	next("editMessageText", "text", "排队中")
 	click(1, oldNext)
-	second := next("editMessageText", "text", "个性化推荐 · QQ 音乐")
+	second := next("editMessageText", "text", "猜你喜欢 · QQ 音乐")
 	if secondMID := previewMID(second); firstMID != "1" || secondMID == "" || secondMID == firstMID {
 		t.Fatalf("switching songs should replace the preview: first=%q second=%q", firstMID, secondMID)
 	}
@@ -298,7 +298,7 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 		t.Fatal(err)
 	}
 	app.refreshSongCards(ctx)
-	stillSecond := next("editMessageText", "text", "个性化推荐 · QQ 音乐")
+	stillSecond := next("editMessageText", "text", "猜你喜欢 · QQ 音乐")
 	if previewMID(stillSecond) != previewMID(second) {
 		t.Fatal("finishing the first song moved the listener away from the second")
 	}
@@ -310,7 +310,7 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 		t.Fatal("previous song did not show the first song's outcome")
 	}
 	click(1, button(finishedFirst, "下一首"))
-	second = next("editMessageText", "text", "个性化推荐 · QQ 音乐")
+	second = next("editMessageText", "text", "猜你喜欢 · QQ 音乐")
 	searched.Lock()
 	nextSearches := platformsSeen["qq"]
 	searched.Unlock()
@@ -318,7 +318,7 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 		t.Fatalf("next searched QQ again: initial=%d after next=%d", firstSearches, nextSearches)
 	}
 	click(1, button(second, "更多设置"))
-	settings := next("editMessageText", "text", "个性化推荐")
+	settings := next("editMessageText", "text", "猜你喜欢")
 	if previewMID(settings) != previewMID(second) {
 		t.Fatal("settings changed the preview for the displayed song")
 	}
@@ -330,7 +330,7 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 		t.Fatalf("recommendation settings buttons = %v", got)
 	}
 	click(1, button(settings, "返回歌曲卡片"))
-	returned := next("editMessageText", "text", "个性化推荐")
+	returned := next("editMessageText", "text", "猜你喜欢")
 	if previewMID(returned) != previewMID(second) {
 		t.Fatal("returning from settings changed the current song preview")
 	}
@@ -338,12 +338,12 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 		t.Fatalf("returned recommendation buttons = %v, want %v", got, want)
 	}
 	click(1, button(returned, "更多设置"))
-	settings = next("editMessageText", "text", "个性化推荐")
+	settings = next("editMessageText", "text", "猜你喜欢")
 	click(1, button(settings, "放松"))
-	third := next("editMessageText", "text", "个性化推荐 ·")
+	third := next("editMessageText", "text", "猜你喜欢 ·")
 	waitReady()
 	click(1, button(third, "更多设置"))
-	settings = next("editMessageText", "text", "个性化推荐")
+	settings = next("editMessageText", "text", "猜你喜欢")
 	if strings.Contains(settings["text"], "当前场景：") {
 		t.Fatalf("settings repeated the updated scene: %s", settings["text"])
 	}
@@ -352,15 +352,15 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 	}
 
 	click(1, button(settings, "自动选择（网易云 / QQ）"))
-	fourth := next("editMessageText", "text", "个性化推荐 ·")
+	fourth := next("editMessageText", "text", "猜你喜欢 ·")
 	if strings.Contains(fourth["text"], "放松 · 粤语 · 爵士") {
 		t.Fatalf("automatic platform selection reintroduced the explanation: %v", fourth)
 	}
 	waitReady()
 	click(1, button(fourth, "更多设置"))
-	settings = next("editMessageText", "text", "个性化推荐")
+	settings = next("editMessageText", "text", "猜你喜欢")
 	click(1, button(settings, "QQ 音乐"))
-	fifth := next("editMessageText", "text", "个性化推荐 · QQ 音乐")
+	fifth := next("editMessageText", "text", "猜你喜欢 · QQ 音乐")
 	if strings.Contains(fifth["text"], "放松 · 粤语 · 爵士") {
 		t.Fatalf("platform switch reintroduced the explanation: %v", fifth)
 	}
@@ -402,7 +402,7 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 	}
 	app.refreshSongCards(ctx)
 	done := next("editMessageText", "text", "已入库")
-	if !strings.Contains(done["text"], "个性化推荐") {
+	if !strings.Contains(done["text"], "猜你喜欢") {
 		t.Fatalf("progress changed the card type: %v", done)
 	}
 }

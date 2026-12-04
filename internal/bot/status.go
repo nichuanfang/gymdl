@@ -22,6 +22,10 @@ const serviceStatusCallbackUnique = "svc_status"
 var serviceStatusEndpoint = tb.InlineButton{Unique: serviceStatusCallbackUnique}
 
 type serviceStatus struct {
+	CheckedAt          time.Time
+	AIConfigured       bool
+	AIEnabled          bool
+	AIModel            string
 	Active             []string
 	LastFailure        string
 	PendingUploads     int
@@ -113,7 +117,12 @@ func (app *BotApp) HandleServiceStatusCallback(c tb.Context) error {
 }
 
 func (app *BotApp) collectServiceStatus(now time.Time, user int64) serviceStatus {
-	status := serviceStatus{}
+	status := serviceStatus{CheckedAt: now}
+	if app.cfg != nil && app.cfg.AI != nil {
+		status.AIConfigured = true
+		status.AIEnabled = app.aiAvailable()
+		status.AIModel = strings.TrimSpace(app.cfg.AI.Model)
+	}
 	if tm := web.GetTaskManager(); tm != nil {
 		for _, item := range tm.GetActiveTasks() {
 			if item == nil {
@@ -336,6 +345,20 @@ func formatServiceStatus(status serviceStatus) string {
 	default:
 		text.WriteString("Cookie：文件更新于 ")
 		text.WriteString(status.CookieModTime.Format("01-02 15:04"))
+	}
+	if status.AIConfigured {
+		if status.AIEnabled {
+			text.WriteString("\nAI：已启用")
+			if status.AIModel != "" {
+				fmt.Fprintf(&text, "（%s）", utils.TruncateString(status.AIModel, 64))
+			}
+		} else {
+			text.WriteString("\nAI：未启用")
+		}
+	}
+	if !status.CheckedAt.IsZero() {
+		text.WriteString("\n\n更新于 ")
+		text.WriteString(status.CheckedAt.Format("01-02 15:04:05"))
 	}
 	return text.String()
 }

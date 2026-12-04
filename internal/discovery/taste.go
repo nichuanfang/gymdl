@@ -54,7 +54,7 @@ type tasteCandidate struct {
 
 func (s *Service) RecommendTaste(ctx context.Context, user int64, req TasteRequest) (TasteResult, error) {
 	if !ValidTastePlatform(req.Platform) || s.Taste == nil || (s.Taste.Search == nil && s.Taste.SearchPage == nil) {
-		return TasteResult{}, errors.New("个性化推荐暂不可用")
+		return TasteResult{}, errors.New("猜你喜欢暂不可用")
 	}
 	if s.Library == nil {
 		return TasteResult{}, errors.New("暂时无法核对曲库，请稍后重试")
@@ -526,7 +526,7 @@ func (s *Service) searchTaste(ctx context.Context, platform, artist string, offs
 		return s.Taste.SearchPage(ctx, platform, artist, offset)
 	}
 	if s.Taste == nil || s.Taste.Search == nil {
-		return nil, errors.New("个性化推荐暂不可用")
+		return nil, errors.New("猜你喜欢暂不可用")
 	}
 	tracks, err := s.Taste.Search(ctx, platform, artist)
 	if err != nil || offset <= 0 {

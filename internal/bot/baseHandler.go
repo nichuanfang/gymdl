@@ -48,7 +48,13 @@ func (app *BotApp) HandleText(c tb.Context) error {
 		if app.aiEnabled(c) {
 			return app.runAITurn(c, text)
 		}
-		return c.Send("这不是歌曲链接。\n\n发链接会直接下载。想聊天或查曲库，用 /ai <内容>，或 /mode 切换到 AI 模式。按口味推荐一首用 /recommend。")
+		const hint = "这不是歌曲链接。\n\n发链接会直接下载。想聊天或查曲库，用 /ai，或点下面的按钮切换到 AI 模式。按口味推荐一首用 /recommend。"
+		if !app.aiAvailable() {
+			return c.Send("这不是歌曲链接。\n\n发送歌曲链接可下载；猜你喜欢用 /recommend，找回遗珠用 /rediscover。")
+		}
+		markup := &tb.ReplyMarkup{}
+		markup.Inline(markup.Row(markup.Data("切换到 AI 模式", aiModeSettingCallback, "ai")))
+		return c.Send(hint, markup)
 	}
 	app.handlePlaylistDescText(c, true)
 	user := c.Sender()

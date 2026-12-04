@@ -16,20 +16,26 @@ import (
 )
 
 const (
-	aiPlaylistSessionTTL      = 20 * time.Minute
-	aiPlaylistPreviewLimit    = 10
-	aiPlaylistDetailPageSize  = 10
-	aiPlaylistTargetPageSize  = 6
-	aiPlaylistTrackLineRunes  = 60
-	aiPlaylistWebPreviewLimit = 10
-	aiPlaylistRequestMaxRunes = 500
-	aiPlaylistCallbackUnique  = "ai_playlist"
+	aiPlaylistSessionTTL     = 20 * time.Minute
+	aiPlaylistPreviewLimit   = 10
+	aiPlaylistDetailPageSize = 10
+	aiPlaylistTargetPageSize = 6
+	aiPlaylistTrackLineRunes = 60
+	// Reorder lines add the release year, so they get a little more room.
+	aiPlaylistReorderTrackLineRunes = 72
+	aiPlaylistWebPreviewLimit       = 10
+	aiPlaylistRequestMaxRunes       = 500
+	aiPlaylistCallbackUnique        = "ai_playlist"
 )
 
 var aiPlaylistCallbackEndpoint = tb.InlineButton{Unique: aiPlaylistCallbackUnique}
 
 type pendingAIPlaylistSession struct {
 	operation        playlistOperation
+	managing         bool
+	savedPreviews    map[playlistOperation]aiPlaylistSavedPreview
+	completionText   string
+	previewBaseURL   string
 	requestedCount   int
 	token            string
 	userID           int64
@@ -59,6 +65,7 @@ type pendingAIPlaylistSession struct {
 	confirmingDelete bool
 	processing       bool
 	pendingWrite     bool
+	orderUndo        *aiPlaylistOrderUndo
 	review           *playlistReviewSession
 	reviewRevision   uint64
 	notice           string
@@ -116,13 +123,14 @@ func (app *BotApp) startAIPlaylist(c tb.Context) error {
 		return err
 	}
 	session := pendingAIPlaylistSession{
-		token:       strings.ReplaceAll(uuid.NewString(), "-", ""),
-		userID:      c.Sender().ID,
-		chatID:      c.Chat().ID,
-		message:     message,
-		resumePlans: make(map[string]aiPlaylistResumePlan),
-		processing:  true,
-		expiresAt:   time.Now().Add(aiPlaylistSessionTTL),
+		token:          strings.ReplaceAll(uuid.NewString(), "-", ""),
+		previewBaseURL: aiPlaylistPreviewBaseURL(app),
+		userID:         c.Sender().ID,
+		chatID:         c.Chat().ID,
+		message:        message,
+		resumePlans:    make(map[string]aiPlaylistResumePlan),
+		processing:     true,
+		expiresAt:      time.Now().Add(aiPlaylistSessionTTL),
 	}
 	registered := app.registerAIPlaylistSession(session)
 	app.playlistMaintenanceStartMu.Unlock()
@@ -166,6 +174,9 @@ func (app *BotApp) prepareAIPlaylistMenu(token string, service *aiPlaylistServic
 func fillAIPlaylistMenu(ctx context.Context, session pendingAIPlaylistSession, service *aiPlaylistService) (pendingAIPlaylistSession, string, error) {
 	session.target = aiPlaylist{}
 	session.operation = ""
+	session.managing = false
+	session.savedPreviews = nil
+	session.completionText = ""
 	session.requestedCount = 0
 	session.creating = false
 	session.awaitingName = false
@@ -184,7 +195,7 @@ func fillAIPlaylistMenu(ctx context.Context, session pendingAIPlaylistSession, s
 	session.targetPage = 0
 	session.resumePlans = make(map[string]aiPlaylistResumePlan)
 	session.createIntents = nil
-	playlists, err := service.organizer.managementPlaylists(ctx)
+	playlists, err := service.managementPlaylists(ctx)
 	if err != nil {
 		return session, "❌ 读取歌单失败，请检查 Navidrome 连接。", err
 	}
@@ -256,6 +267,9 @@ func (app *BotApp) HandleAIPlaylistCallback(c tb.Context) error {
 	}
 	if session.processing {
 		return c.Respond(&tb.CallbackResponse{Text: "正在处理，请稍候。"})
+	}
+	if session.completionText != "" && action != "operations" && action != "change" && action != "undo_order" && action != "cancel" {
+		return c.Respond(&tb.CallbackResponse{Text: "这次操作已完成，请选择继续管理或返回歌单列表。"})
 	}
 	if strings.HasPrefix(action, "r_") || session.review != nil {
 		return app.handlePlaylistReviewCallback(c, session, args)
@@ -369,16 +383,51 @@ func (app *BotApp) HandleAIPlaylistCallback(c tb.Context) error {
 			_, _ = app.resetAIPlaylistTarget(token)
 			return c.Respond(&tb.CallbackResponse{Text: "没能打开这张歌单，请再点一次", ShowAlert: true})
 		}
-		return c.Respond(&tb.CallbackResponse{Text: "已选中，直接发送要求或点一个主题"})
+		return c.Respond(&tb.CallbackResponse{Text: "已选中，请选择歌单操作"})
+
+	case "operation":
+		if len(args) != 3 {
+			return c.Respond(&tb.CallbackResponse{Text: "歌单操作无效", ShowAlert: true})
+		}
+		updated, ok := app.setAIPlaylistOperation(token, playlistOperation(args[2]))
+		if !ok {
+			return c.Respond(&tb.CallbackResponse{Text: "请使用当前歌单菜单选择操作。"})
+		}
+		if err := c.Edit(formatAIPlaylistSession(updated), aiPlaylistSessionMarkup(updated)); err != nil && !telegramMessageUnchanged(err) {
+			app.updateAIPlaylistSession(session)
+			return c.Respond(&tb.CallbackResponse{Text: "没能打开这项操作，请再点一次", ShowAlert: true})
+		}
+		return c.Respond(&tb.CallbackResponse{Text: "请发送要求，或使用卡片上的按钮"})
+
+	case "operations":
+		if len(args) != 2 {
+			return c.Respond(&tb.CallbackResponse{Text: "歌单操作无效", ShowAlert: true})
+		}
+		updated, ok := app.returnAIPlaylistOperations(token)
+		if !ok {
+			return c.Respond(&tb.CallbackResponse{Text: "当前不能返回歌单菜单。"})
+		}
+		return app.showAIPlaylistSession(c, updated, "已返回歌单菜单")
+
+	case "order":
+		if len(args) != 3 || !session.managing || session.operation != playlistReorder || session.draft != nil || !session.awaitingInput {
+			return c.Respond(&tb.CallbackResponse{Text: "请先打开调整顺序。"})
+		}
+		for _, preset := range aiPlaylistOrderPresets {
+			if preset.ID == args[2] {
+				return app.beginAIPlaylistGeneration(c, session, preset.Text, nil)
+			}
+		}
+		return c.Respond(&tb.CallbackResponse{Text: "排序方式无效。"})
 
 	case "base":
-		if len(args) != 2 || session.target.ID == "" || strings.TrimSpace(session.target.Description) == "" {
+		if len(args) != 2 || session.target.ID == "" || playlistTheme(session.target) == "" || (session.managing && session.operation != playlistAppend && session.operation != playlistReplace) {
 			return c.Respond(&tb.CallbackResponse{Text: "请先选一个有备注的 AI 歌单，或直接发送生成要求。", ShowAlert: true})
 		}
 		return app.beginAIPlaylistGeneration(c, session, session.request, nil)
 
 	case "preset":
-		if len(args) != 3 || (session.target.ID == "" && (!session.creating || session.newPlaylistName == "" || session.awaitingName)) {
+		if len(args) != 3 || !aiPlaylistAcceptsTheme(session) || (session.target.ID == "" && (!session.creating || session.newPlaylistName == "" || session.awaitingName)) {
 			return c.Respond(&tb.CallbackResponse{Text: "请先选择歌单或填写新歌单名称", ShowAlert: true})
 		}
 		preset, ok := findAIPlaylistPreset(args[2])
@@ -389,7 +438,7 @@ func (app *BotApp) HandleAIPlaylistCallback(c tb.Context) error {
 		return app.beginAIPlaylistGeneration(c, session, request, nil)
 
 	case "seed":
-		if len(args) != 2 || session.draft != nil || session.pendingWrite || (session.target.ID == "" && (!session.creating || session.newPlaylistName == "" || session.awaitingName)) {
+		if len(args) != 2 || !aiPlaylistAcceptsTheme(session) || session.draft != nil || session.pendingWrite || (session.target.ID == "" && (!session.creating || session.newPlaylistName == "" || session.awaitingName)) {
 			return c.Respond(&tb.CallbackResponse{Text: "请先选择歌单或填写新歌单名称", ShowAlert: true})
 		}
 		updated, ok := app.setAIPlaylistAwaitingSeed(token)
@@ -494,6 +543,27 @@ func (app *BotApp) HandleAIPlaylistCallback(c tb.Context) error {
 		}
 		return app.beginAIPlaylistCommit(c, session)
 
+	case "undo_order":
+		if len(args) != 2 || session.completionText == "" || session.orderUndo == nil {
+			return c.Respond(&tb.CallbackResponse{Text: "当前没有可撤销的排序", ShowAlert: true})
+		}
+		claimed, ok := app.claimAIPlaylistRowUndo(token)
+		if !ok {
+			return c.Respond(&tb.CallbackResponse{Text: "AI 歌单会话已过期或正在处理", ShowAlert: true})
+		}
+		if !app.beginAIPlaylistRun(claimed.chatID) {
+			app.releaseAIPlaylistRowUndo(claimed.token, "另一项歌单维护正在运行，请稍后重试。")
+			return c.Respond(&tb.CallbackResponse{Text: "另一项歌单维护正在运行，请稍后重试。"})
+		}
+		_ = c.Respond(&tb.CallbackResponse{Text: "正在恢复排序前的曲目顺序…"})
+		if err := c.Edit("⏳ 正在撤销本次排序，恢复原来的曲目顺序…", &tb.ReplyMarkup{}); err != nil {
+			app.finishAIPlaylistRun(claimed.chatID)
+			app.releaseAIPlaylistRowUndo(claimed.token, "")
+			return err
+		}
+		go app.undoAIPlaylistOrder(claimed.token)
+		return nil
+
 	case "resume":
 		if len(args) != 3 {
 			return c.Respond(&tb.CallbackResponse{Text: "续写操作无效", ShowAlert: true})
@@ -525,6 +595,10 @@ func (app *BotApp) HandleAIPlaylistCallback(c tb.Context) error {
 	case "cancel":
 		if !app.cancelAIPlaylistSession(token) {
 			return c.Respond(&tb.CallbackResponse{Text: "AI 歌单会话已过期或正在处理", ShowAlert: true})
+		}
+		if session.completionText != "" {
+			_ = c.Respond(&tb.CallbackResponse{Text: "已结束管理"})
+			return c.Edit(session.completionText+"\n\n已结束管理，已完成的修改保留。", &tb.ReplyMarkup{})
 		}
 		_ = c.Respond(&tb.CallbackResponse{Text: "已取消"})
 		return c.Edit(aiPlaylistCancelText(session), &tb.ReplyMarkup{})
@@ -564,7 +638,12 @@ func (app *BotApp) generateAIPlaylistPreview(token string) {
 	if !ok {
 		return
 	}
-	defer app.finishAIPlaylistRun(session.chatID)
+	running := true
+	defer func() {
+		if running {
+			app.finishAIPlaylistRun(session.chatID)
+		}
+	}()
 	service, err := app.openAIPlaylistService()
 	if err != nil {
 		app.failAIPlaylistPreview(token, err)
@@ -591,6 +670,8 @@ func (app *BotApp) generateAIPlaylistPreview(token string) {
 		app.failAIPlaylistPreview(token, err)
 		return
 	}
+	app.finishAIPlaylistRun(session.chatID)
+	running = false
 	session.draft = &draft
 	session.awaitingInput = false
 	session.awaitingSeed = false
@@ -691,6 +772,114 @@ func (app *BotApp) finishDeletedAIPlaylistWithoutMenu(token, name, note string, 
 	app.notifyAIPlaylistEditFailed(session, text)
 }
 
+func (app *BotApp) claimAIPlaylistRowUndo(token string) (pendingAIPlaylistSession, bool) {
+	app.aiPlaylistSessionMu.Lock()
+	defer app.aiPlaylistSessionMu.Unlock()
+	app.ensureAIPlaylistSessionMapsLocked()
+	app.purgeAIPlaylistSessionsLocked(time.Now())
+	session, ok := app.aiPlaylistSessions[token]
+	if !ok || session.processing || session.pendingWrite || session.orderUndo == nil || session.completionText == "" {
+		return pendingAIPlaylistSession{}, false
+	}
+	session.processing = true
+	session.awaitingInput = false
+	session.notice = ""
+	session.expiresAt = time.Now().Add(aiPlaylistSessionTTL)
+	app.aiPlaylistSessions[token] = session
+	return cloneAIPlaylistSession(session), true
+}
+
+func (app *BotApp) releaseAIPlaylistRowUndo(token, notice string) {
+	app.aiPlaylistSessionMu.Lock()
+	defer app.aiPlaylistSessionMu.Unlock()
+	session, ok := app.aiPlaylistSessions[token]
+	if !ok {
+		return
+	}
+	session.processing = false
+	if notice != "" {
+		session.completionText += "\n\n" + notice
+	}
+	session.expiresAt = time.Now().Add(aiPlaylistSessionTTL)
+	app.aiPlaylistSessions[token] = session
+}
+
+// undoAIPlaylistOrder restores the track order recorded when the last reorder
+// completed. It verifies the live playlist still matches the written order, so
+// edits made after the sort are never silently discarded.
+func (app *BotApp) undoAIPlaylistOrder(token string) {
+	session, ok := app.getAIPlaylistSession(token)
+	if !ok {
+		return
+	}
+	defer app.finishAIPlaylistRun(session.chatID)
+	undo := session.orderUndo
+	if undo == nil {
+		app.failAIPlaylistRowUndo(token, errors.New("没有可撤销的排序"), false)
+		return
+	}
+	service, err := app.openAIPlaylistService()
+	if err != nil {
+		app.failAIPlaylistRowUndo(token, err, false)
+		return
+	}
+	defer func() {
+		if err := service.close(); err != nil && logger != nil {
+			logger.Warn("AI playlist resume store close failed", zap.Error(err))
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), aiPlaylistRunTimeout)
+	defer cancel()
+	result, planCreated, err := service.undoPlaylistOrder(ctx, *undo)
+	if err != nil {
+		app.failAIPlaylistRowUndo(token, err, planCreated)
+		return
+	}
+	if service.catalog != nil {
+		if targets, errSync := service.managementPlaylists(ctx); errSync == nil {
+			session.playlists = targets
+			if target, exists := findAIPlaylist(targets, session.target.ID); exists {
+				session.target = target
+			}
+		}
+	}
+	session.orderUndo = nil
+	session.notice = ""
+	text := fmt.Sprintf("✅ 已撤销本次排序\n──────────────────\n🎵 歌单：%s\n结果：已恢复排序前的曲目顺序\n曲目：%d 首", aiPlaylistDisplayValue(result.Name, 80), result.Count)
+	finished, ok := app.completeAIPlaylistMenu(session, result, text)
+	if !ok {
+		return
+	}
+	app.presentAIPlaylistSession(finished)
+}
+
+func (app *BotApp) failAIPlaylistRowUndo(token string, cause error, planCreated bool) {
+	if cause != nil && logger != nil {
+		logger.Warn("[Telegram] 撤销 AI 歌单排序失败", zap.Error(cause))
+	}
+	app.aiPlaylistSessionMu.Lock()
+	session, ok := app.aiPlaylistSessions[token]
+	if !ok {
+		app.aiPlaylistSessionMu.Unlock()
+		return
+	}
+	session.processing = false
+	session.notice = ""
+	if planCreated {
+		session.orderUndo = nil
+		session.pendingWrite = true
+		session.completionText = ""
+		session.notice = "❌ 撤销没有完成：" + aiPlaylistDisplayValue(cause.Error(), 160) + "\n发送 /ai_playlist 可继续完成恢复。"
+	} else {
+		session.completionText += "\n\n❌ 撤销失败：" + aiPlaylistDisplayValue(cause.Error(), 160)
+	}
+	session.expiresAt = time.Now().Add(aiPlaylistSessionTTL)
+	app.aiPlaylistSessions[token] = session
+	updated := cloneAIPlaylistSession(session)
+	app.aiPlaylistSessionMu.Unlock()
+	app.presentAIPlaylistSession(updated)
+}
+
 func forgetDeletedAIPlaylistState(ctx context.Context, store aiPlaylistResumeStore, playlistID string) error {
 	if store == nil {
 		return errors.New("AI playlist resume store is not initialized")
@@ -775,7 +964,12 @@ func (app *BotApp) commitAIPlaylistDraft(token string) {
 	if !ok {
 		return
 	}
-	defer app.finishAIPlaylistRun(session.chatID)
+	running := true
+	defer func() {
+		if running {
+			app.finishAIPlaylistRun(session.chatID)
+		}
+	}()
 	service, err := app.openAIPlaylistService()
 	if err != nil {
 		app.failAIPlaylistCommit(token, err)
@@ -836,7 +1030,9 @@ func (app *BotApp) commitAIPlaylistDraft(token string) {
 		}
 		session.creating = false
 		session.awaitingName = false
-		session.createIntentID = ""
+		if !session.managing {
+			session.createIntentID = ""
+		}
 		session.pendingWrite = true
 		if session.resumePlans == nil {
 			session.resumePlans = make(map[string]aiPlaylistResumePlan)
@@ -940,20 +1136,37 @@ func (app *BotApp) commitAIPlaylistDraft(token string) {
 			return
 		}
 	}
-	finished, ok := app.takeAIPlaylistSession(token)
-	if !ok {
-		return
+	if session.managing && service.catalog != nil {
+		if targets, errSync := service.managementPlaylists(ctx); errSync == nil {
+			session.playlists = targets
+			if target, exists := findAIPlaylist(targets, session.target.ID); exists {
+				session.target = target
+			}
+		} else {
+			logger.Warn("Playlist saved but catalog refresh failed")
+			session.notice = "歌单已保存；整理目标同步暂未完成，可在 /playlist_desc 重试同步。"
+		}
 	}
+	app.finishAIPlaylistRun(session.chatID)
+	running = false
 	operation := "已补入歌曲"
 	if session.operation == playlistReorder {
 		operation = "已调整播放顺序，保留全部曲目"
+		if session.draft != nil && len(session.draft.ExistingSongIDs) > 0 {
+			session.orderUndo = &aiPlaylistOrderUndo{
+				PlaylistID:   session.target.ID,
+				PlaylistName: session.target.Name,
+				PreviousIDs:  append([]string(nil), session.draft.ExistingSongIDs...),
+				AppliedIDs:   aiPlaylistDraftIDs(*session.draft),
+			}
+		}
 	}
 	if result.Replaced {
 		operation = "已替换全部曲目"
 	} else if result.Created {
 		operation = "已创建并填充"
 	}
-	text := fmt.Sprintf("✅ 歌单操作完成\n──────────────────\n🎵 歌单：%s\n结果：%s\n生成曲目：%d 首", aiPlaylistDisplayValue(result.Name, 80), operation, result.Count)
+	text := fmt.Sprintf("✅ 歌单操作完成\n──────────────────\n🎵 歌单：%s\n结果：%s\n%s：%d 首", aiPlaylistDisplayValue(result.Name, 80), operation, playlistResultCountLabel(session.operation), result.Count)
 	if result.Preserved > 0 {
 		text += fmt.Sprintf("\n保留原有曲目：%d 首", result.Preserved)
 	}
@@ -962,6 +1175,20 @@ func (app *BotApp) commitAIPlaylistDraft(token string) {
 	}
 	if result.UsedFallback {
 		text += "\n\n⚠️ 本次使用候选排序兜底完成编排。"
+	}
+	if session.notice != "" {
+		text += "\n\n" + session.notice
+	}
+	if session.managing {
+		finished, ok := app.completeAIPlaylistMenu(session, result, text)
+		if ok {
+			app.presentAIPlaylistSession(finished)
+		}
+		return
+	}
+	finished, ok := app.takeAIPlaylistSession(token)
+	if !ok {
+		return
 	}
 	if app.editAIPlaylistSessionMessage(finished, text, &tb.ReplyMarkup{}) {
 		return
@@ -1074,7 +1301,10 @@ func (app *BotApp) handleAIPlaylistText(c tb.Context) (bool, error) {
 		return true, nil
 	}
 	if !session.awaitingInput {
-		hint := "先在上面的消息里点一张歌单，或点「＋ 新建 AI 歌单」。"
+		hint := "先在上面的消息里点一张歌单，或点「＋ 新建歌单」。"
+		if session.managing && session.target.ID != "" {
+			hint = "请先选择「歌单体检」「歌单补充」「调整顺序」或「智能生成」。"
+		}
 		if session.draft != nil {
 			hint = "请用上面的按钮确认、换一版，或改名。"
 		}
@@ -1213,16 +1443,81 @@ func (app *BotApp) selectAIPlaylistTarget(token string, playlist aiPlaylist) (pe
 			continue
 		}
 		session.target = configured
-		session.operation = playlistReplace
-		session.awaitingInput = true
+		session.operation = ""
+		session.managing = true
+		session.awaitingInput = false
 		session.awaitingSeed = false
 		session.confirmingDelete = false
+		session.orderUndo = nil
 		session.notice = ""
 		session.expiresAt = time.Now().Add(aiPlaylistSessionTTL)
 		app.aiPlaylistSessions[token] = session
 		return cloneAIPlaylistSession(session), true
 	}
 	return pendingAIPlaylistSession{}, false
+}
+
+func aiPlaylistOperationMenu(session pendingAIPlaylistSession) bool {
+	return session.managing && session.target.ID != "" && session.operation == "" && session.completionText == "" &&
+		!session.creating && !session.pendingWrite && session.draft == nil && session.review == nil
+}
+
+func (app *BotApp) setAIPlaylistOperation(token string, operation playlistOperation) (pendingAIPlaylistSession, bool) {
+	app.aiPlaylistSessionMu.Lock()
+	defer app.aiPlaylistSessionMu.Unlock()
+	app.purgeAIPlaylistSessionsLocked(time.Now())
+	session, ok := app.aiPlaylistSessions[token]
+	if !ok || session.processing || session.confirmingDelete || !aiPlaylistOperationMenu(session) {
+		return pendingAIPlaylistSession{}, false
+	}
+	switch operation {
+	case playlistAppend, playlistReorder, playlistReplace:
+	default:
+		return pendingAIPlaylistSession{}, false
+	}
+	session.operation = operation
+	session.awaitingInput = true
+	session.request = ""
+	session.requestedCount = 0
+	session.notice = ""
+	if saved, exists := session.savedPreviews[operation]; exists {
+		saved.restore(&session)
+	}
+	session.expiresAt = time.Now().Add(aiPlaylistSessionTTL)
+	app.aiPlaylistSessions[token] = cloneAIPlaylistSession(session)
+	return cloneAIPlaylistSession(session), true
+}
+
+func (app *BotApp) returnAIPlaylistOperations(token string) (pendingAIPlaylistSession, bool) {
+	app.aiPlaylistSessionMu.Lock()
+	defer app.aiPlaylistSessionMu.Unlock()
+	app.purgeAIPlaylistSessionsLocked(time.Now())
+	session, ok := app.aiPlaylistSessions[token]
+	if !ok || !session.managing || session.target.ID == "" || session.processing || session.pendingWrite || session.confirmingDelete || session.review != nil {
+		return pendingAIPlaylistSession{}, false
+	}
+	if session.draft != nil {
+		if session.savedPreviews == nil {
+			session.savedPreviews = make(map[playlistOperation]aiPlaylistSavedPreview)
+		}
+		session.savedPreviews[session.operation] = saveAIPlaylistPreview(session)
+	}
+	session.completionText = ""
+	session.orderUndo = nil
+	session.operation = ""
+	session.request = ""
+	session.requestedCount = 0
+	session.draft = nil
+	session.excludedIDs = nil
+	session.awaitingInput = false
+	session.awaitingSeed = false
+	clearAIPlaylistSeedSearch(&session)
+	session.previewDetails = false
+	session.previewPage = 0
+	session.notice = ""
+	session.expiresAt = time.Now().Add(aiPlaylistSessionTTL)
+	app.aiPlaylistSessions[token] = session
+	return cloneAIPlaylistSession(session), true
 }
 
 func (app *BotApp) beginAIPlaylistNameInput(token string) (pendingAIPlaylistSession, bool) {
@@ -1233,6 +1528,7 @@ func (app *BotApp) beginAIPlaylistNameInput(token string) (pendingAIPlaylistSess
 	if !ok || session.processing || session.review != nil || session.target.ID != "" || session.creating || session.pendingWrite {
 		return pendingAIPlaylistSession{}, false
 	}
+	session.managing = true
 	session.creating = true
 	session.operation = playlistCreate
 	session.awaitingName = true
@@ -1277,6 +1573,7 @@ func (app *BotApp) selectAIPlaylistCreateIntent(token string, intent aiPlaylistC
 		if configured.OperationID != intent.OperationID {
 			continue
 		}
+		session.managing = true
 		session.creating = true
 		session.operation = playlistCreate
 		session.awaitingName = false
@@ -1307,6 +1604,7 @@ func (app *BotApp) selectAIPlaylistResume(token, playlistID string) (pendingAIPl
 	for _, playlist := range session.resumePlaylists {
 		if playlist.ID == playlistID {
 			session.target = playlist
+			session.managing = true
 			session.operation = session.resumePlans[playlistID].Operation
 			session.pendingWrite = true
 			session.confirmingDelete = false
@@ -1342,6 +1640,13 @@ func (app *BotApp) resetAIPlaylistTarget(token string) (pendingAIPlaylistSession
 		return cloneAIPlaylistSession(session), true
 	}
 	session.target = aiPlaylist{}
+	session.operation = ""
+	session.managing = false
+	session.savedPreviews = nil
+	session.completionText = ""
+	session.request = ""
+	session.requestedCount = 0
+	clearAIPlaylistSeedSearch(&session)
 	session.draft = nil
 	session.excludedIDs = nil
 	session.awaitingInput = false
@@ -1359,7 +1664,7 @@ func (app *BotApp) claimAIPlaylistSession(token, request string, excluded []stri
 	app.ensureAIPlaylistSessionMapsLocked()
 	app.purgeAIPlaylistSessionsLocked(time.Now())
 	session, ok := app.aiPlaylistSessions[token]
-	if !ok || session.processing || (session.target.ID == "" && session.operation != playlistSuggest && !(session.creating && session.newPlaylistName != "") && !(session.pendingWrite && session.createIntentID != "")) {
+	if !ok || session.processing || session.completionText != "" || aiPlaylistOperationMenu(session) || (session.target.ID == "" && session.operation != playlistSuggest && !(session.creating && session.newPlaylistName != "") && !(session.pendingWrite && session.createIntentID != "")) {
 		return pendingAIPlaylistSession{}, false
 	}
 	session.processing = true
@@ -1430,7 +1735,7 @@ func (app *BotApp) setAIPlaylistConfirmingDelete(token string, confirming bool) 
 	session.confirmingDelete = confirming
 	session.awaitingSeed = false
 	session.notice = ""
-	session.awaitingInput = !confirming && !session.pendingWrite && session.draft == nil
+	session.awaitingInput = !confirming && !session.pendingWrite && session.draft == nil && !aiPlaylistOperationMenu(session)
 	session.expiresAt = time.Now().Add(aiPlaylistSessionTTL)
 	app.aiPlaylistSessions[token] = session
 	return cloneAIPlaylistSession(session), true
@@ -1482,7 +1787,7 @@ func (app *BotApp) setAIPlaylistSessionProcessing(token string, processing bool)
 	session.processing = processing
 	if !processing {
 		session.expiresAt = time.Now().Add(aiPlaylistSessionTTL)
-		if !session.confirmingDelete && session.target.ID != "" && session.draft == nil && !session.pendingWrite {
+		if !session.confirmingDelete && session.target.ID != "" && session.draft == nil && !session.pendingWrite && !aiPlaylistOperationMenu(session) {
 			session.awaitingInput = true
 		}
 	}
@@ -1621,19 +1926,21 @@ func cloneAIPlaylistSession(session pendingAIPlaylistSession) pendingAIPlaylistS
 		}
 		session.resumePlans[id] = plan
 	}
-	if session.draft != nil {
-		draft := *session.draft
-		draft.Candidates = append([]aiPlaylistCandidate(nil), draft.Candidates...)
-		draft.Plan.Playlist = append([]aiPlaylistPlanItem(nil), draft.Plan.Playlist...)
-		draft.ExistingSongIDs = append([]string(nil), draft.ExistingSongIDs...)
-		if draft.Management != nil {
-			snapshot := *draft.Management
-			snapshot.Meta.Rules = append(json.RawMessage(nil), snapshot.Meta.Rules...)
-			snapshot.Tracks.Tracks = append([]playlistReviewTrack(nil), snapshot.Tracks.Tracks...)
-			draft.Management = &snapshot
-		}
-		session.draft = &draft
+	session.draft = cloneAIPlaylistDraft(session.draft)
+	if session.orderUndo != nil {
+		undo := *session.orderUndo
+		undo.PreviousIDs = append([]string(nil), undo.PreviousIDs...)
+		undo.AppliedIDs = append([]string(nil), undo.AppliedIDs...)
+		session.orderUndo = &undo
 	}
+	previews := session.savedPreviews
+	session.savedPreviews = make(map[playlistOperation]aiPlaylistSavedPreview, len(previews))
+	for operation, saved := range previews {
+		saved.draft = cloneAIPlaylistDraft(saved.draft)
+		saved.excludedIDs = append([]string(nil), saved.excludedIDs...)
+		session.savedPreviews[operation] = saved
+	}
+
 	if session.review != nil {
 		review := *session.review
 		session.review = &review
@@ -1909,6 +2216,9 @@ func aiPlaylistSessionCard(session pendingAIPlaylistSession) (string, []any) {
 }
 
 func formatAIPlaylistSession(session pendingAIPlaylistSession) string {
+	if session.completionText != "" {
+		return session.completionText
+	}
 	var text strings.Builder
 	if session.creating && session.pendingWrite {
 		fmt.Fprintf(&text, "继续创建\n\n%s\n\n上次已确认。\n继续后会补上预览里的歌。", aiPlaylistDisplayValue(session.newPlaylistName, 80))
@@ -1958,7 +2268,7 @@ func formatAIPlaylistSession(session pendingAIPlaylistSession) string {
 	if session.confirmingDelete && aiPlaylistCanDelete(session) {
 		text.WriteString("删除歌单")
 		fmt.Fprintf(&text, "\n\n%s", aiPlaylistDisplayValue(session.target.Name, 80))
-		if description := aiPlaylistDisplayValue(session.target.Description, 160); description != "" {
+		if description := aiPlaylistDisplayValue(playlistTheme(session.target), 160); description != "" {
 			fmt.Fprintf(&text, "\n%s", description)
 		}
 		text.WriteString("\n\n会从 Navidrome 删掉这张歌单。\n歌还在曲库里。")
@@ -1990,9 +2300,34 @@ func formatAIPlaylistSession(session pendingAIPlaylistSession) string {
 	if session.draft != nil {
 		return formatAIPlaylistDraft(session)
 	}
-	text.WriteString("生成歌单")
+	if aiPlaylistOperationMenu(session) {
+		fmt.Fprintf(&text, "🎵 歌单管理\n\n%s · %d 首", aiPlaylistDisplayValue(session.target.Name, 80), session.target.SongCount)
+		if description := aiPlaylistDisplayValue(playlistTheme(session.target), 160); description != "" {
+			fmt.Fprintf(&text, "\n%s", description)
+		}
+		text.WriteString("\n\n补充保留原歌；智能生成会重新编排整张歌单。\n请选择要进行的操作。")
+		if len(session.savedPreviews) > 0 {
+			text.WriteString("\n未确认的预览已暂存，再次进入对应操作可继续。")
+		}
+		writeAIPlaylistNotice(&text, session)
+		return text.String()
+	}
+	if session.managing && (session.operation == playlistAppend || session.operation == playlistReorder) {
+		if session.operation == playlistAppend {
+			fmt.Fprintf(&text, "歌单补充\n\n%s\n\n发送补歌要求，推荐当前歌单尚未收录的新歌。\n确认后添加新歌，保留原有歌曲及顺序。", aiPlaylistDisplayValue(session.target.Name, 80))
+		} else {
+			fmt.Fprintf(&text, "调整顺序\n\n%s\n\n发送排序要求，例如：按艺人排序、按年份从早到晚。\n确认后只调整顺序，保留全部曲目。", aiPlaylistDisplayValue(session.target.Name, 80))
+		}
+		writeAIPlaylistNotice(&text, session)
+		return text.String()
+	}
+	if session.managing {
+		text.WriteString("智能生成")
+	} else {
+		text.WriteString("生成歌单")
+	}
 	fmt.Fprintf(&text, "\n\n%s", aiPlaylistDisplayValue(session.target.Name, 80))
-	if description := aiPlaylistDisplayValue(session.target.Description, 160); description != "" {
+	if description := aiPlaylistDisplayValue(playlistTheme(session.target), 160); description != "" {
 		fmt.Fprintf(&text, "\n%s", description)
 	}
 	writeAIPlaylistThemeLead(&text, session, false)
@@ -2025,10 +2360,15 @@ func formatAIPlaylistDraft(session pendingAIPlaylistSession) string {
 	} else {
 		start := session.previewPage * aiPlaylistPreviewLimit
 		end := min(start+aiPlaylistPreviewLimit, len(session.draft.Plan.Playlist))
+		years := playlistOrderYears(session)
 		for index := start; index < end; index++ {
 			item := session.draft.Plan.Playlist[index]
 			candidate := findAIPlaylistCandidate(session.draft.Candidates, item.ID)
-			fmt.Fprintf(&text, "\n%s", aiPlaylistCompactTrackLine(index, candidate))
+			if session.operation == playlistReorder {
+				fmt.Fprintf(&text, "\n%s", aiPlaylistReorderTrackLine(index, candidate, years[item.ID]))
+			} else {
+				fmt.Fprintf(&text, "\n%s", aiPlaylistCompactTrackLine(index, candidate))
+			}
 		}
 	}
 	if session.draft.UsedFallback {
@@ -2050,6 +2390,33 @@ func aiPlaylistCompactTrackLine(index int, candidate aiPlaylistCandidate) string
 	return aiPlaylistDisplayValue(line, aiPlaylistTrackLineRunes)
 }
 
+// playlistOrderYears maps track IDs to release years for the reorder preview.
+// Year is not part of aiPlaylistCandidate, so it comes from the management
+// snapshot captured when the preview was generated.
+func playlistOrderYears(session pendingAIPlaylistSession) map[string]int {
+	years := make(map[string]int)
+	if session.draft == nil || session.draft.Management == nil {
+		return years
+	}
+	for _, track := range session.draft.Management.Tracks.Tracks {
+		if track.Year > 0 {
+			years[track.ID] = track.Year
+		}
+	}
+	return years
+}
+
+func aiPlaylistReorderTrackLine(index int, candidate aiPlaylistCandidate, year int) string {
+	line := fmt.Sprintf("%d. %s", index+1, aiPlaylistDisplayValue(candidate.Title, 0))
+	if artist := aiPlaylistDisplayValue(candidate.Artist, 0); artist != "" {
+		line += " · " + artist
+	}
+	if year > 0 {
+		line += " · " + strconv.Itoa(year)
+	}
+	return aiPlaylistDisplayValue(line, aiPlaylistReorderTrackLineRunes)
+}
+
 func formatAIPlaylistTrackDetails(text *strings.Builder, session pendingAIPlaylistSession) {
 	total := len(session.draft.Plan.Playlist)
 	pageCount := (total + aiPlaylistDetailPageSize - 1) / aiPlaylistDetailPageSize
@@ -2064,11 +2431,17 @@ func formatAIPlaylistTrackDetails(text *strings.Builder, session pendingAIPlayli
 	fmt.Fprintf(text, "\n\n曲目详情 · 第 %d / %d 页 · 共 %d 首", page+1, max(pageCount, 1), total)
 	start := page * aiPlaylistDetailPageSize
 	end := min(start+aiPlaylistDetailPageSize, total)
+	years := playlistOrderYears(session)
 	for index := start; index < end; index++ {
 		item := session.draft.Plan.Playlist[index]
 		candidate := findAIPlaylistCandidate(session.draft.Candidates, item.ID)
 		fmt.Fprintf(text, "\n\n%d. %s", index+1, aiPlaylistDisplayValue(candidate.Title, 120))
 		if artist := aiPlaylistDisplayValue(candidate.Artist, 120); artist != "" {
+			if session.operation == playlistReorder {
+				if year := years[item.ID]; year > 0 {
+					artist += " · " + strconv.Itoa(year)
+				}
+			}
 			fmt.Fprintf(text, "\n%s", artist)
 		}
 		if reason := aiPlaylistDisplayValue(item.Reason, 40); reason != "" {
@@ -2109,6 +2482,9 @@ func writeAIPlaylistNotice(text *strings.Builder, session pendingAIPlaylistSessi
 }
 
 func aiPlaylistSessionMarkup(session pendingAIPlaylistSession) *tb.ReplyMarkup {
+	if session.completionText != "" {
+		return aiPlaylistCompletionMarkup(session)
+	}
 	markup := &tb.ReplyMarkup{}
 	rows := make([]tb.Row, 0, 8)
 	if session.operation == playlistSuggest && session.draft == nil {
@@ -2130,7 +2506,6 @@ func aiPlaylistSessionMarkup(session pendingAIPlaylistSession) *tb.ReplyMarkup {
 	}
 	if session.target.ID == "" && !session.creating && session.draft == nil {
 		rows = append(rows, markup.Row(markup.Data("＋ 新建歌单", aiPlaylistCallbackUnique, "new", session.token)))
-		rows = append(rows, markup.Row(markup.Data("检查歌单", aiPlaylistCallbackUnique, "r_open", session.token)))
 		pageCount := (aiPlaylistMenuItemCount(session) + aiPlaylistTargetPageSize - 1) / aiPlaylistTargetPageSize
 		if pageCount > 0 {
 			page := min(session.targetPage, pageCount-1)
@@ -2183,6 +2558,33 @@ func aiPlaylistSessionMarkup(session pendingAIPlaylistSession) *tb.ReplyMarkup {
 		markup.Inline(rows...)
 		return markup
 	}
+	if aiPlaylistOperationMenu(session) {
+		rows = append(rows,
+			markup.Row(markup.Data("歌单体检", aiPlaylistCallbackUnique, "r_open", session.token)),
+			markup.Row(markup.Data("歌单补充", aiPlaylistCallbackUnique, "operation", session.token, string(playlistAppend))),
+			markup.Row(markup.Data("调整顺序", aiPlaylistCallbackUnique, "operation", session.token, string(playlistReorder))),
+			markup.Row(markup.Data("智能生成", aiPlaylistCallbackUnique, "operation", session.token, string(playlistReplace))),
+		)
+		if aiPlaylistCanDelete(session) {
+			rows = append(rows, markup.Row(markup.Data("删除歌单", aiPlaylistCallbackUnique, "delete", session.token)))
+		}
+		rows = append(rows, markup.Row(markup.Data("返回歌单列表", aiPlaylistCallbackUnique, "change", session.token), markup.Data("取消", aiPlaylistCallbackUnique, "cancel", session.token)))
+		markup.Inline(rows...)
+		return markup
+	}
+	if session.managing && (session.operation == playlistAppend || session.operation == playlistReorder) {
+		if session.operation == playlistReorder {
+			for _, preset := range aiPlaylistOrderPresets {
+				rows = append(rows, markup.Row(markup.Data(preset.Label, aiPlaylistCallbackUnique, "order", session.token, preset.ID)))
+			}
+		}
+		if session.operation == playlistAppend && playlistTheme(session.target) != "" {
+			rows = append(rows, markup.Row(markup.Data("按歌单主题补充", aiPlaylistCallbackUnique, "base", session.token)))
+		}
+		rows = append(rows, markup.Row(markup.Data("返回歌单菜单", aiPlaylistCallbackUnique, "operations", session.token), markup.Data("取消", aiPlaylistCallbackUnique, "cancel", session.token)))
+		markup.Inline(rows...)
+		return markup
+	}
 	rows = appendAIPlaylistThemeRows(markup, rows, session, "更换歌单")
 	markup.Inline(rows...)
 	return markup
@@ -2216,8 +2618,12 @@ func appendAIPlaylistTargetRows(markup *tb.ReplyMarkup, rows []tb.Row, session p
 }
 
 func appendAIPlaylistThemeRows(markup *tb.ReplyMarkup, rows []tb.Row, session pendingAIPlaylistSession, changeLabel string) []tb.Row {
+	changeAction := "change"
+	if session.managing && !session.creating {
+		changeLabel, changeAction = "返回歌单菜单", "operations"
+	}
 	if !session.awaitingSeed {
-		if !session.creating && strings.TrimSpace(session.target.Description) != "" {
+		if !session.creating && playlistTheme(session.target) != "" {
 			rows = append(rows, markup.Row(markup.Data("按备注生成预览", aiPlaylistCallbackUnique, "base", session.token)))
 		}
 		for index := 0; index < len(aiPlaylistPresets); index += 2 {
@@ -2230,7 +2636,7 @@ func appendAIPlaylistThemeRows(markup *tb.ReplyMarkup, rows []tb.Row, session pe
 		}
 		rows = append(rows, markup.Row(
 			markup.Data("像这首歌", aiPlaylistCallbackUnique, "seed", session.token),
-			markup.Data(changeLabel, aiPlaylistCallbackUnique, "change", session.token),
+			markup.Data(changeLabel, aiPlaylistCallbackUnique, changeAction, session.token),
 		))
 		if changeLabel == "更换歌单" && aiPlaylistCanDelete(session) {
 			rows = append(rows, markup.Row(
@@ -2250,7 +2656,7 @@ func appendAIPlaylistThemeRows(markup *tb.ReplyMarkup, rows []tb.Row, session pe
 	}
 	rows = append(rows, markup.Row(markup.Data("返回主题", aiPlaylistCallbackUnique, "themes", session.token)))
 	rows = append(rows, markup.Row(
-		markup.Data(changeLabel, aiPlaylistCallbackUnique, "change", session.token),
+		markup.Data(changeLabel, aiPlaylistCallbackUnique, changeAction, session.token),
 		markup.Data("取消", aiPlaylistCallbackUnique, "cancel", session.token),
 	))
 	return rows

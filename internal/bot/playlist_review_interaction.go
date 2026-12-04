@@ -44,6 +44,13 @@ const playlistReviewListPageSize = 8
 
 func (app *BotApp) handlePlaylistReviewCallback(c tb.Context, session pendingAIPlaylistSession, args []string) error {
 	review := session.review
+	if args[0] == "r_open" && len(args) == 2 && aiPlaylistOperationMenu(session) && !session.confirmingDelete {
+		review = &playlistReviewSession{
+			stage: playlistReviewTheme, live: true,
+			target: playlistcatalog.Playlist{ID: session.target.ID, Name: session.target.Name, Desc: playlistTheme(session.target)},
+		}
+		return app.runPlaylistReviewCallback(c, session, review, "正在读取歌单主题和曲目…", app.loadPlaylistReviewTarget)
+	}
 	if args[0] == "r_open" && len(args) == 2 && review == nil && session.target.ID == "" && !session.creating {
 		review = &playlistReviewSession{stage: playlistReviewList}
 		return app.runPlaylistReviewCallback(c, session, review, "正在读取普通歌单…", app.loadPlaylistReviewList)
@@ -63,14 +70,18 @@ func (app *BotApp) handlePlaylistReviewCallback(c tb.Context, session pendingAIP
 	case "r_cancel":
 		if len(args) == 3 && app.cancelPlaylistReview(session) {
 			_ = c.Respond(&tb.CallbackResponse{Text: "已结束检查"})
-			return c.Edit("已结束普通歌单检查。", &tb.ReplyMarkup{})
+			text := "已结束普通歌单检查。"
+			if session.managing {
+				text = playlistReviewEndText(review)
+			}
+			return c.Edit(text, &tb.ReplyMarkup{})
 		}
 	case "r_home":
 		if len(args) == 3 {
 			return app.showPlaylistReview(c, session, nil, "已返回")
 		}
 	case "r_ls":
-		if len(args) == 3 {
+		if len(args) == 3 && !session.managing {
 			return app.runPlaylistReviewCallback(c, session, &playlistReviewSession{}, "正在读取普通歌单…", app.loadPlaylistReviewList)
 		}
 	case "r_pick":
@@ -86,11 +97,15 @@ func (app *BotApp) handlePlaylistReviewCallback(c tb.Context, session pendingAIP
 		}
 	case "r_scan":
 		if len(args) == 3 && review.stage == playlistReviewTheme && review.theme != "" && !review.editing {
-			return app.runPlaylistReviewCallback(c, session, review, "正在检查现有曲目并检索补歌…", app.generatePlaylistReview)
+			progress := "正在检查现有曲目并检索补歌…"
+			if session.managing {
+				progress = "正在体检现有曲目…"
+			}
+			return app.runPlaylistReviewCallback(c, session, review, progress, app.generatePlaylistReview)
 		}
 	case "r_redo":
 		if len(args) == 3 && review.target.ID != "" && review.stage != playlistReviewList {
-			next := &playlistReviewSession{stage: playlistReviewTheme, target: review.target}
+			next := &playlistReviewSession{stage: playlistReviewTheme, target: review.target, live: review.live}
 			if strings.TrimSpace(next.target.Desc) == "" {
 				next.theme = review.theme
 			}
@@ -142,9 +157,24 @@ func (app *BotApp) updatePlaylistReview(previous pendingAIPlaylistSession, revie
 	app.purgeAIPlaylistSessionsLocked(time.Now())
 	current, ok := app.aiPlaylistSessions[previous.token]
 	if !ok || current.processing != previous.processing || current.reviewRevision != previous.reviewRevision ||
-		current.review == nil && (current.target.ID != "" || current.creating) ||
+		current.review == nil && (current.creating || current.target.ID != "" &&
+			!(current.managing && review != nil && review.live && review.target.ID == current.target.ID)) ||
 		current.message != previous.message {
 		return pendingAIPlaylistSession{}, false
+	}
+	if review == nil && current.managing && current.review != nil {
+		current.operation = ""
+		current.awaitingInput = false
+		current.notice = ""
+		if current.review.removed+current.review.added > 0 {
+			current.savedPreviews = nil
+			current.target.SongCount = len(current.review.snapshot.Tracks)
+			for index := range current.playlists {
+				if current.playlists[index].ID == current.target.ID {
+					current.playlists[index] = current.target
+				}
+			}
+		}
 	}
 	current.review = review
 	current.reviewRevision++
@@ -264,7 +294,11 @@ func (app *BotApp) currentPlaylistReviewTarget(ctx context.Context, id string, l
 		if err != nil {
 			return playlistcatalog.Playlist{}, false, err
 		}
-		return playlistcatalog.Playlist{ID: meta.ID, Name: meta.Name, Desc: meta.Comment}, manageablePlaylistName(meta.Name), nil
+		targets := []aiPlaylist{aiPlaylistFromAPI(meta)}
+		if err := applyPlaylistThemes(ctx, app.playlistCatalog, targets); err != nil {
+			return playlistcatalog.Playlist{}, false, err
+		}
+		return playlistcatalog.Playlist{ID: meta.ID, Name: meta.Name, Desc: playlistTheme(targets[0])}, manageablePlaylistName(meta.Name), nil
 	}
 	rows, err := app.playlistCatalog.Active(ctx)
 	if err != nil {
@@ -449,6 +483,9 @@ func formatPlaylistReview(session pendingAIPlaylistSession) (string, *tb.ReplyMa
 	if review.target.ID != "" {
 		heading = aiPlaylistDisplayValue(review.target.Name, 65)
 	}
+	if session.managing {
+		heading = "歌单体检 · " + heading
+	}
 	fmt.Fprintf(&text, "🎵 <b>%s</b>", utils.EscapeHTML(heading))
 	switch review.stage {
 	case playlistReviewList:
@@ -512,6 +549,11 @@ func formatPlaylistReview(session pendingAIPlaylistSession) (string, *tb.ReplyMa
 				label, apply, skip = "建议加入", "加入歌单", "跳过"
 			}
 			fmt.Fprintf(&text, "\n\n%s · %d/%d\n%s\n<blockquote>%s</blockquote>", label, next+1, len(songs), playlistReviewTrackLabel(song), utils.EscapeHTML(song.reason))
+			if session.managing {
+				if link := aiPlaylistSongURL(session, aiPlaylistCandidate{ID: song.ID, Title: song.Title, Artist: song.Artist}); link != "" {
+					rows = append(rows, markup.Row(markup.URL("试听这首歌", link)))
+				}
+			}
 			if review.snapshot.readOnly() {
 				rows = append(rows, markup.Row(button("继续 →", "r_skip")))
 			} else {
@@ -551,6 +593,15 @@ func formatPlaylistReview(session pendingAIPlaylistSession) (string, *tb.ReplyMa
 			row = append(row, button("下一页 →", "r_page", strconv.Itoa(review.page+1)))
 		}
 		rows = append(rows, row)
+	}
+	if session.managing {
+		row := markup.Row(button("返回歌单菜单", "r_home"))
+		if review.stage == playlistReviewResults || review.stage == playlistReviewDone {
+			row = append(row, button("↻ 重新体检", "r_redo"))
+		}
+		rows = append(rows, row, markup.Row(button("结束体检", "r_cancel")))
+		markup.Inline(rows...)
+		return text.String(), markup
 	}
 	switch review.stage {
 	case playlistReviewList:

@@ -132,3 +132,15 @@ func TestStatusReportsManualConfirmationWithoutPendingUploads(t *testing.T) {
 		t.Fatalf("status = %+v", status)
 	}
 }
+
+func TestServiceStatusShowsCheckTimeWithoutClaimingUpstreamHealth(t *testing.T) {
+	status := serviceStatus{CheckedAt: time.Date(2026, 12, 5, 12, 34, 56, 0, time.Local), AIConfigured: true, AIEnabled: true, AIModel: "configured-model"}
+	text := formatServiceStatus(status)
+	if !strings.Contains(text, "AI：已启用（configured-model）") || !strings.Contains(text, "更新于 12-05 12:34:56") {
+		t.Fatal(text)
+	}
+	status.AIEnabled = false
+	if text = formatServiceStatus(status); !strings.Contains(text, "AI：未启用") || strings.Contains(text, "configured-model") {
+		t.Fatal(text)
+	}
+}

@@ -46,7 +46,7 @@ func startActionsMarkup() *tb.ReplyMarkup {
 	markup := &tb.ReplyMarkup{}
 	markup.Inline(
 		markup.Row(
-			markup.Data("个性化推荐", startActionCallback, "recommend"),
+			markup.Data("猜你喜欢", startActionCallback, "recommend"),
 			markup.Data("找回遗珠", startActionCallback, "rediscover"),
 		),
 		markup.Row(
@@ -68,6 +68,13 @@ func (app *BotApp) HandleStartActionCallback(c tb.Context) error {
 	}
 	switch args[0] {
 	case "recommend":
+		// Answering the callback stops the spinner while the search runs in
+		// the background. The command path has no callback to answer.
+		if c.Callback() != nil {
+			if err := c.Respond(&tb.CallbackResponse{Text: "正在挑歌…"}); err != nil {
+				return err
+			}
+		}
 		return app.RecommendCommand(c)
 	case "rediscover":
 		return app.RediscoverCommand(c)
@@ -85,7 +92,7 @@ func (app *BotApp) HandleStartActionCallback(c tb.Context) error {
 		if err := c.Respond(); err != nil {
 			return err
 		}
-		return c.Send("用法：/ai <想做什么>\n例如：/ai 推荐通勤听的歌")
+		return app.showAIEntry(c)
 	case "help":
 		if err := c.Respond(); err != nil {
 			return err
@@ -127,7 +134,7 @@ func helpText() string {
 <b>歌单</b>
 /assign_playlist 把尚未归档的歌放进已有歌单
 /playlist_desc 同步歌单并维护整理说明
-/ai_playlist 生成 AI 歌单或检查普通歌单
+/ai_playlist 管理歌单：体检、补充、排序或智能生成
 
 <b>曲库</b>
 /accompaniment 实时选歌，或附上找歌描述，确认后排队提取伴奏
@@ -418,7 +425,7 @@ func botCommands() []tb.Command {
 		{Text: "ai", Description: "对话找歌"},
 		{Text: "mode", Description: "切换模式"},
 		{Text: "clear", Description: "清空对话"},
-		{Text: "recommend", Description: "个性化推荐"},
+		{Text: "recommend", Description: "猜你喜欢"},
 		{Text: "rediscover", Description: "找回遗珠"},
 		{Text: "favorites", Description: "收藏同步"},
 		{Text: "status", Description: "服务状态"},

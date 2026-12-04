@@ -914,3 +914,41 @@ func TestAudioCheckReviewsDuplicateBeforeScanningNextFile(t *testing.T) {
 		t.Fatalf("a reviewed pair reappeared after reloading the index: %+v, %v", finding, err)
 	}
 }
+
+func TestAudioCheckFinishedCardClosesDurableSessionThroughTelegram(t *testing.T) {
+	t.Chdir(t.TempDir())
+	api, calls := maintTestBot(t)
+	app := maintTestApp(t, api)
+	api.Handle(&audioCheckEndpoint, app.HandleAudioCheckCallback)
+	message := &tb.Message{ID: 42, Chat: &tb.Chat{ID: 7, Type: tb.ChatPrivate}}
+	session := audioCheckSession{token: "finished", owner: 7, message: message, expires: time.Now().Add(time.Minute), report: audioCheckReport{total: 10, checked: 10}}
+	app.setAudioCheckSession(session)
+	if err := persistAudioCheckSession(session); err != nil {
+		t.Fatal(err)
+	}
+	text, markup := formatAudioCheckCard(session)
+	if !strings.Contains(text, "本轮检查完成") || !buttonTexts(markup)["结束"] || buttonTexts(markup)["继续体检"] {
+		t.Fatalf("finished card: %s %#v", text, markup)
+	}
+	click := func(token string) {
+		api.ProcessUpdate(tb.Update{Callback: &tb.Callback{ID: "close", Sender: &tb.User{ID: 7}, Message: message, Data: "\faudio_check|close|" + token}})
+	}
+	click("stale")
+	maintWait(t, calls, "answerCallbackQuery", func(call maintCall) bool { return strings.Contains(call.text, "已更新") })
+	click(session.token)
+	maintWait(t, calls, "editMessageText", func(call maintCall) bool { return strings.Contains(call.text, "已结束") })
+	if _, ok := app.audioCheckSessions[7]; ok {
+		t.Fatal("finished session remains in memory")
+	}
+	store, err := audioquality.Open(storage.DefaultDatabasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	records, err := store.Sessions(t.Context())
+	if err != nil || len(records) != 0 {
+		t.Fatalf("finished session would be restored: %v, %v", records, err)
+	}
+	click(session.token)
+	maintWait(t, calls, "answerCallbackQuery", func(call maintCall) bool { return strings.Contains(call.text, "已过期") })
+}

@@ -190,7 +190,7 @@ func (app *BotApp) HandlePlaylistDescCallback(c tb.Context) error {
 		if err := c.Respond(); err != nil {
 			return err
 		}
-		return c.Edit("已取消。", &tb.ReplyMarkup{})
+		return c.Edit("已结束歌单描述编辑。已保存的说明保留。", &tb.ReplyMarkup{})
 	case "page":
 		if len(args) != 3 {
 			return c.Respond(&tb.CallbackResponse{Text: "页码无效", ShowAlert: true})
@@ -355,7 +355,7 @@ func (app *BotApp) handlePlaylistDescText(c tb.Context, downloadLink bool) (bool
 		app.deletePlaylistDesc(session.token)
 		return true, app.updatePlaylistDescCard(c, session, "✅ 描述已保存，但列表刷新失败。重新发送 /playlist_desc 查看最新状态。", true)
 	}
-	return true, app.updatePlaylistDescCard(c, session, "✅ 描述已保存；整理歌单时会使用这条说明。", false)
+	return true, app.updatePlaylistDescCard(c, session, "✅ 描述已保存；整理歌单和 AI 歌单将使用这条说明。", false)
 }
 
 func (app *BotApp) updatePlaylistDescCard(c tb.Context, session pendingPlaylistDesc, notice string, closed bool) error {
@@ -536,7 +536,7 @@ func formatPlaylistDesc(session pendingPlaylistDesc, notice string) (string, *tb
 	markup := &tb.ReplyMarkup{}
 	var text strings.Builder
 	text.WriteString("🎵 <b>歌单描述</b>\n")
-	text.WriteString("──────────────────")
+	text.WriteString("──────────────────\n说明用于整理、体检和补歌，不会改动歌曲。")
 	if notice != "" {
 		text.WriteString("\n")
 		text.WriteString(utils.EscapeHTML(notice))
@@ -561,7 +561,7 @@ func formatPlaylistDesc(session pendingPlaylistDesc, notice string) (string, *tb
 		}
 		markup.Inline(
 			editRow,
-			markup.Row(markup.Data("✕ 取消", playlistDescCallbackUnique, "cancel", session.token)),
+			markup.Row(markup.Data("完成编辑", playlistDescCallbackUnique, "cancel", session.token)),
 		)
 		return text.String(), markup
 	}
@@ -608,7 +608,7 @@ func formatPlaylistDescClearConfirm(session pendingPlaylistDesc, current playlis
 // 三个按键挤在一行时，「同步歌单」会从中间被截断，所以改成「同步」。
 func playlistDescActionRows(markup *tb.ReplyMarkup, session pendingPlaylistDesc, hasNext bool) []tb.Row {
 	token := session.token
-	cancel := markup.Data("✕ 取消", playlistDescCallbackUnique, "cancel", token)
+	cancel := markup.Data("完成编辑", playlistDescCallbackUnique, "cancel", token)
 	var nav tb.Row
 	if session.page > 0 {
 		nav = append(nav, markup.Data("◀ 上一页", playlistDescCallbackUnique, "page", token, strconv.Itoa(session.page-1)))

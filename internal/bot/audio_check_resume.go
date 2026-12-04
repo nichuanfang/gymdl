@@ -168,6 +168,17 @@ func persistAudioCheckPause(chat int64, token string) error {
 	return store.PauseSession(ctx, chat, token)
 }
 
+func persistAudioCheckClose(chat int64, token string) error {
+	store, err := audioquality.Open(storage.DefaultDatabasePath)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return store.CloseSession(ctx, chat, token)
+}
+
 func decodeAudioCheckSession(record audioquality.Session) (audioCheckSession, error) {
 	var saved savedAudioCheck
 	if err := json.Unmarshal(record.Payload, &saved); err != nil {

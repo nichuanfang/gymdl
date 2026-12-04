@@ -1,12 +1,30 @@
 package bot
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/nichuanfang/gymdl/internal/aichat"
 	"github.com/nichuanfang/gymdl/utils"
 	tb "gopkg.in/telebot.v4"
 )
+
+const aiEntryCallback = "ai_entry"
+
+var aiEntryEndpoint = tb.InlineButton{Unique: aiEntryCallback}
+
+// aiExample is a one-tap prompt on the AI card. Someone who does not yet know
+// what the agent can do can start a real turn without typing anything.
+type aiExample struct {
+	Label  string
+	Prompt string
+}
+
+var aiEntryExamples = []aiExample{
+	{"推荐通勤听的歌", "推荐几首适合通勤听的歌，先说明理由，再给我候选。"},
+	{"看看我的曲库", "我的曲库现在有多少首歌？看看主要艺人和已有的曲风分布，没有记录的数据请明确说明。"},
+	{"整理一个歌单", "帮我看看有哪些歌单适合整理，先说结论再给建议。"},
+}
 
 // AIModeCommand switches between agent mode and the original link-only mode.
 // /mode opens a picker; /mode ai and /mode normal switch directly.
@@ -18,14 +36,8 @@ func (app *BotApp) AIModeCommand(c tb.Context) error {
 	userID, chatID := aiScope(c)
 	switch arg {
 	case "":
-		markup := &tb.ReplyMarkup{}
-		markup.Inline(
-			markup.Row(
-				markup.Data("AI 模式", aiModeSettingCallback, "ai"),
-				markup.Data("普通模式", aiModeSettingCallback, "normal"),
-			),
-		)
-		return c.Send(aichat.ModeSummary(app.aiEnabled(c), app.cfg.AI.DefaultMode), tb.ModeHTML, markup)
+		text, markup := app.aiModePicker(c)
+		return c.Send(text, tb.ModeHTML, markup)
 	case "ai", "on":
 		if err := app.aiStore.SetMode(userID, chatID, true); err != nil {
 			utils.WarnWithFormat("[AI] 更新模式失败 chat=%d: %v", chatID, err)
@@ -41,6 +53,20 @@ func (app *BotApp) AIModeCommand(c tb.Context) error {
 	default:
 		return c.Send("用法：/mode 打开选择，或 /mode ai、/mode normal")
 	}
+}
+
+// aiModePicker keeps both options on the card after a switch, so the tick
+// moves instead of the keyboard disappearing.
+func (app *BotApp) aiModePicker(c tb.Context) (string, *tb.ReplyMarkup) {
+	enabled := app.aiEnabled(c)
+	markup := &tb.ReplyMarkup{}
+	markup.Inline(
+		markup.Row(
+			markup.Data(discoverySelectedLabel("AI 模式", enabled), aiModeSettingCallback, "ai"),
+			markup.Data(discoverySelectedLabel("普通模式", !enabled), aiModeSettingCallback, "normal"),
+		),
+	)
+	return aichat.ModeSummary(enabled, app.cfg.AI.DefaultMode), markup
 }
 
 func (app *BotApp) HandleAIModeCallback(c tb.Context) error {
@@ -68,7 +94,8 @@ func (app *BotApp) HandleAIModeCallback(c tb.Context) error {
 		return c.Respond(&tb.CallbackResponse{Text: "切换失败", ShowAlert: true})
 	}
 	_ = c.Respond(&tb.CallbackResponse{Text: "已切换到 " + aichat.ModeLabel(enable)})
-	return c.Edit(aichat.ModeSummary(enable, app.cfg.AI.DefaultMode), tb.ModeHTML)
+	text, markup := app.aiModePicker(c)
+	return editDiscoveryText(c.Bot(), c.Message(), text, markup, true, "")
 }
 
 // AICommand runs one agent turn without changing the chat mode. Repeating /ai
@@ -76,7 +103,94 @@ func (app *BotApp) HandleAIModeCallback(c tb.Context) error {
 func (app *BotApp) AICommand(c tb.Context) error {
 	text := strings.TrimSpace(c.Message().Payload)
 	if text == "" {
-		return c.Send("用法：/ai <想做什么>\n例如：/ai 推荐通勤听的歌\n普通模式下每条都要带 /ai；切到 AI 模式后可以直接说话。")
+		return app.showAIEntry(c)
 	}
 	return app.runAITurn(c, text)
+}
+
+// showAIEntry is the shared "AI 对话" landing card for /ai and the /start
+// button: current mode, the one rule that surprises people, and examples that
+// run as soon as they are tapped.
+func (app *BotApp) showAIEntry(c tb.Context) error {
+	if !app.aiAvailable() {
+		return c.Send("AI 模式未启用，请先在配置中开启 ai.enable。")
+	}
+	text, markup := app.aiEntryCard(c)
+	if c.Chat() == nil {
+		return c.Send(text, tb.ModeHTML, markup)
+	}
+	_, err := c.Bot().Send(c.Chat(), text, tb.ModeHTML, markup)
+	return err
+}
+
+func (app *BotApp) aiEntryCard(c tb.Context) (string, *tb.ReplyMarkup) {
+	enabled := app.aiEnabled(c)
+	markup := &tb.ReplyMarkup{}
+	button := func(label string, args ...string) tb.Btn {
+		return markup.Data(label, aiEntryCallback, args...)
+	}
+	var rows []tb.Row
+	var row tb.Row
+	for index, example := range aiEntryExamples {
+		row = append(row, button(example.Label, "ask", strconv.Itoa(index)))
+		if len(row) == 2 {
+			rows = append(rows, row)
+			row = nil
+		}
+	}
+	if len(row) > 0 {
+		rows = append(rows, row)
+	}
+	rows = append(rows, markup.Row(
+		button(discoverySelectedLabel("AI 模式", enabled), "mode", "ai"),
+		button(discoverySelectedLabel("普通模式", !enabled), "mode", "normal"),
+	))
+	markup.Inline(rows...)
+	var text strings.Builder
+	text.WriteString("🤖 <b>AI 助手</b>\n")
+	text.WriteString(aichat.ModeSummary(enabled, app.cfg.AI.DefaultMode))
+	text.WriteString("\n\n/clear 清空对话。\n点一个例子就能开始：")
+	return text.String(), markup
+}
+
+func (app *BotApp) HandleAIEntryCallback(c tb.Context) error {
+	if !app.aiAvailable() {
+		return c.Respond(&tb.CallbackResponse{Text: "AI 模式当前不可用，请稍后再试。", ShowAlert: true})
+	}
+	args := c.Args()
+	if len(args) != 2 {
+		return c.Respond(&tb.CallbackResponse{Text: "无效操作", ShowAlert: true})
+	}
+	switch args[0] {
+	case "mode":
+		var enable bool
+		switch args[1] {
+		case "ai":
+			enable = true
+		case "normal":
+			enable = false
+		default:
+			return c.Respond(&tb.CallbackResponse{Text: "无效操作", ShowAlert: true})
+		}
+		userID, chatID := aiScope(c)
+		if err := app.aiStore.SetMode(userID, chatID, enable); err != nil {
+			utils.WarnWithFormat("[AI] 更新模式失败 chat=%d: %v", chatID, err)
+			return c.Respond(&tb.CallbackResponse{Text: "切换失败", ShowAlert: true})
+		}
+		if err := c.Respond(&tb.CallbackResponse{Text: "已切换到 " + aichat.ModeLabel(enable)}); err != nil {
+			return err
+		}
+		text, markup := app.aiEntryCard(c)
+		return editDiscoveryText(c.Bot(), c.Message(), text, markup, true, "")
+	case "ask":
+		index, err := strconv.Atoi(args[1])
+		if err != nil || index < 0 || index >= len(aiEntryExamples) {
+			return c.Respond(&tb.CallbackResponse{Text: "这个例子已失效，请重新发送 /ai。", ShowAlert: true})
+		}
+		if err := c.Respond(); err != nil {
+			return err
+		}
+		return app.runAITurn(c, aiEntryExamples[index].Prompt)
+	}
+	return c.Respond(&tb.CallbackResponse{Text: "无效操作", ShowAlert: true})
 }

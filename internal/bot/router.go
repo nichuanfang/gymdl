@@ -17,7 +17,7 @@ func (app *BotApp) registerHandlers() {
 		case "assign_search":
 			return app.showLibraryPickCard(c, "整理歌单", "搜索曲库后整理这一首，不会自动开始未归档队列。", assignLibraryPrefix, "搜索曲库")
 		case "recommend_seed":
-			return app.showLibraryPickCard(c, "个性化推荐", "选曲库里的一首，找库里还没有的相似歌。不会马上开始普通推荐。", recommendLibraryPrefix, "像曲库这首")
+			return app.showLibraryPickCard(c, "猜你喜欢", "选曲库里的一首，找库里还没有的相似歌。不会马上开始普通推荐。", recommendLibraryPrefix, "像曲库这首")
 		case "music_tags":
 			return app.showMusicTagPicker(c)
 		}
@@ -83,6 +83,7 @@ func (app *BotApp) registerHandlers() {
 	app.bot.Handle(&maintenanceHoldEndpoint, app.HandleMaintenanceHoldCallback)
 	app.bot.Handle(&aiCandidateEndpoint, app.HandleAICandidateCallback)
 	app.bot.Handle(&aiModeSettingEndpoint, app.HandleAIModeCallback)
+	app.bot.Handle(&aiEntryEndpoint, app.HandleAIEntryCallback)
 	app.bot.Handle(tb.OnCallback, app.HandleCallBack)
 
 }

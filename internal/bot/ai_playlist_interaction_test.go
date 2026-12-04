@@ -51,8 +51,8 @@ func TestAIPlaylistInitialMenuKeepsCancelAndShortResumeCallbacks(t *testing.T) {
 		resumePlans:     map[string]aiPlaylistResumePlan{strings.Repeat("b", 32): {}},
 	}
 	markup := aiPlaylistSessionMarkup(session)
-	if len(markup.InlineKeyboard) != 4 {
-		t.Fatalf("keyboard rows = %d, want new playlist, review, resume, cancel", len(markup.InlineKeyboard))
+	if len(markup.InlineKeyboard) != 3 {
+		t.Fatalf("keyboard rows = %d, want new playlist, resume, cancel", len(markup.InlineKeyboard))
 	}
 	if got := markup.InlineKeyboard[len(markup.InlineKeyboard)-1][0].Text; got != "取消" {
 		t.Fatalf("final button = %q, want cancel", got)
@@ -60,10 +60,7 @@ func TestAIPlaylistInitialMenuKeepsCancelAndShortResumeCallbacks(t *testing.T) {
 	if got := markup.InlineKeyboard[0][0].Text; got != "＋ 新建歌单" {
 		t.Fatalf("first menu action = %q, want create playlist", got)
 	}
-	if got := markup.InlineKeyboard[1][0].Text; got != "检查歌单" {
-		t.Fatalf("review action = %q", got)
-	}
-	resume := markup.InlineKeyboard[2][0]
+	resume := markup.InlineKeyboard[1][0]
 	if !strings.HasSuffix(resume.Data, "|0") {
 		t.Fatalf("resume callback should carry a short session index, got %q", resume.Data)
 	}
@@ -81,7 +78,7 @@ func TestAIPlaylistTargetMenuPaginatesWithoutChangingTargets(t *testing.T) {
 		t.Fatal("could not register playlist session")
 	}
 	markup := aiPlaylistSessionMarkup(session)
-	if got := markup.InlineKeyboard[2][0].Text; got != "Playlist 0 · 0 首" {
+	if got := markup.InlineKeyboard[1][0].Text; got != "Playlist 0 · 0 首" {
 		t.Fatalf("first visible target = %q", got)
 	}
 	if got := markup.InlineKeyboard[len(markup.InlineKeyboard)-2]; got[0].Text != "下一页 ▶" || got[0].Data != "target_page|token|1" {
@@ -92,7 +89,7 @@ func TestAIPlaylistTargetMenuPaginatesWithoutChangingTargets(t *testing.T) {
 		t.Fatalf("target page = %d, updated=%t", updated.targetPage, ok)
 	}
 	markup = aiPlaylistSessionMarkup(updated)
-	if got := markup.InlineKeyboard[2][0].Text; got != "Playlist 6 · 0 首" {
+	if got := markup.InlineKeyboard[1][0].Text; got != "Playlist 6 · 0 首" {
 		t.Fatalf("second page first target = %q", got)
 	}
 	lastPage, ok := app.setAIPlaylistTargetPage("token", 2)
@@ -151,7 +148,7 @@ func assertTelegramButtons(t *testing.T, markup *tb.ReplyMarkup) {
 
 func TestAIPlaylistUnavailableMenuStillHasCancelButton(t *testing.T) {
 	markup := aiPlaylistSessionMarkup(pendingAIPlaylistSession{token: "token"})
-	if len(markup.InlineKeyboard) != 3 || markup.InlineKeyboard[0][0].Text != "＋ 新建歌单" || markup.InlineKeyboard[2][0].Text != "取消" {
+	if len(markup.InlineKeyboard) != 2 || markup.InlineKeyboard[0][0].Text != "＋ 新建歌单" || markup.InlineKeyboard[1][0].Text != "取消" {
 		t.Fatalf("unavailable menu should still allow cancel: %#v", markup.InlineKeyboard)
 	}
 }
@@ -345,7 +342,7 @@ func TestAIPlaylistCallbackSelectsOnlyItsOriginalSession(t *testing.T) {
 		t.Fatalf("select callback failed: %v", err)
 	}
 	updated, ok := app.getAIPlaylistSession("token")
-	if !ok || updated.target.ID != "playlist-1" || !updated.awaitingInput {
+	if !ok || updated.target.ID != "playlist-1" || updated.awaitingInput || !aiPlaylistOperationMenu(updated) {
 		t.Fatalf("selected session = %#v, exists=%t", updated, ok)
 	}
 	if ctx.response != 1 || ctx.edited == nil {
@@ -609,7 +606,7 @@ func TestAIPlaylistCanSelectPopulatedTargetAndClearlyConfirmReplacement(t *testi
 		t.Fatalf("menu should stay a title and the playlist buttons: %q", message)
 	}
 	markup := aiPlaylistSessionMarkup(menu)
-	if got := markup.InlineKeyboard[2][0].Text; got != "夜间 · 28 首" {
+	if got := markup.InlineKeyboard[1][0].Text; got != "夜间 · 28 首" {
 		t.Fatalf("populated target label = %q", got)
 	}
 	selected := pendingAIPlaylistSession{

@@ -439,6 +439,10 @@ func (app *BotApp) HandleAudioCheckCallback(c tb.Context) error {
 	if action == "resume" || action == "source_trash" {
 		return app.resumeAudioCheckCard(c, token, action == "source_trash")
 	}
+	if action == "close" {
+		app.audioCheckCardMu.Lock()
+		defer app.audioCheckCardMu.Unlock()
+	}
 	chat := c.Chat().ID
 	app.audioCheckMu.Lock()
 	session, ok := app.audioCheckSessions[chat]
@@ -485,6 +489,19 @@ func (app *BotApp) HandleAudioCheckCallback(c tb.Context) error {
 	}()
 	finding, hasFinding := currentAudioCheckFinding(session)
 	switch action {
+	case "close":
+		if hasFinding || audioCheckCanContinue(session) {
+			return c.Respond(&tb.CallbackResponse{Text: "还有待处理内容，请先继续体检。"})
+		}
+		if err := persistAudioCheckClose(chat, token); err != nil {
+			utils.WarnWithFormat("关闭体检会话失败: %v", err)
+			return c.Respond(&tb.CallbackResponse{Text: "暂时无法结束体检，请稍后再试。", ShowAlert: true})
+		}
+		app.audioCheckMu.Lock()
+		delete(app.audioCheckSessions, chat)
+		app.audioCheckMu.Unlock()
+		_ = c.Respond()
+		return c.Edit("✅ 曲库体检已结束。发送 /audio_check 可再检查一轮。", &tb.ReplyMarkup{})
 	case "continue", "scan", "deep", "full":
 		if hasFinding {
 			return c.Respond(&tb.CallbackResponse{Text: "请先处理当前歌曲。"})
@@ -795,6 +812,9 @@ func formatAudioCheckCard(session audioCheckSession) (string, *tb.ReplyMarkup) {
 		}
 		if audioCheckCanContinue(session) {
 			rows = append(rows, markup.Row(button("继续体检", "continue")))
+		} else {
+			text.WriteString("\n✅ 本轮检查完成")
+			rows = append(rows, markup.Row(button("结束", "close")))
 		}
 	}
 	if session.notice != "" {
@@ -807,7 +827,8 @@ func formatAudioCheckCard(session audioCheckSession) (string, *tb.ReplyMarkup) {
 func formatAudioCheckProgressCard(session audioCheckSession) (string, *tb.ReplyMarkup) {
 	text := "🎧 <b>曲库体检</b>\n──────────────\n正在检查曲库…"
 	if session.report.total > 0 {
-		text = fmt.Sprintf("🎧 <b>曲库体检</b>\n──────────────\n正在检查 · 已检查 %d/%d 首", session.report.checked, session.report.total)
+		percent := min(100, max(0, int(100*float64(session.report.checked)/float64(session.report.total))))
+		text = fmt.Sprintf("🎧 <b>曲库体检</b>\n──────────────\n正在检查 · 已检查 %d/%d 首（%d%%）", session.report.checked, session.report.total, percent)
 	}
 	if session.notice != "" {
 		text += "\n" + utils.EscapeHTML(session.notice)

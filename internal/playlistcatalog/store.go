@@ -212,6 +212,13 @@ func (s *Store) Apply(ctx context.Context, remotes []Remote, seeds []config.Play
 	seen := map[string]struct{}{}
 	var result Result
 	stamp := now.Unix()
+	// Reserve the writer before reading catalog rows. Otherwise a background
+	// scan can commit between SELECT and UPDATE, and SQLite cannot upgrade the
+	// stale read snapshot even with busy_timeout configured. The stamp remains
+	// transactional and rolls back together with the catalog on any failure.
+	if _, err = tx.ExecContext(ctx, `INSERT INTO playlist_catalog_state(id, synced_at) VALUES(1, ?) ON CONFLICT(id) DO UPDATE SET synced_at=excluded.synced_at`, stamp); err != nil {
+		return Result{}, err
+	}
 	for _, remote := range remotes {
 		remote.Name = strings.TrimSpace(remote.Name)
 		remote.Comment = strings.TrimSpace(remote.Comment)
@@ -268,9 +275,6 @@ func (s *Store) Apply(ctx context.Context, remotes []Remote, seeds []config.Play
 			return Result{}, err
 		}
 		result.Inactive++
-	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO playlist_catalog_state(id, synced_at) VALUES(1, ?) ON CONFLICT(id) DO UPDATE SET synced_at=excluded.synced_at`, stamp); err != nil {
-		return Result{}, err
 	}
 	if err = tx.Commit(); err != nil {
 		return Result{}, err

@@ -569,7 +569,7 @@ func TestTasteCardKeepsSongFactsButOmitsRecommendationExplanation(t *testing.T) 
 		},
 	}
 	text, markup := discoveryRecommendationCard(card, 0)
-	for _, wanted := range []string{"个性化推荐 · 网易云", "歌曲: ", "艺人: RIX / 空罐子", "专辑: LiFeel"} {
+	for _, wanted := range []string{"猜你喜欢 · 网易云", "歌曲: ", "艺人: RIX / 空罐子", "专辑: LiFeel"} {
 		if !strings.Contains(text, wanted) {
 			t.Fatalf("taste card lost %q: %s", wanted, text)
 		}
@@ -1361,7 +1361,7 @@ func buttonRowTexts(markup *tb.ReplyMarkup) [][]string {
 
 func TestRediscoverMenuAsksOnlyForPlatform(t *testing.T) {
 	text, markup := discoveryPlatformMenu()
-	if text != "🎵 找回遗珠" || buttonTexts(markup)["下载前 3 首"] {
+	if text != "🎵 找回遗珠\n\n从听歌记录和收藏里，找一首曲库还没有的歌。\n选一个平台开始：" || buttonTexts(markup)["下载前 3 首"] {
 		t.Fatalf("platform menu = %q", text)
 	}
 	labels := buttonTexts(markup)
@@ -1881,4 +1881,24 @@ func (rediscoverQQOnlyProvider) ResolveOn(_ context.Context, track discovery.Tra
 		return discovery.Track{}, discovery.ErrNoUniqueRecording
 	}
 	return track, nil
+}
+
+func TestDiscoveryCardsExplainSceneAndRediscoverOrigin(t *testing.T) {
+	track := discovery.Track{Platform: "qq", Title: "Song", Favorite: true, Plays: 12}
+	card := discovery.Card{Managed: true, Kind: "recommend", Tracks: []discovery.Track{track}}
+	text, _ := discoveryRecommendationCard(card, 0)
+	if !strings.Contains(text, "来自你的收藏，曲库还没有") {
+		t.Fatal(text)
+	}
+	card.Tracks[0].Favorite = false
+	text, _ = discoveryRecommendationCard(card, 0)
+	if !strings.Contains(text, "来自你的收听记录，曲库还没有") {
+		t.Fatal(text)
+	}
+	card.Kind = discovery.TasteCardKind
+	card.Taste = &discovery.TasteCard{Request: discovery.TasteRequest{Filter: discovery.TasteFilter{Scene: "通勤", Genre: "爵士"}}}
+	text, _ = discoveryRecommendationCard(card, 0)
+	if !strings.Contains(text, "场景: 通勤") || strings.Contains(text, "来自你的收听记录") || strings.Contains(text, "爵士") {
+		t.Fatal(text)
+	}
 }

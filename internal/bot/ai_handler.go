@@ -168,7 +168,7 @@ func (app *BotApp) enqueueAITurn(parent context.Context, userID, chatID int64, c
 }
 
 func (app *BotApp) aiAvailable() bool {
-	return app.aiStore != nil && app.cfg.AI != nil && app.cfg.AI.Enable
+	return app.aiStore != nil && app.cfg != nil && app.cfg.AI != nil && app.cfg.AI.Enable
 }
 
 // aiEnabled resolves the current chat mode, falling back to the configured

@@ -90,7 +90,7 @@ func (app *BotApp) sendDiscoveryIngested(job discovery.Job) error {
 		return nil
 	}
 	if app.jobBelongsToTasteCard(job) {
-		utils.WarnWithFormat("[Discovery] 个性化推荐原卡片暂时不可用，保留原消息作为唯一结果位置 job=%s", job.ID)
+		utils.WarnWithFormat("[Discovery] 猜你喜欢原卡片暂时不可用，保留原消息作为唯一结果位置 job=%s", job.ID)
 		return nil
 	}
 	return app.deliverIngestedSong(job)
@@ -222,7 +222,7 @@ func (app *BotApp) discoveryAvailable(c tb.Context) error {
 		return fmt.Errorf("请由授权用户在私聊中操作")
 	}
 	if app.discovery == nil {
-		return fmt.Errorf("遗珠与收藏服务尚未就绪，请检查数据库")
+		return fmt.Errorf("曲库和收藏数据暂不可用，请检查数据库")
 	}
 	return nil
 }
@@ -258,7 +258,7 @@ func discoveryPlatformMenu() (string, *tb.ReplyMarkup) {
 		markup.Row(markup.Data("YouTube", discoveryCallbackUnique, "source", "youtube")),
 		markup.Row(markup.Data("取消", discoveryCallbackUnique, "cancel", "menu"), markup.Data("收藏同步", discoveryCallbackUnique, "favorites", "menu")),
 	)
-	return "🎵 找回遗珠", markup
+	return "🎵 找回遗珠\n\n从听歌记录和收藏里，找一首曲库还没有的歌。\n选一个平台开始：", markup
 }
 
 func otherDiscoveryPlatform(platform string) string {
@@ -456,7 +456,7 @@ func discoveryRecommendationCard(card discovery.Card, page int) (string, *tb.Rep
 	if len(card.Tracks) == 0 {
 		if card.Taste != nil {
 			appendTasteActions(markup, card, 0)
-			return "🎵 <b>个性化推荐</b>\n\n" + tasteSeedLine(card) + utils.EscapeHTML(card.Taste.Notice), markup
+			return "🎵 <b>猜你喜欢</b>\n\n" + tasteSeedLine(card) + utils.EscapeHTML(card.Taste.Notice), markup
 		}
 		if card.Kind == "recommend" {
 			appendRediscoverActions(markup, card, 0)
@@ -482,12 +482,17 @@ func discoveryRecommendationCard(card discovery.Card, page int) (string, *tb.Rep
 		heading = "收藏同步 · " + aichat.PlatformLabel(track.Platform)
 	}
 	if card.Taste != nil {
-		heading = "个性化推荐 · " + aichat.PlatformLabel(track.Platform)
+		heading = "猜你喜欢 · " + aichat.PlatformLabel(track.Platform)
 	}
 	fmt.Fprintf(&text, "🎵 <b>%s</b>\n", utils.EscapeHTML(heading))
 	text.WriteString("──────────────────\n")
 	if line := tasteSeedLine(card); line != "" {
 		text.WriteString(line)
+	}
+	if card.Taste != nil {
+		if scene := strings.TrimSpace(card.Taste.Request.Filter.Scene); scene != "" {
+			fmt.Fprintf(&text, "场景: %s\n", utils.EscapeHTML(utils.TruncateString(scene, 16)))
+		}
 	}
 	if notice := rediscoverLibrarySnapshotNotice(card.LibraryStale, card.LibrarySnapshotAt); notice != "" {
 		fmt.Fprintf(&text, "%s\n", utils.EscapeHTML(notice))
@@ -501,6 +506,14 @@ func discoveryRecommendationCard(card discovery.Card, page int) (string, *tb.Rep
 	}
 	if track.Plays > 0 {
 		fmt.Fprintf(&text, "次数: %d次\n", track.Plays)
+	}
+	if card.Managed && card.Kind == "recommend" && track.CardAction == "" {
+		switch {
+		case track.Favorite:
+			text.WriteString("💡 来自你的收藏，曲库还没有\n")
+		case track.Plays > 0:
+			text.WriteString("💡 来自你的收听记录，曲库还没有\n")
+		}
 	}
 	statusTrack := track
 	if card.Managed {

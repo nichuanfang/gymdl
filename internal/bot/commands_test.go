@@ -38,12 +38,12 @@ func TestHelpNamesEmptyTrashEffects(t *testing.T) {
 
 func TestStartActionsExposeDailyPaths(t *testing.T) {
 	markup := startActionsMarkup()
-	want := [][]string{{"个性化推荐", "找回遗珠"}, {"收藏同步", "服务状态"}, {"AI 对话", "更多功能"}}
+	want := [][]string{{"猜你喜欢", "找回遗珠"}, {"收藏同步", "服务状态"}, {"AI 对话", "更多功能"}}
 	if got := buttonRowTexts(markup); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("start actions = %v, want %v", got, want)
 	}
 	labels := buttonTexts(markup)
-	for _, label := range []string{"个性化推荐", "找回遗珠", "收藏同步", "服务状态", "AI 对话", "更多功能"} {
+	for _, label := range []string{"猜你喜欢", "找回遗珠", "收藏同步", "服务状态", "AI 对话", "更多功能"} {
 		if !labels[label] {
 			t.Fatalf("missing start action %s", label)
 		}

@@ -50,7 +50,7 @@ func TestPlaylistDescButtonsFitTelegram(t *testing.T) {
 	if !strings.Contains(text, "🎵 <b>歌单描述</b>\n──────────────────\n") || !strings.Contains(text, "还有 1 张没写描述，排在前面。") || strings.Contains(text, "点下面的名称") || strings.Contains(text, "未写") {
 		t.Fatalf("list copy = %q", text)
 	}
-	if !buttonTexts(markup)["中文"] || !buttonTexts(markup)["英文"] || !buttonTexts(markup)["↻ 同步歌单"] || !buttonTexts(markup)["✕ 取消"] {
+	if !buttonTexts(markup)["中文"] || !buttonTexts(markup)["英文"] || !buttonTexts(markup)["↻ 同步歌单"] || !buttonTexts(markup)["完成编辑"] {
 		t.Fatalf("labels = %#v", buttonTexts(markup))
 	}
 	if buttonTexts(markup)["中文 · 未写"] || buttonTexts(markup)["同步歌单"] || buttonTexts(markup)["取消"] {
@@ -92,7 +92,7 @@ func TestPlaylistDescActionsStayOffThePlaylistRows(t *testing.T) {
 		t.Fatalf("list copy = %q", text)
 	}
 	texts := buttonTexts(markup)
-	for _, label := range []string{"◀ 上一页", "下一页 ▶", "↻ 同步歌单", "✕ 取消", "歌08"} {
+	for _, label := range []string{"◀ 上一页", "下一页 ▶", "↻ 同步歌单", "完成编辑", "歌08"} {
 		if !texts[label] {
 			t.Fatalf("missing %s in %#v", label, texts)
 		}
@@ -180,7 +180,7 @@ func TestPlaylistDescFirstPageSharesTheSinglePagerWithActions(t *testing.T) {
 		case "page,sync,cancel":
 			sawToolbar = true
 			labels := playlistDescRowTexts(t, row)
-			if labels[0] != "下一页 ▶" || labels[1] != "↻ 同步" || labels[2] != "✕ 取消" {
+			if labels[0] != "下一页 ▶" || labels[1] != "↻ 同步" || labels[2] != "完成编辑" {
 				t.Fatalf("toolbar = %#v", labels)
 			}
 			for _, label := range labels {

@@ -2,6 +2,7 @@ package playlistcatalog
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -170,4 +171,63 @@ func testStore(t *testing.T) *Store {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	return store
+}
+
+func TestApplySharesDatabaseWithBackgroundWriters(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "catalog.sqlite3")
+	catalog := testStoreAt(t, path)
+	writer := testStoreAt(t, path)
+	ctx := t.Context()
+	remotes := make([]Remote, 30)
+	for i := range remotes {
+		remotes[i] = Remote{ID: fmt.Sprintf("p%d", i), Name: fmt.Sprintf("Playlist %d", i)}
+	}
+	if _, err := catalog.Apply(ctx, remotes, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		<-start
+		for range 500 {
+			if _, err := writer.db.ExecContext(ctx, `UPDATE playlist_catalog_state SET synced_at=synced_at+1 WHERE id=1`); err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+	close(start)
+	var applyErr error
+	for range 30 {
+		if _, applyErr = catalog.Apply(ctx, remotes, nil, time.Now()); applyErr != nil {
+			break
+		}
+	}
+	writerErr := <-done
+	if applyErr != nil || writerErr != nil {
+		t.Fatalf("catalog sync conflicted with background writes: sync=%v writer=%v", applyErr, writerErr)
+	}
+}
+
+func TestApplyRollsBackStampAndRowsOnFailure(t *testing.T) {
+	store := testStore(t)
+	ctx := t.Context()
+	if _, err := store.Apply(ctx, []Remote{{ID: "old", Name: "Old"}}, nil, time.Unix(100, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx, `CREATE TRIGGER reject_catalog_insert BEFORE INSERT ON playlist_catalog WHEN NEW.id='blocked' BEGIN SELECT RAISE(ABORT, 'rejected'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Apply(ctx, []Remote{{ID: "new", Name: "New"}, {ID: "blocked", Name: "Blocked"}}, nil, time.Unix(200, 0)); err == nil {
+		t.Fatal("sync unexpectedly succeeded")
+	}
+	var stamp int64
+	if err := store.db.QueryRowContext(ctx, `SELECT synced_at FROM playlist_catalog_state WHERE id=1`).Scan(&stamp); err != nil || stamp != 100 {
+		t.Fatalf("failed sync changed stamp: %d %v", stamp, err)
+	}
+	rows, err := store.Active(ctx)
+	if err != nil || len(rows) != 1 || rows[0].ID != "old" {
+		t.Fatalf("failed sync partially changed catalog: %+v %v", rows, err)
+	}
 }
