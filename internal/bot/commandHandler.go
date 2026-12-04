@@ -27,13 +27,73 @@ func StartCommand(c tb.Context) error {
 发问题：/ai 帮你找歌
 /mode 切换 AI 与普通模式
 
-完整说明：/help`
+常用操作可以直接点下面的按钮。`
 
-	if err := c.Send(msg); err != nil {
+	markup := startActionsMarkup()
+
+	if err := c.Send(msg, markup); err != nil {
 		logger.Error("Failed to send start message", zap.Error(err))
 		return err
 	}
 	return nil
+}
+
+const startActionCallback = "start_action"
+
+var startActionEndpoint = tb.InlineButton{Unique: startActionCallback}
+
+func startActionsMarkup() *tb.ReplyMarkup {
+	markup := &tb.ReplyMarkup{}
+	markup.Inline(
+		markup.Row(
+			markup.Data("个性化推荐", startActionCallback, "recommend"),
+			markup.Data("找回遗珠", startActionCallback, "rediscover"),
+		),
+		markup.Row(
+			markup.Data("收藏同步", startActionCallback, "favorites"),
+			markup.Data("服务状态", startActionCallback, "status"),
+		),
+		markup.Row(
+			markup.Data("AI 对话", startActionCallback, "ai"),
+			markup.Data("更多功能", startActionCallback, "help"),
+		),
+	)
+	return markup
+}
+
+func (app *BotApp) HandleStartActionCallback(c tb.Context) error {
+	args := c.Args()
+	if len(args) != 1 {
+		return c.Respond(&tb.CallbackResponse{Text: "入口无效，请重新发送 /start。", ShowAlert: true})
+	}
+	switch args[0] {
+	case "recommend":
+		return app.RecommendCommand(c)
+	case "rediscover":
+		return app.RediscoverCommand(c)
+	case "favorites":
+		if err := c.Respond(); err != nil {
+			return err
+		}
+		return app.FavoritesCommand(c)
+	case "status":
+		if err := c.Respond(); err != nil {
+			return err
+		}
+		return app.StatusCommand(c)
+	case "ai":
+		if err := c.Respond(); err != nil {
+			return err
+		}
+		return c.Send("用法：/ai <想做什么>\n例如：/ai 推荐通勤听的歌")
+	case "help":
+		if err := c.Respond(); err != nil {
+			return err
+		}
+		return HelpCommand(c)
+	default:
+		return c.Respond(&tb.CallbackResponse{Text: "入口无效，请重新发送 /start。", ShowAlert: true})
+	}
 }
 
 /* ------------------------ /help ------------------------ */
@@ -78,7 +138,9 @@ func helpText() string {
 
 <b>账号</b>
 /qq_login 扫码登录 QQ 音乐（仅限私聊）
-/status 查看下载、收藏入库、最近失败、待入库和 Cookie`
+/status 查看下载、收藏入库、最近失败、待入库和 Cookie
+
+常用入口：发送 /start 打开快捷操作面板。`
 }
 
 /* ------------------------ /qq_login ------------------------ */
@@ -348,25 +410,25 @@ func qqCredentialValue(raw json.RawMessage) string {
 
 /* ------------------------ 初始化指令集 ------------------------ */
 
-// botCommands 是 / 菜单的唯一来源。按用户指定的常用顺序排列，
-// 找歌与对话控制在前，其后是歌单、遗珠、同步及帮助。
+// botCommands is the single source for Telegram's command menu, grouped by
+// daily discovery, playlist work, and library maintenance.
 // /start 由 Start 按钮进入；/new 是 /clear 别名。/qq_login 可手动调用，不放进菜单。/status 放在帮助前面。
 func botCommands() []tb.Command {
 	return []tb.Command{
 		{Text: "ai", Description: "对话找歌"},
 		{Text: "mode", Description: "切换模式"},
 		{Text: "clear", Description: "清空对话"},
+		{Text: "recommend", Description: "个性化推荐"},
+		{Text: "rediscover", Description: "找回遗珠"},
+		{Text: "favorites", Description: "收藏同步"},
+		{Text: "status", Description: "服务状态"},
 		{Text: "assign_playlist", Description: "整理歌单"},
 		{Text: "playlist_desc", Description: "歌单描述"},
 		{Text: "ai_playlist", Description: "AI 歌单"},
-		{Text: "rediscover", Description: "找回遗珠"},
-		{Text: "recommend", Description: "个性化推荐"},
-		{Text: "favorites", Description: "收藏同步"},
 		{Text: "audio_check", Description: "曲库体检"},
 		{Text: "music_tags", Description: "音乐标签"},
 		{Text: "accompaniment", Description: "提取伴奏"},
 		{Text: "empty_trash", Description: "清空回收站"},
-		{Text: "status", Description: "服务状态"},
 		{Text: "help", Description: "使用帮助"},
 	}
 }

@@ -121,7 +121,7 @@ const labels: Record<string, string> = {
   navidrome_password: 'Navidrome 密码', pinecone_host: 'Pinecone Index 地址', pinecone_api_key: 'Pinecone API Key',
   pinecone_namespace: 'Pinecone Namespace', embedding_base_url: 'Embedding API 地址', embedding_api_key: 'Embedding API Key',
   embedding_model: 'Embedding 模型', query_model: '检索意图模型', playlist_model: '歌单编排模型',
-  playlist_size: '歌单歌曲目标数', candidate_count: '检索候选数',
+  playlist_size: '生成或补歌数量上限', candidate_count: '检索候选数',
   tidy_playlist: '整理歌单', endpoint: 'API 地址', proxy_url: '下载代理', vip_level: '音质等级', login_type: '登录方式',
 }
 

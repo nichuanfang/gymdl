@@ -26,6 +26,7 @@ func (app *BotApp) registerHandlers() {
 
 	// 帮助信息
 	app.bot.Handle("/help", HelpCommand)
+	app.bot.Handle(&startActionEndpoint, app.HandleStartActionCallback)
 
 	// qq音乐登录
 	app.bot.Handle("/qq_login", app.QQLoginCommand)

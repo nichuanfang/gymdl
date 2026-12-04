@@ -2,6 +2,7 @@ package bot
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -32,6 +33,20 @@ func TestHelpNamesEmptyTrashEffects(t *testing.T) {
 	}
 	if strings.Contains(text, "清理 AI 曲库数据") {
 		t.Fatal("help still understates emptying the trash playlist")
+	}
+}
+
+func TestStartActionsExposeDailyPaths(t *testing.T) {
+	markup := startActionsMarkup()
+	want := [][]string{{"个性化推荐", "找回遗珠"}, {"收藏同步", "服务状态"}, {"AI 对话", "更多功能"}}
+	if got := buttonRowTexts(markup); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("start actions = %v, want %v", got, want)
+	}
+	labels := buttonTexts(markup)
+	for _, label := range []string{"个性化推荐", "找回遗珠", "收藏同步", "服务状态", "AI 对话", "更多功能"} {
+		if !labels[label] {
+			t.Fatalf("missing start action %s", label)
+		}
 	}
 }
 
@@ -200,7 +215,7 @@ func TestEveryMenuCommandHasHandler(t *testing.T) {
 
 // Preserve the user's chosen menu order and all daily control actions.
 func TestBotCommandsKeepUserPreferredOrder(t *testing.T) {
-	want := []string{"ai", "mode", "clear", "assign_playlist", "playlist_desc", "ai_playlist", "rediscover", "recommend", "favorites", "audio_check", "music_tags", "accompaniment", "empty_trash", "status", "help"}
+	want := []string{"ai", "mode", "clear", "recommend", "rediscover", "favorites", "status", "assign_playlist", "playlist_desc", "ai_playlist", "audio_check", "music_tags", "accompaniment", "empty_trash", "help"}
 	commands := botCommands()
 	if len(commands) != len(want) {
 		t.Fatalf("got %d commands, want %d", len(commands), len(want))

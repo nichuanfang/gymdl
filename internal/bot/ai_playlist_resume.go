@@ -12,6 +12,8 @@ import (
 )
 
 type aiPlaylistResumePlan struct {
+	Operation       playlistOperation
+	Metadata        *navidromeAPIPlaylist
 	PlaylistID      string
 	Description     string
 	SongIDs         []string
@@ -85,6 +87,14 @@ func openAIPlaylistResumeStore(path string) (*sqliteAIPlaylistResumeStore, error
 	)`); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("initialize AI playlist creation intent table: %w", err)
+	}
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS playlist_management_pending (
+		playlist_id TEXT PRIMARY KEY,
+		operation TEXT NOT NULL,
+		metadata_json TEXT NOT NULL
+	)`); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("initialize playlist operation table: %w", err)
 	}
 	return &sqliteAIPlaylistResumeStore{db: db}, nil
 }
@@ -225,7 +235,7 @@ func validateAIPlaylistCreateIntent(intent aiPlaylistCreateIntent) error {
 	if intent.Marker != "gymdl-ai-playlist-create:"+intent.OperationID {
 		return errors.New("AI playlist creation marker does not match its operation")
 	}
-	if strings.TrimSpace(intent.Name) != intent.Name || !strings.HasPrefix(intent.Name, "[AI] ") || strings.TrimSpace(strings.TrimPrefix(intent.Name, "[AI] ")) == "" || len([]rune(intent.Name)) > 100 {
+	if !validPlaylistCreationName(intent.Name) {
 		return errors.New("AI playlist creation name is invalid")
 	}
 	if len(intent.SongIDs) == 0 {
@@ -310,6 +320,15 @@ func (s *sqliteAIPlaylistResumeStore) Load(ctx context.Context, playlistID strin
 		return nil, fmt.Errorf("load AI playlist replacement snapshot: %w", err)
 	}
 	plan.UsedFallback = usedFallback == 1
+	var metadataJSON string
+	err = s.db.QueryRowContext(ctx, `SELECT operation, metadata_json FROM playlist_management_pending WHERE playlist_id = ?`, playlistID).Scan(&plan.Operation, &metadataJSON)
+	if err == nil {
+		if err := json.Unmarshal([]byte(metadataJSON), &plan.Metadata); err != nil {
+			return nil, fmt.Errorf("decode playlist operation metadata: %w", err)
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("load playlist operation metadata: %w", err)
+	}
 	if err := validateAIPlaylistResumePlan(plan); err != nil {
 		return nil, fmt.Errorf("invalid saved AI playlist resume plan: %w", err)
 	}
@@ -356,6 +375,15 @@ func (s *sqliteAIPlaylistResumeStore) Create(ctx context.Context, plan aiPlaylis
 	} else if _, err := tx.ExecContext(ctx, `DELETE FROM ai_playlist_pending_replace WHERE playlist_id = ?`, plan.PlaylistID); err != nil {
 		return fmt.Errorf("clear old AI playlist replacement snapshot: %w", err)
 	}
+	if plan.Operation != "" {
+		metadataJSON, err := json.Marshal(plan.Metadata)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO playlist_management_pending (playlist_id, operation, metadata_json) VALUES (?, ?, ?)`, plan.PlaylistID, plan.Operation, string(metadataJSON)); err != nil {
+			return fmt.Errorf("save playlist operation metadata: %w", err)
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit AI playlist resume plan: %w", err)
 	}
@@ -395,6 +423,9 @@ func (s *sqliteAIPlaylistResumeStore) Delete(ctx context.Context, playlistID str
 	if _, err := tx.ExecContext(ctx, `DELETE FROM ai_playlist_pending_replace WHERE playlist_id = ?`, playlistID); err != nil {
 		return fmt.Errorf("delete AI playlist replacement snapshot: %w", err)
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM playlist_management_pending WHERE playlist_id = ?`, playlistID); err != nil {
+		return fmt.Errorf("delete playlist operation metadata: %w", err)
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit AI playlist resume cleanup: %w", err)
 	}
@@ -420,7 +451,7 @@ func validateAIPlaylistResumePlan(plan aiPlaylistResumePlan) error {
 		if !safeNavidromeID(id) {
 			return errors.New("saved playlist contains an invalid song ID")
 		}
-		if _, exists := seen[id]; exists {
+		if _, exists := seen[id]; exists && plan.Operation != playlistReorder && plan.Operation != playlistAppend {
 			return errors.New("saved playlist contains duplicate song IDs")
 		}
 		seen[id] = struct{}{}
@@ -433,6 +464,43 @@ func validateAIPlaylistResumePlan(plan aiPlaylistResumePlan) error {
 			if !safeNavidromeID(id) {
 				return errors.New("replacement snapshot contains an invalid song ID")
 			}
+		}
+	}
+	if plan.Operation != "" {
+		if !plan.Replace || plan.Metadata == nil || plan.Metadata.ID != plan.PlaylistID || !manageablePlaylistName(plan.Metadata.Name) || plan.Metadata.Comment != plan.Description {
+			return errors.New("saved playlist operation metadata is invalid")
+		}
+		switch plan.Operation {
+		case playlistAppend:
+			if len(plan.SongIDs) <= len(plan.OriginalSongIDs) || !playlistTrackIDsPrefix(plan.OriginalSongIDs, plan.SongIDs) {
+				return errors.New("append plan must preserve the original order")
+			}
+			added := map[string]bool{}
+			for _, id := range plan.OriginalSongIDs {
+				added[id] = true
+			}
+			for _, id := range plan.SongIDs[len(plan.OriginalSongIDs):] {
+				if added[id] {
+					return errors.New("append plan contains an existing or duplicate song")
+				}
+				added[id] = true
+			}
+		case playlistReorder:
+			counts := map[string]int{}
+			for _, id := range plan.OriginalSongIDs {
+				counts[id]++
+			}
+			for _, id := range plan.SongIDs {
+				counts[id]--
+			}
+			for _, n := range counts {
+				if n != 0 {
+					return errors.New("reorder plan must preserve every occurrence")
+				}
+			}
+		case playlistReplace:
+		default:
+			return errors.New("saved playlist operation is invalid")
 		}
 	}
 	return nil

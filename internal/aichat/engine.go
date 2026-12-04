@@ -336,7 +336,7 @@ func (e *Engine) systemPrompt(profile *Profile) string {
 	b.WriteString("\n- 歌曲、链接和能不能下载只来自本轮 search_music。工具报错、没找到或还没搜时，说「暂时查不到」，不要凭记忆列歌名或链接。")
 	b.WriteString("\n- 曲库规模只用 library_stats 或 library_profile 的 tracks。下载登记不是曲库。")
 	b.WriteString("\n- 曲库构成用 library_profile；查询某首是否在库用 library_lookup；只问曲库总量用 library_stats。")
-	b.WriteString("\n- 按主题、心情、场景、曲风或纯音乐从曲库组歌单时，直接调用 draft_ai_playlist。不要用曲库搜索或统计判断主题有没有歌。除非用户明确说「像这首歌」，不要再索要参考曲或歌手。")
+	b.WriteString("\n- 按主题、心情、场景、曲风或纯音乐从曲库组歌单时，直接调用 manage_playlist。仅找歌用 suggest，新建用 create，补歌用 append，检查用 check，排序用 reorder；只有明确要求整张重做才用 replace。更新、整理等意图不清时先询问。所有歌单都可管理，不要求 [AI] 前缀，也不要求同步歌单说明。数量不足就少选。不要用曲库搜索或统计判断主题有没有歌。除非用户明确说「像这首歌」，不要再索要参考曲或歌手。")
 	b.WriteString("\n- 收藏同步、遗珠和歌单说明先用 favorite_status、rediscover_preview、playlist_catalog。这些工具只读，不能说已经同步、已经入库或已经改了说明。")
 	b.WriteString("\n- 分享链接会直接下载，不会进入这段对话。不要要求用户先退出 AI 模式。")
 	b.WriteString("\n\n## 边界")
@@ -514,10 +514,12 @@ func progressLabel(tool string) string {
 		return "正在查看下载任务…"
 	case "load_skill":
 		return "正在整理回答规则…"
+	case "manage_playlist":
+		return "正在准备歌单操作预览…"
 	case "draft_ai_playlist":
 		return "正在准备 AI 歌单预览…"
 	case "review_playlist":
-		return "正在打开普通歌单检查…"
+		return "正在检查歌单…"
 	case "prepare_accompaniment":
 		return "正在曲库里找可提取的版本…"
 	case "recommend_library_song":

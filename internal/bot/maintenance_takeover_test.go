@@ -159,7 +159,7 @@ func TestAIPlaylistReSendTakesOverTheCard(t *testing.T) {
 	if err := app.takeoverAIPlaylistCard(maintContext(api, 7), app.aiPlaylistSessions["ai-1"]); err != nil {
 		t.Fatal(err)
 	}
-	maintWait(t, calls, "sendMessage", func(c maintCall) bool { return strings.Contains(c.text, "AI") })
+	maintWait(t, calls, "sendMessage", func(c maintCall) bool { return strings.Contains(c.text, "歌单管理") })
 	maintWait(t, calls, "editMessageText", func(c maintCall) bool {
 		return c.messageID == "42" && strings.Contains(c.text, "已移到聊天底部")
 	})

@@ -23,6 +23,7 @@ const (
 )
 
 type playlistReviewSession struct {
+	live       bool
 	stage      playlistReviewStage
 	playlists  []playlistcatalog.Playlist
 	target     playlistcatalog.Playlist
@@ -253,7 +254,18 @@ func (app *BotApp) loadPlaylistReviewList(ctx context.Context, review *playlistR
 	}
 }
 
-func (app *BotApp) currentPlaylistReviewTarget(ctx context.Context, id string) (playlistcatalog.Playlist, bool, error) {
+func (app *BotApp) currentPlaylistReviewTarget(ctx context.Context, id string, live ...bool) (playlistcatalog.Playlist, bool, error) {
+	if len(live) > 0 && live[0] {
+		service, err := newPlaylistOrganizerService(app.cfg.PlaylistOrganizer)
+		if err != nil {
+			return playlistcatalog.Playlist{}, false, err
+		}
+		meta, err := service.getNavidromePlaylistByID(ctx, id)
+		if err != nil {
+			return playlistcatalog.Playlist{}, false, err
+		}
+		return playlistcatalog.Playlist{ID: meta.ID, Name: meta.Name, Desc: meta.Comment}, manageablePlaylistName(meta.Name), nil
+	}
 	rows, err := app.playlistCatalog.Active(ctx)
 	if err != nil {
 		return playlistcatalog.Playlist{}, false, err
@@ -267,7 +279,7 @@ func (app *BotApp) currentPlaylistReviewTarget(ctx context.Context, id string) (
 }
 
 func (app *BotApp) loadPlaylistReviewTarget(ctx context.Context, review *playlistReviewSession) {
-	target, exists, err := app.currentPlaylistReviewTarget(ctx, review.target.ID)
+	target, exists, err := app.currentPlaylistReviewTarget(ctx, review.target.ID, review.live)
 	if err != nil || !exists {
 		review.stage = playlistReviewDone
 		review.notice = "歌单已不可用，请同步歌单后重试。"
@@ -287,7 +299,9 @@ func (app *BotApp) loadPlaylistReviewTarget(ctx context.Context, review *playlis
 		review.notice = "读取歌单失败，请确认 Navidrome 中的歌单后重试。"
 		return
 	}
-	if theme := strings.TrimSpace(target.Desc); theme != "" {
+	if review.live && review.theme != "" {
+		// An explicit user request takes precedence over the stored comment.
+	} else if theme := strings.TrimSpace(target.Desc); theme != "" {
 		review.theme = theme
 	} else if review.theme == "" {
 		review.theme, err = service.inferPlaylistReviewTheme(ctx, target.Name, review.snapshot)
@@ -305,6 +319,13 @@ func (app *BotApp) generatePlaylistReview(ctx context.Context, review *playlistR
 		return
 	}
 	defer service.close()
+	if review.live {
+		review.report = service.checkPlaylistReview(ctx, review.theme, review.snapshot)
+		review.stage = playlistReviewResults
+		review.addTab = false
+		review.notice = ""
+		return
+	}
 	type recommendations struct {
 		songs []playlistReviewSuggestion
 		err   error
@@ -328,7 +349,7 @@ func (app *BotApp) commitPlaylistReview(ctx context.Context, review *playlistRev
 	if !ok {
 		return
 	}
-	target, exists, err := app.currentPlaylistReviewTarget(ctx, review.target.ID)
+	target, exists, err := app.currentPlaylistReviewTarget(ctx, review.target.ID, review.live)
 	if err != nil {
 		review.notice = "读取歌单描述失败，请稍后重试。"
 		return

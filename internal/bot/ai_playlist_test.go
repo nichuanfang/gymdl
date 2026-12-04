@@ -644,7 +644,7 @@ func TestAIPlaylistResumeAfterVerificationFailureDoesNotDuplicateTracks(t *testi
 	}
 }
 
-func TestAIPlaylistFallsBackToRuleOrderWhenPlannerFails(t *testing.T) {
+func TestAIPlaylistPlannerFailureDoesNotFillCandidates(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "planner unavailable", http.StatusServiceUnavailable)
 	}))
@@ -673,18 +673,8 @@ func TestAIPlaylistFallsBackToRuleOrderWhenPlannerFails(t *testing.T) {
 		{ID: "song3", Genre: "jazz", Language: "instrumental", VectorScore: 0.97},
 		{ID: "song4", Genre: "rock", Language: "English", VectorScore: 0.96},
 	}, aiPlaylistCandidate{}, true)
-	if err != nil || !usedFallback || len(plan.Playlist) != 3 {
-		t.Fatalf("planner failure should yield a rule-based playlist: plan=%#v fallback=%v err=%v", plan, usedFallback, err)
-	}
-	seen := make(map[string]struct{}, len(plan.Playlist))
-	for _, song := range plan.Playlist {
-		if song.ID == "song4" {
-			t.Fatal("fallback should use only the top 3 candidates")
-		}
-		if _, exists := seen[song.ID]; exists {
-			t.Fatalf("fallback duplicated song %q", song.ID)
-		}
-		seen[song.ID] = struct{}{}
+	if err == nil || usedFallback || len(plan.Playlist) != 0 {
+		t.Fatalf("planner failure must return an error without a filled playlist: plan=%#v fallback=%v err=%v", plan, usedFallback, err)
 	}
 }
 
@@ -700,8 +690,8 @@ func TestPreparePlaylistCandidatesKeepsInstrumentalWhenEnough(t *testing.T) {
 		t.Fatalf("enough instrumental tracks should replace the vocal pool: %#v", kept)
 	}
 	mixed := preparePlaylistCandidates(candidates, aiPlaylistSemanticQuery{PreferInstrumental: true}, 3)
-	if len(mixed) != 4 || mixed[0].ID != "pure-1" || mixed[1].ID != "pure-2" || mixed[2].ID != "vocal-high" {
-		t.Fatalf("short instrumental pool should lead, then fill with vocals: %#v", mixed)
+	if len(mixed) != 2 || mixed[0].ID != "pure-1" || mixed[1].ID != "pure-2" {
+		t.Fatalf("short instrumental pool must not include vocals: %#v", mixed)
 	}
 	unchanged := preparePlaylistCandidates(candidates, aiPlaylistSemanticQuery{}, 2)
 	if len(unchanged) != len(candidates) || unchanged[0].ID != "vocal-high" {
@@ -764,7 +754,7 @@ func TestPlaylistQueryUsesTheIndexedSentence(t *testing.T) {
 	}
 }
 
-func TestRetrieveFiltersInstrumentalThenBackfillsAboveTheScoreFloor(t *testing.T) {
+func TestRetrieveKeepsInstrumentalFilterWhenResultsAreFew(t *testing.T) {
 	var pineconeBodies []map[string]any
 	var embedded string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -832,24 +822,22 @@ func TestRetrieveFiltersInstrumentalThenBackfillsAboveTheScoreFloor(t *testing.T
 	if !semantic.PreferInstrumental || semantic.Language != "纯音乐" || !strings.Contains(embedded, "语言:纯音乐") || !strings.Contains(embedded, "介绍:适合深夜独处") {
 		t.Fatalf("query was not an instrumental library sentence: language=%q embedded=%q", semantic.Language, embedded)
 	}
-	if len(pineconeBodies) != 2 {
-		t.Fatalf("expected a filtered query plus one backfill, got %d", len(pineconeBodies))
+	if len(pineconeBodies) != 1 {
+		t.Fatalf("expected one filtered query without backfill, got %d", len(pineconeBodies))
 	}
 	if _, ok := pineconeBodies[0]["filter"]; !ok {
 		t.Fatalf("first recall was not filtered: %#v", pineconeBodies[0]["filter"])
 	}
-	if _, ok := pineconeBodies[1]["filter"]; ok {
-		t.Fatal("backfill should search the whole library")
-	}
+
 	ids := make([]string, 0, len(candidates))
 	for _, candidate := range candidates {
 		ids = append(ids, candidate.ID)
 	}
-	if !reflect.DeepEqual(ids, []string{"vocal-song", "pure-song"}) {
+	if !reflect.DeepEqual(ids, []string{"pure-song"}) {
 		t.Fatalf("weak match stayed or backfill was dropped: %#v", ids)
 	}
 	prepared := preparePlaylistCandidates(candidates, semantic, service.config.PlaylistSize)
-	if len(prepared) != 2 || prepared[0].ID != "pure-song" || prepared[1].ID != "vocal-song" {
+	if len(prepared) != 1 || prepared[0].ID != "pure-song" {
 		t.Fatalf("instrumental tracks should lead the short pool: %#v", prepared)
 	}
 }
@@ -918,7 +906,7 @@ func TestValidatePineconeHost(t *testing.T) {
 	}
 }
 
-func TestGuardPlaylistPlanKeepsOrderAndBackfills(t *testing.T) {
+func TestGuardPlaylistPlanKeepsOrderWithoutBackfilling(t *testing.T) {
 	candidates := []aiPlaylistCandidate{
 		{ID: "seed", Title: "晴天", Artist: "周杰伦"},
 		{ID: "third", Title: "三", Artist: "C"},
@@ -935,7 +923,7 @@ func TestGuardPlaylistPlanKeepsOrderAndBackfills(t *testing.T) {
 		},
 	}, candidates, 3, aiPlaylistCandidate{ID: "seed", Title: "晴天", Artist: "周杰伦"}, nil)
 	got := playlistPlanIDs(plan)
-	if !reflect.DeepEqual(got, []string{"third", "next", "later"}) || plan.Intro != "简介" || plan.Playlist[0].Reason != "先放这首" {
+	if !reflect.DeepEqual(got, []string{"third"}) || plan.Intro != "简介" || plan.Playlist[0].Reason != "先放这首" {
 		t.Fatalf("guard changed the arranged prefix: %#v", plan)
 	}
 	run := guardPlaylistPlan(aiPlaylistPlan{Playlist: []aiPlaylistPlanItem{
@@ -983,7 +971,7 @@ func TestCriticDropsAnOffThemeSongWithoutReordering(t *testing.T) {
 	if err != nil || usedFallback {
 		t.Fatalf("fallback=%v err=%v", usedFallback, err)
 	}
-	if !reflect.DeepEqual(playlistPlanIDs(plan), []string{"keep", "tail", "fill"}) {
+	if !reflect.DeepEqual(playlistPlanIDs(plan), []string{"keep", "tail"}) {
 		t.Fatalf("review reordered or put the rejected song back: %#v", playlistPlanIDs(plan))
 	}
 	if !strings.Contains(plan.Intro, "保持原来的简介") || plan.Playlist[0].Reason == "" {

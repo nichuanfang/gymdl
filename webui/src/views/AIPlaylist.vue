@@ -19,10 +19,10 @@
         v-if="mode === 'existing'"
         v-model:value="playlistId"
         :options="playlistOptions"
-        placeholder="选择一张 [AI] 歌单"
+        placeholder="选择一张歌单"
         class="field"
       />
-      <n-input v-else v-model:value="newName" placeholder="新歌单名称，会自动加上 [AI]" class="field" />
+      <n-input v-else v-model:value="newName" placeholder="新歌单名称" class="field" />
       <p class="field-label">氛围</p>
       <div class="preset-row">
         <button
@@ -60,8 +60,8 @@
       </header>
       <p v-if="previewPage.intro" class="intro">{{ previewPage.intro }}</p>
       <ol class="preview-list">
-        <li v-for="(song, index) in previewPage.preview" :key="`${song.title}-${index}`">
-          <span class="song-index">{{ index + 1 }}</span>
+        <li v-for="(song, index) in visiblePreviewSongs" :key="`${song.title}-${index}`">
+          <span class="song-index">{{ (previewIndex - 1) * 10 + index + 1 }}</span>
           <div>
             <strong>{{ song.title || '未命名' }}</strong>
             <span>{{ song.artist || '未知歌手' }}</span>
@@ -69,6 +69,11 @@
           </div>
         </li>
       </ol>
+      <div class="form-actions" v-if="previewPages > 1">
+        <n-button size="small" :disabled="previewIndex <= 1" @click="previewIndex--">上一页</n-button>
+        <span class="studio-help">第 {{ previewIndex }} / {{ previewPages }} 页 · 共 {{ previewPage.total }} 首</span>
+        <n-button size="small" :disabled="previewIndex >= previewPages" @click="previewIndex++">下一页</n-button>
+      </div>
       <p class="studio-help">{{ previewScope }}</p>
       <div class="form-actions">
         <n-button type="primary" :loading="confirming" :disabled="previewing" @click="confirm">{{ confirmLabel }}</n-button>
@@ -94,6 +99,9 @@ const error = ref('')
 const warning = ref('')
 const presets = ref<AIPreset[]>([])
 const playlists = ref<AIPlaylistItem[]>([])
+const previewIndex = ref(1)
+const previewPages = computed(() => Math.max(1, Math.ceil((previewPage.value?.preview.length ?? 0) / 10)))
+const visiblePreviewSongs = computed(() => previewPage.value?.preview.slice((previewIndex.value - 1) * 10, previewIndex.value * 10) ?? [])
 const mode = ref<'existing' | 'new'>('existing')
 const playlistId = ref<string | null>(null)
 const newName = ref('')
@@ -124,7 +132,7 @@ const previewBadge = computed(() => {
 const previewScope = computed(() => {
   const page = previewPage.value
   if (!page) return ''
-  const shown = page.preview.length
+  const shown = visiblePreviewSongs.value.length
   const total = page.total
   const existing = page.existing || 0
   if (page.creating && total > shown) return `确认后才会创建这张歌单，并写入全部 ${total} 首。上面先展示 ${shown} 首。`
@@ -178,6 +186,7 @@ async function preview() {
   try {
     const response = await previewAIPlaylist(body)
     if (response.code !== 200 || !response.data?.token) throw new Error(response.message || '预览失败')
+    previewIndex.value = 1
     previewPage.value = { ...response.data, preview: response.data.preview || [], existing: response.data.existing || 0 }
   } catch (err) {
     message.error(err instanceof Error ? err.message : '预览失败')

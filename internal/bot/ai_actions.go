@@ -5,11 +5,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/nichuanfang/gymdl/internal/aichat"
 	"github.com/nichuanfang/gymdl/internal/discovery"
 	"github.com/nichuanfang/gymdl/internal/gin/controller/web"
-	"github.com/nichuanfang/gymdl/internal/playlistcatalog"
 	tb "gopkg.in/telebot.v4"
 )
 
@@ -29,6 +27,7 @@ func aiTelegramFrom(ctx context.Context) (tb.Context, bool) {
 
 func (app *BotApp) aiActionTools() []aichat.Tool {
 	return []aichat.Tool{
+		app.playlistManagementTool(),
 		{
 			Name:        "draft_ai_playlist",
 			Description: "按主题从已预热曲库里语义检索并打开 AI 歌单预览。心情、场景、曲风或纯音乐就够了，不要先搜索关键词，也不要看下载登记。create=true 时准备新建。确认前不会创建歌单，也不会写入曲目。",
@@ -36,7 +35,7 @@ func (app *BotApp) aiActionTools() []aichat.Tool {
 				"type":     "object",
 				"required": []string{"request"},
 				"properties": map[string]any{
-					"name":    map[string]any{"type": "string", "description": "歌单名称。更新时要能对应已有 [AI] 歌单；新建时不要自己加 [AI]"},
+					"name":    map[string]any{"type": "string", "description": "歌单名称。更新时对应任意可写歌单；新建时不添加前缀"},
 					"request": map[string]any{"type": "string", "description": "用户的主题原话，例如「酷酷的拽拽的 chill 纯音乐」。不要改成单个关键词。或写成「像这首歌 歌名 - 歌手」"},
 					"create":  map[string]any{"type": "boolean", "description": "true 表示新建，false 表示更新已有歌单"},
 				},
@@ -45,12 +44,12 @@ func (app *BotApp) aiActionTools() []aichat.Tool {
 		},
 		{
 			Name:        "review_playlist",
-			Description: "打开一张普通歌单检查卡。只按名称定位已同步、且不是 [AI] 歌单的歌单。不会移出或加入任何曲目，用户在卡片上逐首确认。",
+			Description: "检查任意歌单。实时读取曲目并展示建议，用户逐首确认后才移出。优先使用 manage_playlist。",
 			Parameters: map[string]any{
 				"type":     "object",
 				"required": []string{"name"},
 				"properties": map[string]any{
-					"name": map[string]any{"type": "string", "description": "普通歌单名称"},
+					"name": map[string]any{"type": "string", "description": "歌单完整名称"},
 				},
 			},
 			Run: app.reviewPlaylistTool,
@@ -92,156 +91,24 @@ func aiPrivateChat(ctx context.Context) (tb.Context, map[string]any) {
 }
 
 func (app *BotApp) draftAIPlaylistTool(ctx context.Context, args map[string]any) (string, error) {
-	c, rejected := aiPrivateChat(ctx)
-	if rejected != nil {
-		return toolJSON(rejected), nil
+	operation := playlistReplace
+	if boolArg(args["create"]) {
+		operation = playlistCreate
 	}
-	request := stringArg(args, "request")
-	if request == "" {
-		return toolJSON(map[string]any{"opened": false, "wrote": false, "error": "需要主题或「像这首歌 歌名 - 歌手」"}), nil
-	}
-	if len([]rune(request)) > aiPlaylistRequestMaxRunes {
-		return toolJSON(map[string]any{"opened": false, "wrote": false, "error": "生成要求最多 500 个字符"}), nil
-	}
-	create := boolArg(args["create"])
-	name := stringArg(args, "name")
-	if app.hasAIPlaylistSessionForChat(c.Chat().ID) {
-		return toolJSON(map[string]any{"opened": false, "wrote": false, "error": "已有歌单卡片，请先在那张卡片上确认或取消"}), nil
-	}
-	service, err := app.openAIPlaylistService()
-	if err != nil {
-		return toolJSON(map[string]any{"opened": false, "wrote": false, "error": "AI 歌单服务尚未配置"}), nil
-	}
-	defer service.close()
-	loadCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	playlists, err := service.organizer.aiPlaylists(loadCtx)
-	cancel()
-	if err != nil {
-		return toolJSON(map[string]any{"opened": false, "wrote": false, "error": "读取 AI 歌单失败"}), nil
-	}
-	session := pendingAIPlaylistSession{
-		token:       strings.ReplaceAll(uuid.NewString(), "-", ""),
-		userID:      c.Sender().ID,
-		chatID:      c.Chat().ID,
-		request:     request,
-		processing:  true,
-		resumePlans: map[string]aiPlaylistResumePlan{},
-		expiresAt:   time.Now().Add(aiPlaylistSessionTTL),
-	}
-	if create {
-		full, err := normalizeAIPlaylistName(name)
-		if err != nil {
-			return toolJSON(map[string]any{"opened": false, "wrote": false, "error": err.Error()}), nil
-		}
-		session.creating = true
-		session.newPlaylistName = full
-	} else {
-		index, ok := matchVisibleName(name, playlistNames(playlists))
-		if !ok {
-			return toolJSON(map[string]any{"opened": false, "wrote": false, "error": "没有唯一匹配的 AI 歌单", "candidates": visiblePlaylistNames(playlists)}), nil
-		}
-		session.target = playlists[index]
-	}
-	if hold, blocked := app.beginMaintenanceCommand(c, "i"); blocked {
-		return toolJSON(map[string]any{"opened": false, "wrote": false, "error": hold.busyText}), nil
-	}
-	message, err := c.Bot().Send(c.Chat(), "🤖 正在检索曲库并编排候选…")
-	if err != nil {
-		return toolJSON(map[string]any{"opened": false, "wrote": false, "error": "暂时无法打开发歌单卡片"}), nil
-	}
-	session.message = message
-	if !app.registerAIPlaylistSession(session) {
-		_, _ = c.Bot().Edit(message, "已有歌单卡片，请先确认或取消。", &tb.ReplyMarkup{})
-		return toolJSON(map[string]any{"opened": false, "wrote": false, "error": "已有歌单卡片，请先确认或取消"}), nil
-	}
-	if !app.beginAIPlaylistRun(session.chatID) {
-		_, _ = app.takeAIPlaylistSession(session.token)
-		_, _ = c.Bot().Edit(message, "另一项歌单维护正在运行，请稍后再试。", &tb.ReplyMarkup{})
-		return toolJSON(map[string]any{"opened": false, "wrote": false, "error": "另一项歌单维护正在运行"}), nil
-	}
-	go app.generateAIPlaylistPreview(session.token)
-	target := session.newPlaylistName
-	if !create {
-		target = session.target.Name
-	}
-	return toolJSON(map[string]any{"opened": true, "wrote": false, "create": create, "name": target, "confirm": "用户必须在卡片上确认后才会写入"}), nil
+	return app.managePlaylistTool(ctx, map[string]any{"operation": string(operation), "name": stringArg(args, "name"), "request": stringArg(args, "request")})
 }
 
 func (app *BotApp) reviewPlaylistTool(ctx context.Context, args map[string]any) (string, error) {
-	c, rejected := aiPrivateChat(ctx)
-	if rejected != nil {
-		return toolJSON(rejected), nil
-	}
-	name := stringArg(args, "name")
-	if name == "" {
-		return toolJSON(map[string]any{"opened": false, "changed": false, "error": "需要普通歌单名称"}), nil
-	}
-	if app.hasAIPlaylistSessionForChat(c.Chat().ID) {
-		return toolJSON(map[string]any{"opened": false, "changed": false, "error": "已有歌单卡片，请先确认或取消"}), nil
-	}
-	if app.playlistCatalog == nil {
-		return toolJSON(map[string]any{"opened": false, "changed": false, "error": "歌单库暂不可用"}), nil
-	}
-	loadCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	synced, err := app.playlistCatalog.Synced(loadCtx)
-	var rows []playlistcatalog.Playlist
-	if err == nil && synced {
-		rows, err = app.playlistCatalog.Active(loadCtx)
-	}
-	cancel()
-	if err != nil {
-		return toolJSON(map[string]any{"opened": false, "changed": false, "error": "读取普通歌单失败"}), nil
-	}
-	if !synced {
-		return toolJSON(map[string]any{"opened": false, "changed": false, "error": "请先用 /playlist_desc 同步歌单"}), nil
-	}
-	names := make([]string, len(rows))
-	for i, row := range rows {
-		names[i] = row.Name
-	}
-	index, ok := matchVisibleName(name, names)
-	if !ok {
-		shown := names
-		if len(shown) > 8 {
-			shown = shown[:8]
-		}
-		return toolJSON(map[string]any{"opened": false, "changed": false, "error": "没有唯一匹配的普通歌单", "candidates": shown}), nil
-	}
-	if hold, blocked := app.beginMaintenanceCommand(c, "i"); blocked {
-		return toolJSON(map[string]any{"opened": false, "changed": false, "error": hold.busyText}), nil
-	}
-	message, err := c.Bot().Send(c.Chat(), "正在读取歌单主题和曲目…")
-	if err != nil {
-		return toolJSON(map[string]any{"opened": false, "changed": false, "error": "暂时无法打开检查卡片"}), nil
-	}
-	review := &playlistReviewSession{stage: playlistReviewTheme, target: rows[index]}
-	session := pendingAIPlaylistSession{
-		token:       strings.ReplaceAll(uuid.NewString(), "-", ""),
-		userID:      c.Sender().ID,
-		chatID:      c.Chat().ID,
-		message:     message,
-		review:      review,
-		processing:  true,
-		resumePlans: map[string]aiPlaylistResumePlan{},
-		expiresAt:   time.Now().Add(aiPlaylistSessionTTL),
-	}
-	if !app.registerAIPlaylistSession(session) {
-		_, _ = c.Bot().Edit(message, "已有歌单卡片，请先确认或取消。", &tb.ReplyMarkup{})
-		return toolJSON(map[string]any{"opened": false, "changed": false, "error": "已有歌单卡片，请先确认或取消"}), nil
-	}
-	if !app.beginAIPlaylistRun(session.chatID) {
-		_, _ = app.takeAIPlaylistSession(session.token)
-		_, _ = c.Bot().Edit(message, "另一项歌单维护正在运行，请稍后再试。", &tb.ReplyMarkup{})
-		return toolJSON(map[string]any{"opened": false, "changed": false, "error": "另一项歌单维护正在运行"}), nil
-	}
-	go app.finishNamedPlaylistReview(session, review)
-	return toolJSON(map[string]any{"opened": true, "changed": false, "name": rows[index].Name, "confirm": "卡片上逐首确认后才会改歌单"}), nil
+	return app.managePlaylistTool(ctx, map[string]any{"operation": string(playlistCheck), "name": stringArg(args, "name"), "request": stringArg(args, "request")})
 }
 
 func (app *BotApp) finishNamedPlaylistReview(session pendingAIPlaylistSession, review *playlistReviewSession) {
 	defer app.finishAIPlaylistRun(session.chatID)
 	ctx, cancel := context.WithTimeout(context.Background(), aiPlaylistRunTimeout)
 	app.loadPlaylistReviewTarget(ctx, review)
+	if review.live && review.stage == playlistReviewTheme && review.theme != "" && !review.editing {
+		app.generatePlaylistReview(ctx, review)
+	}
 	cancel()
 	updated, ok := app.updatePlaylistReview(session, review, false)
 	if ok && !app.editAIPlaylistSessionCard(updated) {
@@ -396,6 +263,20 @@ func visiblePlaylistNames(playlists []aiPlaylist) []string {
 }
 
 func matchVisibleName(query string, names []string) (int, bool) {
+	fullQuery := strings.ToLower(strings.TrimSpace(query))
+	exactFull := -1
+	for i, name := range names {
+		if strings.ToLower(strings.TrimSpace(name)) == fullQuery {
+			if exactFull >= 0 {
+				return -1, false
+			}
+			exactFull = i
+		}
+	}
+	if exactFull >= 0 {
+		return exactFull, true
+	}
+
 	query = strings.ToLower(strings.TrimSpace(aiPlaylistVisibleName(query)))
 	if query == "" {
 		return -1, false

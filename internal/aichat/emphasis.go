@@ -28,7 +28,7 @@ var codeTokens = []string{
 	"search_music", "library_stats", "library_search", "library_lookup", "list_active_downloads", "load_skill",
 	"library_profile",
 	"favorite_status", "rediscover_preview", "playlist_catalog",
-	"draft_ai_playlist", "review_playlist", "prepare_accompaniment", "recommend_library_song",
+	"manage_playlist", "draft_ai_playlist", "review_playlist", "prepare_accompaniment", "recommend_library_song",
 }
 
 func init() {

@@ -218,7 +218,7 @@ func (app *BotApp) aiTools() []aichat.Tool {
 		},
 		{
 			Name:        "library_search",
-			Description: "在已预热曲库里按艺人或歌名片段列出文件。不能按情绪、场景、曲风或纯音乐筛选。组主题歌单不要调用它，直接用 draft_ai_playlist。",
+			Description: "在已预热曲库里按艺人或歌名片段列出文件。不能按情绪、场景、曲风或纯音乐筛选。组主题歌单不要调用它，直接用 manage_playlist。",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{

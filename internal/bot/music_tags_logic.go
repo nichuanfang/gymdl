@@ -47,10 +47,15 @@ func musicTagFileKey(key string) (string, bool) {
 }
 
 func filterMusicTagFiles(files []web.FileEntry, query string) (matched []web.FileEntry, more bool) {
+	return filterMusicTagFilesPage(files, query, 0)
+}
+
+func filterMusicTagFilesPage(files []web.FileEntry, query string, offset int) (matched []web.FileEntry, more bool) {
 	words := strings.Fields(strings.ToLower(strings.TrimSpace(query)))
-	if len(words) == 0 {
+	if len(words) == 0 || offset < 0 {
 		return nil, false
 	}
+	skipped := 0
 	for _, file := range files {
 		haystack := strings.ToLower(file.Name + " " + file.Artist + " " + file.Album)
 		skip := false
@@ -61,6 +66,10 @@ func filterMusicTagFiles(files []web.FileEntry, query string) (matched []web.Fil
 			}
 		}
 		if skip {
+			continue
+		}
+		if skipped < offset {
+			skipped++
 			continue
 		}
 		if len(matched) == musicTagResultLimit {

@@ -40,6 +40,7 @@ type musicTagSession struct {
 	query      string
 	matches    []web.FileEntry
 	more       bool
+	offset     int
 	selected   int
 	file       web.FileEntry
 	snap       music.TagSnapshot
@@ -166,6 +167,27 @@ func (app *BotApp) HandleMusicTagCallback(c tb.Context) error {
 		app.musicTagMu.Unlock()
 		app.refreshMusicTagCard(session)
 		return c.Respond()
+	case "page":
+		if len(args) != 3 {
+			app.musicTagMu.Unlock()
+			return c.Respond(&tb.CallbackResponse{Text: "搜索页码无效", ShowAlert: true})
+		}
+		offset, err := strconv.Atoi(args[1])
+		if err != nil || offset < 0 {
+			app.musicTagMu.Unlock()
+			return c.Respond(&tb.CallbackResponse{Text: "搜索页码无效", ShowAlert: true})
+		}
+		session.offset = offset
+		session.matches = nil
+		session.more = false
+		session.notice = "正在读取下一页…"
+		session.busy = true
+		session.expires = time.Now().Add(musicTagTTL)
+		app.musicTagSessions[c.Chat().ID] = session
+		app.musicTagMu.Unlock()
+		_ = c.Respond()
+		go app.searchMusicTags(c.Chat().ID, token)
+		return nil
 	case "pick":
 		if len(args) != 3 {
 			app.musicTagMu.Unlock()
@@ -274,6 +296,7 @@ func (app *BotApp) searchMusicTags(chat int64, token string) {
 	session, ok := app.musicTagSessions[chat]
 	cfg := session.cfg
 	query := session.query
+	offset := session.offset
 	app.musicTagMu.Unlock()
 	if !ok || session.token != token {
 		return
@@ -291,7 +314,7 @@ func (app *BotApp) searchMusicTags(chat int64, token string) {
 	if err != nil {
 		session.notice = "读取曲库失败，请稍后再试。"
 	} else {
-		session.matches, session.more = filterMusicTagFiles(files, query)
+		session.matches, session.more = filterMusicTagFilesPage(files, query, offset)
 		if len(session.matches) == 0 {
 			session.notice = "没有找到符合的歌曲。请结束后换一个歌名、艺人或专辑。"
 		}
@@ -614,7 +637,7 @@ func formatMusicTagCard(session musicTagSession) (string, *tb.ReplyMarkup) {
 			b.WriteString("筛选：" + utils.EscapeHTML(session.query) + "\n")
 		}
 		if session.more {
-			b.WriteString("只列出前 8 首，请缩小关键词。\n")
+			b.WriteString("还有更多结果，可继续翻页。\n")
 		}
 		if len(session.matches) == 0 && !session.busy {
 			b.WriteString("结束后可重新发送 /music_tags。")
@@ -623,6 +646,16 @@ func formatMusicTagCard(session musicTagSession) (string, *tb.ReplyMarkup) {
 		for i, file := range session.matches {
 			label := musicTagChoiceLabel(i+1, file)
 			rows = append(rows, markup.Row(button(label, "pick", strconv.Itoa(i))))
+		}
+		if session.offset > 0 || session.more {
+			navigation := tb.Row{}
+			if session.offset > 0 {
+				navigation = append(navigation, button("◀ 上一页", "page", strconv.Itoa(max(0, session.offset-musicTagResultLimit))))
+			}
+			if session.more {
+				navigation = append(navigation, button("下一页 ▶", "page", strconv.Itoa(session.offset+musicTagResultLimit)))
+			}
+			rows = append(rows, navigation)
 		}
 		rows = append(rows, markup.Row(button("结束", "end")))
 		markup.Inline(rows...)

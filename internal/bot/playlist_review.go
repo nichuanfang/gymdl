@@ -25,10 +25,12 @@ type playlistReviewTrack struct {
 	ID      string `json:"id"`
 	Title   string `json:"title"`
 	Artist  string `json:"artist"`
+	Year    int    `json:"year"`
 	missing bool
 }
 
 type playlistReviewSnapshot struct {
+	metadata   *navidromeAPIPlaylist
 	Tracks     []playlistReviewTrack
 	managed    bool
 	incomplete bool
@@ -105,7 +107,7 @@ func (s *playlistOrganizerService) readPlaylistReviewSnapshot(ctx context.Contex
 	if err != nil {
 		return playlistReviewSnapshot{}, err
 	}
-	if meta.Name != target.Name || !playlistcatalog.TidyName(meta.Name) {
+	if meta.Name != target.Name || !manageablePlaylistName(meta.Name) {
 		return playlistReviewSnapshot{}, errors.New("歌单名称已变化，请同步歌单后重试")
 	}
 	token, err := s.navidromeLogin(ctx)
@@ -116,7 +118,7 @@ func (s *playlistOrganizerService) readPlaylistReviewSnapshot(ctx context.Contex
 	if err != nil {
 		return playlistReviewSnapshot{}, err
 	}
-	snapshot := playlistReviewSnapshot{managed: meta.Sync || (len(meta.Rules) > 0 && string(meta.Rules) != "null")}
+	snapshot := playlistReviewSnapshot{metadata: &meta, managed: meta.Sync || (len(meta.Rules) > 0 && string(meta.Rules) != "null")}
 	const pageSize = 100
 	lastPosition := 0
 	for offset := 0; ; offset += pageSize {
@@ -136,6 +138,7 @@ func (s *playlistOrganizerService) readPlaylistReviewSnapshot(ctx context.Contex
 			Playlist string `json:"playlistId"`
 			Title    string `json:"title"`
 			Artist   string `json:"artist"`
+			Year     int    `json:"year"`
 			Missing  bool   `json:"missing"`
 		}
 		if err := json.Unmarshal(body, &page); err != nil || len(page) > pageSize {
@@ -148,7 +151,7 @@ func (s *playlistOrganizerService) readPlaylistReviewSnapshot(ctx context.Contex
 			}
 			snapshot.incomplete = snapshot.incomplete || position != lastPosition+1
 			lastPosition = position
-			snapshot.Tracks = append(snapshot.Tracks, playlistReviewTrack{ID: entry.MediaID, Title: entry.Title, Artist: entry.Artist, missing: entry.Missing})
+			snapshot.Tracks = append(snapshot.Tracks, playlistReviewTrack{ID: entry.MediaID, Title: entry.Title, Artist: entry.Artist, Year: entry.Year, missing: entry.Missing})
 		}
 		if len(page) < pageSize {
 			break
@@ -159,7 +162,7 @@ func (s *playlistOrganizerService) readPlaylistReviewSnapshot(ctx context.Contex
 		if err != nil {
 			return playlistReviewSnapshot{}, err
 		}
-		if current.Name != meta.Name || current.Sync != meta.Sync || !slices.Equal(current.Rules, meta.Rules) ||
+		if !playlistMetadataEqual(current, meta) ||
 			current.UpdatedAt != meta.UpdatedAt || current.SongCount != meta.SongCount {
 			return playlistReviewSnapshot{}, errors.New("读取期间歌单发生变化，请重新读取")
 		}
@@ -357,13 +360,14 @@ func (s *aiPlaylistService) recommendPlaylistReview(ctx context.Context, theme s
 }
 
 type playlistReviewChange struct {
+	metadata           *navidromeAPIPlaylist
 	original, expected []string
 	removePositions    []int
 	add                []string
 }
 
 func buildPlaylistReviewChange(snapshot playlistReviewSnapshot, remove, add []playlistReviewSuggestion) playlistReviewChange {
-	change := playlistReviewChange{original: snapshot.trackIDs()}
+	change := playlistReviewChange{original: snapshot.trackIDs(), metadata: snapshot.metadata}
 	removed := make(map[string]bool, len(remove))
 	for _, track := range remove {
 		removed[track.ID] = true
@@ -410,7 +414,7 @@ func (s *playlistOrganizerService) applyPlaylistReview(ctx context.Context, targ
 	if err != nil {
 		return playlistReviewSnapshot{}, playlistReviewRetry, err
 	}
-	if current.readOnly() || !slices.Equal(current.trackIDs(), change.original) {
+	if current.readOnly() || !slices.Equal(current.trackIDs(), change.original) || (change.metadata != nil && (current.metadata == nil || !playlistMetadataEqual(*change.metadata, *current.metadata))) {
 		return playlistReviewSnapshot{}, playlistReviewChanged, errors.New("歌单在预览后发生变化，请重新检查")
 	}
 	values := url.Values{"playlistId": {target.ID}, "songIdToAdd": change.add}

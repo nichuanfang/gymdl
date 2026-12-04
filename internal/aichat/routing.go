@@ -16,7 +16,7 @@ var skillTriggers = map[string][]string{
 	"music-taste-profile":       {"口味", "最近在听", "最近听", "最近喜欢什么", "长期口味", "常听", "听歌习惯", "喜欢的歌手", "我喜欢什么", "我的画像"},
 	"music-download-failure":    {"下载不了", "下载失败", "下载报错", "下不下来", "-462"},
 	"music-download-plan":       {"批量下载", "一次下完", "怎么下最快", "一起下"},
-	"music-playlist-curation":   {"整理歌单", "检查歌单", "普通歌单"},
+	"music-playlist-curation":   {"整理歌单", "检查歌单", "普通歌单", "补歌", "补漏", "排序", "播放顺序", "这张歌单", "保存为歌单", "补几首", "补点歌"},
 	"music-lyrics-search":       {"歌词", "这句词", "唱的什么", "什么歌里"},
 	"music-tag-edit":            {"改标签", "编辑标签", "改元数据", "更新标签", "补全元信息", "补全元数据", "补标签", "音乐标签", "/music_tags"},
 	"music-favorite-status":     {"收藏同步", "入库队列", "同步状态"},
@@ -138,6 +138,13 @@ func clauseSkills(text string) []string {
 	if strings.Contains(text, "收藏") && containsAny(text, "同步", "上一轮", "入库队列") &&
 		!containsString(names, "music-favorite-status") {
 		names = append(names, "music-favorite-status")
+	}
+	if strings.Contains(text, "歌单") && !containsString(names, "music-ai-playlist") && !containsString(names, "music-playlist-curation") {
+		if containsAny(text, "生成", "新建", "建一张", "创建") {
+			names = append(names, "music-ai-playlist")
+		} else if containsAny(text, "补", "检查", "排序", "顺序", "整理", "更新") {
+			names = append(names, "music-playlist-curation")
+		}
 	}
 	drop := map[string]bool{}
 	if containsString(names, "music-ai-playlist") {

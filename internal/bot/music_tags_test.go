@@ -35,6 +35,14 @@ func TestFilterMusicTagFilesDoesNotNeedAudio(t *testing.T) {
 	if len(got) != 8 || !more {
 		t.Fatalf("capped matches = %d more=%v", len(got), more)
 	}
+	second, more := filterMusicTagFilesPage(files, "叶惠美", musicTagResultLimit)
+	if len(second) != 1 || more || second[0] != files[8] {
+		t.Fatalf("second page = %v more=%v", second, more)
+	}
+	last, more := filterMusicTagFilesPage(files, "叶惠美", 2*musicTagResultLimit)
+	if len(last) != 0 || more {
+		t.Fatalf("past-end page = %v more=%v", last, more)
+	}
 }
 
 func TestMusicTagProposalsRequireEvidence(t *testing.T) {

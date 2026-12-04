@@ -178,7 +178,7 @@ ai_playlist:
   embedding_model: "text-embedding-3-small" # 直接填写嵌入服务返回的模型 ID；模型与 1536 维索引必须匹配
   query_model: "" # 检索意图模型；留空时使用 ai.model
   playlist_model: "" # 歌单编排模型；留空时使用 ai.model
-  playlist_size: 80 # 每个歌单目标歌曲数
+  playlist_size: 80 # 每次生成或补歌的歌曲数量上限，按匹配质量少选，不凑数
   candidate_count: 150 # Pinecone 最大召回数量
   min_score: 0.35 # 余弦相似度下限，低于此值的召回不进入候选
 

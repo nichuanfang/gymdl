@@ -47,12 +47,12 @@
 
 - **`/accompaniment` 提取伴奏**：注册 [MVSep 免费账户](https://mvsep.com/en/plans)，取得 API token，关闭账户里的付费积分消费，然后配置 `telegram.accompaniment.enable` 和 `telegram.accompaniment.api_key`。在 [@BotFather](https://t.me/BotFather) 用 `/setinline` 启用机器人的 Inline Mode，再用 `/setinlinefeedback` 设为 100%，点选后即可自动弹出私聊确认。未开启反馈时，可点所选结果下方的「在机器人私聊确认」。授权私聊里发送 `/accompaniment`，点「搜索曲库」，按歌名、歌手或专辑筛选。也可在指令后用自然语言找歌，例如 `/accompaniment 周杰伦那首歌词有故事的小黄花的歌`。Gymdl 会用 AI 和现有找歌能力核对真实曲目，再按匹配度展示已入库的版本。AI 不可用时按曲库关键词筛选。选中歌曲后在机器人私聊确认上传，任务进入 SQLite 队列并逐首处理。MVSep 使用 BS RoFormer 124 bands，完成后在私聊通知并回传 320 kbps MP3。免费档最多 50 次/天，单文件上限 100 MB、10 分钟。
 
-> 🤖 **AI 智能歌单**：`/ai_playlist` 在 gymdl 中直接调用 AI、Pinecone 和 Navidrome，可从已有的 `[AI]` 歌单中选择空歌单或已有曲目的歌单。文本模型复用 `ai.base_url`、`ai.api_key` 和 `ai.model`；Embedding 可单独设置 `embedding_base_url`、`embedding_api_key` 与服务返回的模型 ID。Embedding 模型、namespace 和 1536 维索引必须与 MusicRAG 入库配置一致；检索意图和歌单编排模型可通过 `query_model` / `playlist_model` 覆盖。
+> 🤖 **自然语言管理歌单**：在 AI 私聊中直接说出生成、补歌、检查或排序要求，普通歌单和历史 `[AI]` 歌单都可使用。文本模型复用 `ai.base_url`、`ai.api_key` 和 `ai.model`；Embedding 可单独配置，模型、namespace 和 1536 维索引应与 MusicRAG 一致。
 
 ### 歌单与回收站流程
 
 - **`/assign_playlist` 歌单整理**：gymdl 先读取第一首待整理歌曲并展示原有风格的歌曲卡片。启用 AI 归档建议后，WebSearch 和分类在后台运行；完成后再显示 Nginx 歌单选择页，并把建议设为默认勾选项，避免旧页面先打开时收不到建议。等待期间仍可跳过本首或结束整理；AI 不可用或没有可靠匹配时可手动选择。建议会使用歌曲名、艺人、专辑、来源备注和同歌手已有归档。用户逐首核对并确认后，gymdl 补加歌曲、同步 MusicRAG 状态，再展示下一首；失败时可安全重试，本地 MusicRAG 状态按歌曲 ID 去重。切到半自动（卡片上的「⚡ 自动整理剩余歌曲」或 `playlist_organizer.auto_assign: true`）后，AI 给出歌单就自动归档并继续，只有匹配不到歌单或 AI 调用失败时才停下来等手动选择。
-- **`/ai_playlist` AI 智能歌单**：读取所有 `[AI]` 歌单，包括已有曲目的歌单。用户选择目标后发送生成要求或快捷主题，GymDL 将备注和要求改写为检索描述，再通过 Embedding 和 Pinecone 召回候选歌曲；检查歌曲仍在 Navidrome 曲库后由 AI 编排并展示预览，可调整要求或换一版。确认时会复核预览时的歌单曲目快照，再替换整份歌单；确认前不改动曲目。计划和原有曲目快照保存在 `data/gymdl.sqlite3`，部分替换或复核失败后可安全续跑。AI 编排失败时会使用规则排序兜底；失效 Pinecone 向量按批删除，避免逐首发起请求。
+- **自然语言歌单管理与 `/ai_playlist`**：例如“找些适合雨夜听的歌”“新建一张夜间散步歌单”“给夜间散步补几首”“检查有哪些不合适的歌”“按艺人排序”。找歌只展示候选，可保存成歌单；新建不自动添加 `[AI]`。补歌保留原曲及顺序，检查由用户逐首决定是否移出，排序保留全部曲目及重复次数。仅明确要求重新生成整张时替换。`playlist_size` 是每次生成或补歌的数量上限，不是目标；符合条件的少就少选，纯音乐不足不会用人声凑数。预览每页 10 首，支持翻页、推荐理由、调整要求和换一批；确认后才写入，写入前复核歌单属性与曲目快照。未完成的写入持久化到 SQLite，通过 `/ai_playlist` 继续恢复。实时从 Navidrome 获取管理目标，无需预先同步歌单说明，也无需修改 NAS OliveTin 的旧查询。同步或规则管理的歌单仅提供检查建议。
 - **`/empty_trash` 清空回收站**：校验歌曲 ID 和相对文件路径，预检本地 MusicRAG 状态存储及 Pinecone 连通性，再展示待删数量供用户确认（5 分钟内有效）。确认时会重新读取回收站；若内容变化则停止并要求重新确认。清理顺序为 Pinecone 向量、MusicRAG 状态、歌曲文件。失败会报告阶段和文件进度；各删除操作可幂等重试，重新发送 `/empty_trash` 即可重试未完成的清理。
 - **定时清空回收站**：开启 `additional_config.enable_cron` 并配置 OliveTin、Navidrome 和 Pinecone 后，每 30 分钟检查名为「回收站」的歌单。发现歌曲时复用上述清理流程自动删除。手动清空等待确认或其他歌单维护正在运行时，本轮跳过。
 - **`/audio_check` 曲库体检**：在 Telegram 私聊检查低码率、明显损坏、疑似不完整和重复录音。发现一首就暂停，试听、跳过或处理后从原卡片继续。重复录音通过 Chromaprint 指纹比对，可试听两版、保留两版，或确认将其中一版加入 Navidrome「回收站」歌单。损坏检查忽略轻微的末尾解码误差，疑似不完整需要可靠的同版本时长。检查记录和指纹按文件版本缓存，暂时读不到的文件可以稍后重试。需要 `ffprobe`、`ffmpeg` 和 `fpcalc`，另选音源下载仍需确认。

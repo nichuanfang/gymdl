@@ -2,6 +2,14 @@ package aichat
 
 import "testing"
 
+func TestNaturalPlaylistManagementRouting(t *testing.T) {
+	mounted := []string{"music-ai-playlist", "music-playlist-curation", "music-recommendation"}
+	assertSkills(t, RouteSkills("生成一张雨夜歌单", mounted), "music-ai-playlist")
+	for _, text := range []string{"给夜间散步补几首", "按艺人排序", "检查一下夜间歌单", "调整这张歌单的播放顺序", "保存为歌单"} {
+		assertSkills(t, RouteSkills(text, mounted), "music-playlist-curation")
+	}
+}
+
 func TestRouteSkillsKeepsFavoriteWordOnLibraryQuery(t *testing.T) {
 	mounted := []string{
 		"music-library-query",

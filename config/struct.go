@@ -141,7 +141,7 @@ type AIPlaylistConfig struct {
 	EmbeddingModel    string  `yaml:"embedding_model"`    // Must match the model used to populate the index
 	QueryModel        string  `yaml:"query_model"`        // Optional intent extraction model; defaults to ai.model
 	PlaylistModel     string  `yaml:"playlist_model"`     // Optional playlist planning model; defaults to ai.model
-	PlaylistSize      int     `yaml:"playlist_size"`      // Desired number of songs per generated playlist
+	PlaylistSize      int     `yaml:"playlist_size"`      // Maximum songs per generation or append; never a minimum
 	CandidateCount    int     `yaml:"candidate_count"`    // Maximum Pinecone candidates to rank
 	MinScore          float64 `yaml:"min_score"`          // Lowest Pinecone cosine similarity kept as a candidate
 }

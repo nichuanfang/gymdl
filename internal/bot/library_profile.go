@@ -17,7 +17,7 @@ func (app *BotApp) libraryProfileTool() aichat.Tool {
 	return aichat.Tool{
 		Name: "library_profile",
 		Description: "看已预热曲库的构成：曲目数、艺人分布，以及已经写入的曲风、听感和语言。" +
-			"曲风只来自检索标签，没有标签就不要猜。不要用下载登记，也不要用它判断某个主题有没有歌。组主题歌单用 draft_ai_playlist。",
+			"曲风只来自检索标签，没有标签就不要猜。不要用下载登记，也不要用它判断某个主题有没有歌。组主题歌单用 manage_playlist。",
 		Parameters: map[string]any{"type": "object", "properties": map[string]any{}},
 		Run: func(ctx context.Context, _ map[string]any) (string, error) {
 			return app.libraryProfile(ctx), nil

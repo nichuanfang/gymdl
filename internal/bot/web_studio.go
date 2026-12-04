@@ -23,6 +23,7 @@ type webStudio struct {
 }
 
 type webAIPreview struct {
+	management   *playlistManagementSnapshot
 	token        string
 	expires      time.Time
 	phase        string
@@ -198,7 +199,7 @@ func (s webStudio) List(ctx context.Context) (web.AIPlaylistPage, error) {
 		return page, err
 	}
 	defer service.close()
-	playlists, err := service.organizer.aiPlaylists(ctx)
+	playlists, err := service.organizer.managementPlaylists(ctx)
 	if err != nil {
 		return page, err
 	}
@@ -276,7 +277,7 @@ func (s webStudio) Preview(ctx context.Context, req web.AIPreviewRequest) (web.A
 	defer service.close()
 	target := aiPlaylist{Name: name}
 	if !creating {
-		playlists, err := service.organizer.aiPlaylists(ctx)
+		playlists, err := service.organizer.managementPlaylists(ctx)
 		if err != nil {
 			return web.AIPreviewPage{}, err
 		}
@@ -287,15 +288,19 @@ func (s webStudio) Preview(ctx context.Context, req web.AIPreviewRequest) (web.A
 		target = current
 		name = current.Name
 	}
-	draft, err := service.previewAIPlaylist(ctx, target, request, nil)
+	operation := playlistReplace
+	if creating {
+		operation = playlistCreate
+	}
+	draft, err := service.previewManagedPlaylist(ctx, pendingAIPlaylistSession{operation: operation, target: target, creating: creating, newPlaylistName: name, request: request})
 	if err != nil {
 		return web.AIPreviewPage{}, err
 	}
 	ids := aiPlaylistDraftIDs(draft)
-	preview := webPreviewSongs(draft)
+	preview := webPreviewSongs(draft, true)
 	token := strings.ReplaceAll(uuid.NewString(), "-", "")
 	s.saveWebPreview(webAIPreview{
-		token: token, expires: time.Now().Add(aiPlaylistSessionTTL), phase: "preview", creating: creating,
+		management: draft.Management, token: token, expires: time.Now().Add(aiPlaylistSessionTTL), phase: "preview", creating: creating,
 		playlistID: target.ID, targetDesc: target.Description, name: name, newName: name,
 		description: draft.Description, intro: draft.Plan.Intro, usedFallback: draft.UsedFallback,
 		songIDs: ids, existingIDs: append([]string(nil), draft.ExistingSongIDs...), operationID: token,
@@ -307,14 +312,18 @@ func (s webStudio) Preview(ctx context.Context, req web.AIPreviewRequest) (web.A
 	}, nil
 }
 
-func webPreviewSongs(draft aiPlaylistDraft) []web.AIPreviewSong {
+func webPreviewSongs(draft aiPlaylistDraft, all ...bool) []web.AIPreviewSong {
+	limit := aiPlaylistWebPreviewLimit
+	if len(all) > 0 && all[0] {
+		limit = len(draft.Plan.Playlist)
+	}
 	byID := make(map[string]aiPlaylistCandidate, len(draft.Candidates))
 	for _, candidate := range draft.Candidates {
 		byID[candidate.ID] = candidate
 	}
 	songs := make([]web.AIPreviewSong, 0, aiPlaylistWebPreviewLimit)
 	for _, item := range draft.Plan.Playlist {
-		if len(songs) >= aiPlaylistWebPreviewLimit {
+		if len(songs) >= limit {
 			break
 		}
 		candidate := byID[item.ID]
@@ -382,7 +391,7 @@ func (s webStudio) confirmNewPlaylist(ctx context.Context, service *aiPlaylistSe
 		Marker: "gymdl-ai-playlist-create:" + preview.operationID, SongIDs: append([]string(nil), preview.songIDs...),
 		Intro: preview.intro, UsedFallback: preview.usedFallback,
 	}
-	playlist, plan, err := service.finishAIPlaylistCreation(ctx, intent)
+	playlist, plan, err := service.finishAIPlaylistCreation(ctx, intent, true)
 	if err != nil {
 		return aiPlaylistResult{}, err
 	}
@@ -399,6 +408,43 @@ func (s webStudio) confirmNewPlaylist(ctx context.Context, service *aiPlaylistSe
 }
 
 func (s webStudio) confirmExistingPlaylist(ctx context.Context, service *aiPlaylistService, preview webAIPreview) (aiPlaylistResult, error) {
+	if preview.management != nil {
+		plan, err := service.resumeStore.Load(ctx, preview.playlistID)
+		if err != nil {
+			return aiPlaylistResult{}, err
+		}
+		if preview.phase != "replace" {
+			if plan != nil {
+				return aiPlaylistResult{}, errors.New("已有未完成的歌单操作，请先处理恢复计划")
+			}
+			draft := aiPlaylistDraft{Management: preview.management, ExistingSongIDs: preview.existingIDs, Plan: aiPlaylistPlan{Intro: preview.intro}}
+			for _, id := range preview.songIDs {
+				draft.Plan.Playlist = append(draft.Plan.Playlist, aiPlaylistPlanItem{ID: id})
+			}
+			pending, err := managedResumePlan(pendingAIPlaylistSession{operation: playlistReplace, draft: &draft})
+			if err != nil {
+				return aiPlaylistResult{}, err
+			}
+			live, err := service.organizer.managementSnapshot(ctx, aiPlaylist{ID: preview.playlistID, Name: preview.name})
+			if err != nil {
+				return aiPlaylistResult{}, err
+			}
+			if live.Tracks.readOnly() || !playlistMetadataEqual(live.Meta, *pending.Metadata) || !samePlaylistTrackOrder(live.Tracks.trackIDs(), pending.OriginalSongIDs) {
+				return aiPlaylistResult{}, errors.New("歌单在预览后发生变化，请重新预览")
+			}
+			if err := service.resumeStore.Create(ctx, pending); err != nil {
+				return aiPlaylistResult{}, err
+			}
+			plan = &pending
+			preview.phase = "replace"
+			s.saveWebPreview(preview)
+		}
+		if plan == nil {
+			return aiPlaylistResult{}, errors.New("未找到恢复计划，请重新预览")
+		}
+		return service.applyManagedPlaylist(ctx, *plan)
+	}
+
 	if preview.phase == "replace" && preview.playlistID != "" {
 		current, err := service.organizer.getAIPlaylistByID(ctx, preview.playlistID)
 		if err != nil {
@@ -414,7 +460,7 @@ func (s webStudio) confirmExistingPlaylist(ctx context.Context, service *aiPlayl
 		}
 		return service.replaceAIPlaylist(ctx, playlist, *plan)
 	}
-	live, err := service.organizer.aiPlaylists(ctx)
+	live, err := service.organizer.managementPlaylists(ctx)
 	if err != nil {
 		return aiPlaylistResult{}, err
 	}

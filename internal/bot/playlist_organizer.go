@@ -591,7 +591,7 @@ type navidromeAPIPlaylist struct {
 
 func (s *playlistOrganizerService) createAIPlaylist(ctx context.Context, name, marker string) (aiPlaylist, error) {
 	markerOperationID := strings.TrimPrefix(marker, "gymdl-ai-playlist-create:")
-	if strings.TrimSpace(name) != name || !strings.HasPrefix(name, "[AI] ") || strings.TrimSpace(strings.TrimPrefix(name, "[AI] ")) == "" || len([]rune(name)) > 100 ||
+	if !validPlaylistCreationName(name) ||
 		!safeAIPlaylistOperationID(markerOperationID) || marker != "gymdl-ai-playlist-create:"+markerOperationID {
 		return aiPlaylist{}, errors.New("AI 歌单名称或创建标记无效")
 	}
@@ -830,7 +830,7 @@ func findNavidromePlaylistByComment(playlists []navidromeAPIPlaylist, comment st
 }
 
 func aiPlaylistFromAPI(playlist navidromeAPIPlaylist) aiPlaylist {
-	return aiPlaylist{ID: playlist.ID, Name: playlist.Name, Description: playlist.Comment}
+	return aiPlaylist{ID: playlist.ID, Name: playlist.Name, Description: playlist.Comment, SongCount: playlist.SongCount}
 }
 
 func (s *playlistOrganizerService) updateAIPlaylistComment(ctx context.Context, playlist aiPlaylist, comment string) error {
@@ -846,7 +846,14 @@ func (s *playlistOrganizerService) updateAIPlaylistComment(ctx context.Context, 
 	if err != nil {
 		return fmt.Errorf("构造 Navidrome 歌单更新地址失败: %w", err)
 	}
-	body, err := json.Marshal(map[string]any{"id": playlist.ID, "name": playlist.Name, "comment": comment, "public": false})
+	current, err := s.getNavidromePlaylistByID(ctx, playlist.ID)
+	if err != nil {
+		return err
+	}
+	if current.Name != playlist.Name || current.Comment != playlist.Description || current.Sync || (len(current.Rules) > 0 && string(current.Rules) != "null") {
+		return errors.New("歌单属性已变化，未更新备注")
+	}
+	body, err := json.Marshal(map[string]any{"id": playlist.ID, "name": current.Name, "comment": comment, "public": current.Public})
 	if err != nil {
 		return err
 	}

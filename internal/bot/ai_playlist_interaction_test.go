@@ -57,10 +57,10 @@ func TestAIPlaylistInitialMenuKeepsCancelAndShortResumeCallbacks(t *testing.T) {
 	if got := markup.InlineKeyboard[len(markup.InlineKeyboard)-1][0].Text; got != "取消" {
 		t.Fatalf("final button = %q, want cancel", got)
 	}
-	if got := markup.InlineKeyboard[0][0].Text; got != "＋ 新建 AI 歌单" {
+	if got := markup.InlineKeyboard[0][0].Text; got != "＋ 新建歌单" {
 		t.Fatalf("first menu action = %q, want create playlist", got)
 	}
-	if got := markup.InlineKeyboard[1][0].Text; got != "检查普通歌单" {
+	if got := markup.InlineKeyboard[1][0].Text; got != "检查歌单" {
 		t.Fatalf("review action = %q", got)
 	}
 	resume := markup.InlineKeyboard[2][0]
@@ -68,6 +68,44 @@ func TestAIPlaylistInitialMenuKeepsCancelAndShortResumeCallbacks(t *testing.T) {
 		t.Fatalf("resume callback should carry a short session index, got %q", resume.Data)
 	}
 	assertTelegramButtons(t, markup)
+}
+
+func TestAIPlaylistTargetMenuPaginatesWithoutChangingTargets(t *testing.T) {
+	playlists := make([]aiPlaylist, 13)
+	for i := range playlists {
+		playlists[i] = aiPlaylist{ID: strconv.Itoa(i), Name: "[AI] Playlist " + strconv.Itoa(i)}
+	}
+	session := pendingAIPlaylistSession{token: "token", playlists: playlists, expiresAt: time.Now().Add(time.Minute)}
+	app := &BotApp{}
+	if !app.registerAIPlaylistSession(session) {
+		t.Fatal("could not register playlist session")
+	}
+	markup := aiPlaylistSessionMarkup(session)
+	if got := markup.InlineKeyboard[2][0].Text; got != "Playlist 0 · 0 首" {
+		t.Fatalf("first visible target = %q", got)
+	}
+	if got := markup.InlineKeyboard[len(markup.InlineKeyboard)-2]; got[0].Text != "下一页 ▶" || got[0].Data != "target_page|token|1" {
+		t.Fatalf("first page navigation = %#v", got)
+	}
+	updated, ok := app.setAIPlaylistTargetPage("token", 1)
+	if !ok || updated.targetPage != 1 {
+		t.Fatalf("target page = %d, updated=%t", updated.targetPage, ok)
+	}
+	markup = aiPlaylistSessionMarkup(updated)
+	if got := markup.InlineKeyboard[2][0].Text; got != "Playlist 6 · 0 首" {
+		t.Fatalf("second page first target = %q", got)
+	}
+	lastPage, ok := app.setAIPlaylistTargetPage("token", 2)
+	if !ok || lastPage.targetPage != 2 {
+		t.Fatalf("last target page = %d, updated=%t", lastPage.targetPage, ok)
+	}
+	if _, ok := app.setAIPlaylistTargetPage("token", 3); ok {
+		t.Fatal("accepted an out-of-range target page")
+	}
+	if _, ok := app.selectAIPlaylistTarget("token", playlists[12]); !ok {
+		t.Fatal("page navigation changed the selectable target list")
+	}
+	assertTelegramButtons(t, aiPlaylistSessionMarkup(lastPage))
 }
 
 func TestAIPlaylistThemeKeyboardFitsTelegramCallbackLimit(t *testing.T) {
@@ -113,7 +151,7 @@ func assertTelegramButtons(t *testing.T, markup *tb.ReplyMarkup) {
 
 func TestAIPlaylistUnavailableMenuStillHasCancelButton(t *testing.T) {
 	markup := aiPlaylistSessionMarkup(pendingAIPlaylistSession{token: "token"})
-	if len(markup.InlineKeyboard) != 3 || markup.InlineKeyboard[0][0].Text != "＋ 新建 AI 歌单" || markup.InlineKeyboard[2][0].Text != "取消" {
+	if len(markup.InlineKeyboard) != 3 || markup.InlineKeyboard[0][0].Text != "＋ 新建歌单" || markup.InlineKeyboard[2][0].Text != "取消" {
 		t.Fatalf("unavailable menu should still allow cancel: %#v", markup.InlineKeyboard)
 	}
 }
@@ -143,13 +181,13 @@ func TestAIPlaylistNewFlowAsksNameBeforeThemeAndKeepsPreviewNonMutating(t *testi
 		t.Fatalf("name prompt should explain the no-side-effect preview: %q", messageText)
 	}
 	name, err := normalizeAIPlaylistName("  夜间散步  ")
-	if err != nil || name != "[AI] 夜间散步" {
+	if err != nil || name != "夜间散步" {
 		t.Fatalf("normalize playlist name = %q, err=%v", name, err)
 	}
-	if name, err := normalizeAIPlaylistName("[ai] Chill"); err != nil || name != "[AI] Chill" {
-		t.Fatalf("existing prefix should be normalized once: %q, err=%v", name, err)
+	if name, err := normalizeAIPlaylistName("[ai] Chill"); err != nil || name != "[ai] Chill" {
+		t.Fatalf("existing prefix should be preserved: %q, err=%v", name, err)
 	}
-	for _, invalid := range []string{"", "[AI]", strings.Repeat("名", 89)} {
+	for _, invalid := range []string{"", "[AI]", strings.Repeat("名", 101)} {
 		if _, err := normalizeAIPlaylistName(invalid); err == nil {
 			t.Errorf("invalid name %q was accepted", invalid)
 		}
@@ -167,10 +205,10 @@ func TestAIPlaylistNewFlowAsksNameBeforeThemeAndKeepsPreviewNonMutating(t *testi
 	preview := session
 	preview.draft = &aiPlaylistDraft{Description: "quiet evening", Plan: aiPlaylistPlan{Playlist: []aiPlaylistPlanItem{{ID: "song1"}}}}
 	messageText := formatAIPlaylistSession(preview)
-	if !strings.Contains(messageText, "确认后才会创建这张歌单") || strings.Contains(messageText, "替换当前") {
+	if !strings.Contains(messageText, "确认后创建歌单") || strings.Contains(messageText, "替换当前") {
 		t.Fatalf("new playlist preview should describe create-on-confirm accurately: %q", messageText)
 	}
-	if got := aiPlaylistSessionMarkup(preview).InlineKeyboard[2][0].Text; got != "✅ 确认创建" {
+	if got := aiPlaylistSessionMarkup(preview).InlineKeyboard[1][0].Text; got != "创建歌单" {
 		t.Fatalf("new playlist confirmation button = %q", got)
 	}
 }
@@ -419,7 +457,7 @@ func TestAIPlaylistMessageUsesPlainTextHouseStyle(t *testing.T) {
 	}
 }
 
-func TestAIPlaylistPreviewShowsFiveTracksAndFullListInPages(t *testing.T) {
+func TestAIPlaylistPreviewShowsTenTracksAndFullListInPages(t *testing.T) {
 	draft := &aiPlaylistDraft{Description: "夜间检索主题", Plan: aiPlaylistPlan{Intro: "AI 编排简介"}}
 	candidates := make([]aiPlaylistCandidate, 12)
 	for index := range candidates {
@@ -431,10 +469,10 @@ func TestAIPlaylistPreviewShowsFiveTracksAndFullListInPages(t *testing.T) {
 	session := pendingAIPlaylistSession{token: strings.Repeat("a", 32), target: aiPlaylist{ID: "playlist", Name: "[AI] 夜间"}, request: "适合放松", draft: draft}
 
 	collapsed := formatAIPlaylistSession(session)
-	if !strings.Contains(collapsed, "1. 歌曲 1 · 歌手") || !strings.Contains(collapsed, "5. 歌曲 5 · 歌手") || strings.Contains(collapsed, "歌曲 6") {
-		t.Fatalf("collapsed preview should show only the first five tracks: %q", collapsed)
+	if !strings.Contains(collapsed, "1. 歌曲 1 · 歌手") || !strings.Contains(collapsed, "10. 歌曲 10 · 歌手") || strings.Contains(collapsed, "歌曲 11") {
+		t.Fatalf("collapsed preview should show only the first ten tracks: %q", collapsed)
 	}
-	if strings.Contains(collapsed, "贴合主题") || !strings.Contains(collapsed, "曲目详情可查看全部") || !strings.Contains(collapsed, "12 首") {
+	if strings.Contains(collapsed, "贴合主题") || !strings.Contains(collapsed, "第 1 / 2 页") || !strings.Contains(collapsed, "12 首") {
 		t.Fatalf("collapsed preview should defer reasons and state the full count: %q", collapsed)
 	}
 	longLine := aiPlaylistCompactTrackLine(199, aiPlaylistCandidate{Title: strings.Repeat("长", 30), Artist: strings.Repeat("歌手", 10)})
@@ -442,20 +480,20 @@ func TestAIPlaylistPreviewShowsFiveTracksAndFullListInPages(t *testing.T) {
 		t.Fatalf("compact track line should stay on one short line: %q", longLine)
 	}
 	markup := aiPlaylistSessionMarkup(session)
-	if got := markup.InlineKeyboard[0][0].Text; got != "查看曲目详情" {
+	if got := markup.InlineKeyboard[1][0].Text; got != "查看推荐理由" {
 		t.Fatalf("detail button = %q", got)
 	}
-	if got := markup.InlineKeyboard[2][0].Text; got != "✅ 确认写入" {
+	if got := markup.InlineKeyboard[2][0].Text; got != "确认替换" {
 		t.Fatalf("confirm button = %q", got)
 	}
 	assertTelegramButtons(t, markup)
 
-	for page, bounds := range [][2]int{{1, 5}, {6, 10}, {11, 12}} {
+	for page, bounds := range [][2]int{{1, 10}, {11, 12}} {
 		details := session
 		details.previewDetails = true
 		details.previewPage = page
 		message := formatAIPlaylistSession(details)
-		if !strings.Contains(message, fmt.Sprintf("第 %d / 3 页", page+1)) || !strings.Contains(message, "检索主题：夜间检索主题") || !strings.Contains(message, "AI 编排简介") {
+		if !strings.Contains(message, fmt.Sprintf("第 %d / 2 页", page+1)) || !strings.Contains(message, "检索主题：夜间检索主题") || !strings.Contains(message, "AI 编排简介") {
 			t.Fatalf("detail page %d is missing its heading or source notes: %q", page, message)
 		}
 		for index := range candidates {
@@ -472,7 +510,7 @@ func TestAIPlaylistPreviewShowsFiveTracksAndFullListInPages(t *testing.T) {
 		pageMarkup := aiPlaylistSessionMarkup(details)
 		assertTelegramButtons(t, pageMarkup)
 		labels := aiPlaylistButtonLabels(pageMarkup)
-		if (page > 0) != slices.Contains(labels, "◀ 上一页") || (page < 2) != slices.Contains(labels, "下一页 ▶") || !slices.Contains(labels, "收起详情") {
+		if (page > 0) != slices.Contains(labels, "◀ 上一页") || (page < 1) != slices.Contains(labels, "下一页 ▶") || !slices.Contains(labels, "精简列表") {
 			t.Errorf("page %d navigation = %v", page, labels)
 		}
 		if len(message) > 4096 {
@@ -520,8 +558,8 @@ func TestAIPlaylistPreviewDetailCallbacksKeepTheSessionView(t *testing.T) {
 	if err := app.HandleAIPlaylistCallback(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if session, ok := app.getAIPlaylistSession("token"); !ok || session.previewDetails || session.previewPage != 0 {
-		t.Fatalf("returning to summary did not reset the view: %#v", session)
+	if session, ok := app.getAIPlaylistSession("token"); !ok || session.previewDetails || session.previewPage != 1 {
+		t.Fatalf("returning to summary should keep the current page: %#v", session)
 	}
 	if _, ok := app.setAIPlaylistPreviewView("token", true, 1); !ok {
 		t.Fatal("failed to reopen details before generation")
@@ -538,9 +576,9 @@ func TestAIPlaylistPreviewDetailsSupportMaximumPlaylistSize(t *testing.T) {
 		draft.Plan.Playlist[index] = aiPlaylistPlanItem{ID: id, Reason: "理由"}
 		draft.Candidates = append(draft.Candidates, aiPlaylistCandidate{ID: id, Title: "歌曲 " + strconv.Itoa(index+1)})
 	}
-	session := pendingAIPlaylistSession{token: strings.Repeat("a", 32), target: aiPlaylist{ID: "playlist"}, draft: draft, previewDetails: true, previewPage: 39}
+	session := pendingAIPlaylistSession{token: strings.Repeat("a", 32), target: aiPlaylist{ID: "playlist"}, draft: draft, previewDetails: true, previewPage: 19}
 	message := formatAIPlaylistSession(session)
-	if !strings.Contains(message, "第 40 / 40 页") || !strings.Contains(message, "200 首") || !strings.Contains(message, "200. 歌曲 200") {
+	if !strings.Contains(message, "第 20 / 20 页") || !strings.Contains(message, "200 首") || !strings.Contains(message, "200. 歌曲 200") {
 		t.Fatalf("last detail page does not reach the final track: %q", message)
 	}
 	markup := aiPlaylistSessionMarkup(session)
@@ -567,7 +605,7 @@ func aiPlaylistButtonLabels(markup *tb.ReplyMarkup) []string {
 func TestAIPlaylistCanSelectPopulatedTargetAndClearlyConfirmReplacement(t *testing.T) {
 	playlist := aiPlaylist{ID: "playlist", Name: "[AI] 夜间", Description: "舒缓的夜间音乐", SongCount: 28}
 	menu := pendingAIPlaylistSession{token: "token", playlists: []aiPlaylist{playlist}}
-	if message := formatAIPlaylistSession(menu); message != "🎵 AI 歌单" {
+	if message := formatAIPlaylistSession(menu); message != "🎵 歌单管理" {
 		t.Fatalf("menu should stay a title and the playlist buttons: %q", message)
 	}
 	markup := aiPlaylistSessionMarkup(menu)
@@ -583,10 +621,10 @@ func TestAIPlaylistCanSelectPopulatedTargetAndClearlyConfirmReplacement(t *testi
 			Candidates:      []aiPlaylistCandidate{{ID: "new1", Title: "New song", Artist: "Artist"}},
 		},
 	}
-	if message := formatAIPlaylistSession(selected); !strings.Contains(message, "当前 2 首") || !strings.Contains(message, "确认后会替换当前 2 首") {
+	if message := formatAIPlaylistSession(selected); !strings.Contains(message, "当前 2 首") || !strings.Contains(message, "确认后替换当前 2 首") {
 		t.Fatalf("preview should state the exact replacement impact: %q", message)
 	}
-	if got := aiPlaylistSessionMarkup(selected).InlineKeyboard[2][0].Text; got != "✅ 确认替换" {
+	if got := aiPlaylistSessionMarkup(selected).InlineKeyboard[1][0].Text; got != "确认替换" {
 		t.Fatalf("confirmation button = %q, want explicit replacement", got)
 	}
 }
