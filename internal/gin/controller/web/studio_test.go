@@ -91,3 +91,38 @@ func TestPlaylistDescriptionsHideFunctionalPlaylists(t *testing.T) {
 		t.Fatalf("sync without organizer = %d %s", recorder.Code, recorder.Body.String())
 	}
 }
+
+func TestManualPlaylistSyncImportsNavidromeDescriptions(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/auth/login" {
+			_, _ = w.Write([]byte(`{"token":"test-token"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`[{"id":"one","name":"One","comment":"Current Navidrome description"}]`))
+	}))
+	defer server.Close()
+	path := filepath.Join(t.TempDir(), "catalog.sqlite3")
+	store, err := playlistcatalog.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if _, err := store.Apply(t.Context(), []playlistcatalog.Remote{{ID: "one", Name: "One", Comment: "Old local description"}}, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	previous := GetWebConfig()
+	SetWebConfig(&config.Config{PlaylistOrganizer: &config.PlaylistOrganizerConfig{NavidromeURL: server.URL, NavidromeUsername: "user", NavidromePassword: "password"}})
+	SetPlaylistDBPath(path)
+	t.Cleanup(func() { SetWebConfig(previous); SetPlaylistDBPath("") })
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/playlists/sync", nil)
+	HandleSyncPlaylists(ctx)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("sync status: %d", recorder.Code)
+	}
+	if desc, err := store.Description(t.Context(), "one"); err != nil || desc != "Current Navidrome description" {
+		t.Fatalf("manual sync did not refresh description: %q, %v", desc, err)
+	}
+}

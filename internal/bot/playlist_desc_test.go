@@ -470,6 +470,39 @@ func TestPlaylistDescRejectsCallbacksFromRetiredCard(t *testing.T) {
 	}
 }
 
+func TestPlaylistDescSyncRefreshesNavidromeDescription(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/auth/login" {
+			_, _ = w.Write([]byte(`{"token":"test-token"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`[{"id":"zh","name":"中文","comment":"Navidrome 最新描述"}]`))
+	}))
+	defer server.Close()
+	store, err := playlistcatalog.Open(filepath.Join(t.TempDir(), "catalog.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if _, err := store.Apply(t.Context(), []playlistcatalog.Remote{{ID: "zh", Name: "中文", Comment: "旧描述"}}, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	app := &BotApp{cfg: &config.Config{PlaylistOrganizer: &config.PlaylistOrganizerConfig{NavidromeURL: server.URL, NavidromeUsername: "user", NavidromePassword: "password"}}, playlistCatalog: store}
+	ctx := &playlistDescSyncContext{message: &tb.Message{ID: 9}}
+	session := pendingPlaylistDesc{token: "sync-desc", userID: 7, chatID: 7, message: ctx.message, synced: true, expiresAt: time.Now().Add(time.Minute)}
+	app.savePlaylistDesc(session)
+	if err := app.syncPlaylistDesc(ctx, session); err != nil {
+		t.Fatal(err)
+	}
+	ctx.waitEdited(t, "歌单及描述已从 Navidrome 同步")
+	// Wait for the worker's deferred unlock before closing its database.
+	app.playlistDescCommandMu.Lock()
+	app.playlistDescCommandMu.Unlock()
+	if got, err := store.Description(t.Context(), "zh"); err != nil || got != "Navidrome 最新描述" {
+		t.Fatalf("description after Telegram sync: %q, %v", got, err)
+	}
+}
+
 func TestPlaylistDescSyncLeavesTheUpdateLoop(t *testing.T) {
 	release := make(chan struct{})
 	var releaseOnce sync.Once

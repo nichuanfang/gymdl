@@ -1,6 +1,6 @@
 // Package playlistcatalog keeps the tidy-playlist list in SQLite.
-// Names come from Navidrome. Descriptions are edited in Telegram and are not
-// overwritten by a later sync.
+// Names come from Navidrome. Automatic sync preserves local descriptions;
+// explicit sync can refresh them from Navidrome comments.
 package playlistcatalog
 
 import (
@@ -191,6 +191,16 @@ func (s *Store) setDesc(ctx context.Context, id, desc string, previous *string) 
 // A brand-new playlist can take its first description from the old yaml seed
 // or from a human Navidrome comment.
 func (s *Store) Apply(ctx context.Context, remotes []Remote, seeds []config.PlaylistInfo, now time.Time) (Result, error) {
+	return s.apply(ctx, remotes, seeds, now, false)
+}
+
+// ApplyWithDescriptions refreshes descriptions from a manually requested snapshot.
+// Internal gymdl markers are metadata and never replace a human description.
+func (s *Store) ApplyWithDescriptions(ctx context.Context, remotes []Remote, now time.Time) (Result, error) {
+	return s.apply(ctx, remotes, nil, now, true)
+}
+
+func (s *Store) apply(ctx context.Context, remotes []Remote, seeds []config.PlaylistInfo, now time.Time, refreshDescriptions bool) (Result, error) {
 	if now.IsZero() {
 		now = time.Now()
 	}
@@ -229,12 +239,23 @@ func (s *Store) Apply(ctx context.Context, remotes []Remote, seeds []config.Play
 			continue
 		}
 		seen[remote.ID] = struct{}{}
+		var refreshedDesc *string
+		if refreshDescriptions && !strings.HasPrefix(remote.Comment, "gymdl-") {
+			desc, err := cleanDesc(remote.Comment)
+			if err != nil {
+				return Result{}, fmt.Errorf("同步 Navidrome 歌单描述失败: %w", err)
+			}
+			refreshedDesc = &desc
+		}
 		var existing string
 		err = tx.QueryRowContext(ctx, `SELECT description FROM playlist_catalog WHERE id=?`, remote.ID).Scan(&existing)
 		if errors.Is(err, sql.ErrNoRows) {
 			desc, descErr := cleanDesc(seedDesc(remote.Name, remote.Comment, seedByName))
 			if descErr != nil {
 				desc = ""
+			}
+			if refreshedDesc != nil {
+				desc = *refreshedDesc
 			}
 			if _, err = tx.ExecContext(ctx, `INSERT INTO playlist_catalog(id,name,description,comment,active,synced_at,updated_at) VALUES(?,?,?,?,1,?,?)`, remote.ID, remote.Name, desc, remote.Comment, stamp, stamp); err != nil {
 				return Result{}, err
@@ -244,6 +265,11 @@ func (s *Store) Apply(ctx context.Context, remotes []Remote, seeds []config.Play
 		}
 		if err != nil {
 			return Result{}, err
+		}
+		if refreshedDesc != nil {
+			if _, err = tx.ExecContext(ctx, `UPDATE playlist_catalog SET description=?, updated_at=? WHERE id=?`, *refreshedDesc, stamp, remote.ID); err != nil {
+				return Result{}, err
+			}
 		}
 		if _, err = tx.ExecContext(ctx, `UPDATE playlist_catalog SET name=?, comment=?, active=1, synced_at=? WHERE id=?`, remote.Name, remote.Comment, stamp, remote.ID); err != nil {
 			return Result{}, err

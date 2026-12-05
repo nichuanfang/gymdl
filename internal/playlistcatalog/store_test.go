@@ -85,6 +85,41 @@ func TestSetDescRejectsLongTextAndInactiveRows(t *testing.T) {
 	}
 }
 
+func TestManualSyncRefreshesDescriptionsAndAutomaticSyncPreservesEdits(t *testing.T) {
+	store := testStore(t)
+	ctx := t.Context()
+	initial := []Remote{{ID: "updated", Name: "Updated", Comment: "Old"}, {ID: "cleared", Name: "Cleared", Comment: "Old"}, {ID: "marker", Name: "Managed", Comment: "Human note"}}
+	if _, err := store.Apply(ctx, initial, nil, time.Unix(100, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetDesc(ctx, "updated", "Local edit"); err != nil {
+		t.Fatal(err)
+	}
+	remote := []Remote{{ID: "updated", Name: "Updated", Comment: "New Navidrome description"}, {ID: "cleared", Name: "Cleared"}, {ID: "marker", Name: "Managed", Comment: "gymdl-ai-playlist-create:token"}, {ID: "new", Name: "New", Comment: "New note"}}
+	if _, err := store.Apply(ctx, remote, nil, time.Unix(200, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if desc, err := store.Description(ctx, "updated"); err != nil || desc != "Local edit" {
+		t.Fatalf("automatic sync replaced local edit: %q, %v", desc, err)
+	}
+	if _, err := store.ApplyWithDescriptions(ctx, remote, time.Unix(300, 0)); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{"updated": "New Navidrome description", "cleared": "", "marker": "Human note", "new": "New note"} {
+		if got, err := store.Description(ctx, id); err != nil || got != want {
+			t.Errorf("manual sync %s: %q, want %q; %v", id, got, want, err)
+		}
+	}
+	remote[0].Comment = "Should roll back"
+	remote[1].Comment = strings.Repeat("x", 201)
+	if _, err := store.ApplyWithDescriptions(ctx, remote, time.Unix(400, 0)); err == nil {
+		t.Fatal("oversized description accepted")
+	}
+	if got, err := store.Description(ctx, "updated"); err != nil || got != "New Navidrome description" {
+		t.Fatalf("failed sync changed description: %q, %v", got, err)
+	}
+}
+
 func TestSyncReadsNavidromeWithoutReplacingASavedDescription(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

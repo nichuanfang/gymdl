@@ -9,7 +9,7 @@
 
     <n-alert v-if="!loading && !synced" type="info" :show-icon="false">还没和 Navidrome 同步过。同步后这里才会出现可编辑的歌单。</n-alert>
     <n-alert v-if="error" type="error" :show-icon="false">{{ error }}</n-alert>
-    <p class="studio-help">只编辑整理用的说明，最多 200 字。歌单、回收站和 [AI] 歌单不在这里。</p>
+    <p class="studio-help">本地说明最多 200 字；同步歌单会用 Navidrome 描述覆盖，空描述也会清空。歌单、回收站和 [AI] 歌单不在这里。</p>
 
     <n-spin :show="loading">
       <article v-for="item in items" :key="item.id" class="desc-card">
@@ -112,7 +112,7 @@ async function sync() {
     const response = await syncPlaylistCatalog()
     if (response.code !== 200 || !response.data) throw new Error(response.message || '同步失败')
     const result = response.data
-    message.success(`已同步：新增 ${result.added}，更新 ${result.updated}，停用 ${result.inactive}`)
+    message.success(`歌单及描述已同步：新增 ${result.added}，更新 ${result.updated}，停用 ${result.inactive}`)
     await load()
   } catch (err) {
     message.error(err instanceof Error ? err.message : '同步失败')

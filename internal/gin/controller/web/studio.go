@@ -238,7 +238,7 @@ func HandleSyncPlaylists(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Minute)
 	defer cancel()
-	result, err := playlistcatalog.Sync(ctx, cfg.PlaylistOrganizer, currentPlaylistDBPath(), nil)
+	result, err := playlistcatalog.SyncWithDescriptions(ctx, cfg.PlaylistOrganizer, currentPlaylistDBPath())
 	if err != nil {
 		response.Fail(c, http.StatusBadGateway, err.Error())
 		return

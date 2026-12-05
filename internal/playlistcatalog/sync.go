@@ -16,6 +16,15 @@ import (
 
 // Sync reads Navidrome and updates the shared SQLite catalog.
 func Sync(ctx context.Context, organizer *config.PlaylistOrganizerConfig, dbPath string, seeds []config.PlaylistInfo) (Result, error) {
+	return syncCatalog(ctx, organizer, dbPath, seeds, false)
+}
+
+// SyncWithDescriptions also imports current Navidrome comments on explicit sync.
+func SyncWithDescriptions(ctx context.Context, organizer *config.PlaylistOrganizerConfig, dbPath string) (Result, error) {
+	return syncCatalog(ctx, organizer, dbPath, nil, true)
+}
+
+func syncCatalog(ctx context.Context, organizer *config.PlaylistOrganizerConfig, dbPath string, seeds []config.PlaylistInfo, refreshDescriptions bool) (Result, error) {
 	store, err := Open(dbPath)
 	if err != nil {
 		return Result{}, err
@@ -25,10 +34,13 @@ func Sync(ctx context.Context, organizer *config.PlaylistOrganizerConfig, dbPath
 	if err != nil {
 		return Result{}, err
 	}
+	if refreshDescriptions {
+		return store.ApplyWithDescriptions(ctx, remotes, time.Now())
+	}
 	return store.Apply(ctx, remotes, seeds, time.Now())
 }
 
-// Fetch lists non-AI playlists from Navidrome. It does not write the database.
+// Fetch lists playlists from Navidrome. It does not write the database.
 func Fetch(ctx context.Context, organizer *config.PlaylistOrganizerConfig) ([]Remote, error) {
 	if organizer == nil || strings.TrimSpace(organizer.NavidromeURL) == "" || strings.TrimSpace(organizer.NavidromeUsername) == "" || organizer.NavidromePassword == "" {
 		return nil, fmt.Errorf("尚未配置 Navidrome")
@@ -91,20 +103,32 @@ type remotePlaylist struct {
 
 func decodePlaylists(raw []byte) ([]remotePlaylist, error) {
 	var playlists []remotePlaylist
-	if err := json.Unmarshal(raw, &playlists); err == nil {
-		return playlists, nil
+	if err := json.Unmarshal(raw, &playlists); err != nil || playlists == nil {
+		var wrapped map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &wrapped); err != nil {
+			return nil, fmt.Errorf("Navidrome 歌单列表无法解析")
+		}
+		var list json.RawMessage
+		if data, ok := wrapped["data"]; ok {
+			list = data
+		} else {
+			list = wrapped["items"]
+		}
+		if err := json.Unmarshal(list, &playlists); err != nil || playlists == nil {
+			return nil, fmt.Errorf("Navidrome 没有返回有效的歌单列表，已保留原有歌单")
+		}
 	}
-	var wrapped struct {
-		Data  []remotePlaylist `json:"data"`
-		Items []remotePlaylist `json:"items"`
+	seen := make(map[string]struct{}, len(playlists))
+	for _, playlist := range playlists {
+		if !safePlaylistID(playlist.ID) || strings.TrimSpace(playlist.Name) == "" {
+			return nil, fmt.Errorf("Navidrome 返回了无效歌单记录，已保留原有歌单")
+		}
+		if _, ok := seen[playlist.ID]; ok {
+			return nil, fmt.Errorf("Navidrome 返回了重复歌单编号，已保留原有歌单")
+		}
+		seen[playlist.ID] = struct{}{}
 	}
-	if err := json.Unmarshal(raw, &wrapped); err != nil {
-		return nil, fmt.Errorf("Navidrome 歌单列表无法解析")
-	}
-	if wrapped.Data != nil {
-		return wrapped.Data, nil
-	}
-	return wrapped.Items, nil
+	return playlists, nil
 }
 
 func doJSON(ctx context.Context, method, endpoint string, body []byte, token string) ([]byte, error) {

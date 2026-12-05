@@ -448,7 +448,7 @@ func (app *BotApp) syncPlaylistDesc(c tb.Context, session pendingPlaylistDesc) e
 			app.finishPlaylistDescSync(c, session, "❌ 同步失败："+discoveryPublicError(err)+"\n可稍后重试。", false)
 			return
 		}
-		result, err := app.playlistCatalog.Apply(ctx, remotes, nil, time.Now())
+		result, err := app.playlistCatalog.ApplyWithDescriptions(ctx, remotes, time.Now())
 		if err != nil {
 			utils.WarnWithFormat("[Playlist] 写入歌单列表失败: %v", err)
 			app.finishPlaylistDescSync(c, session, "❌ 同步失败："+discoveryPublicError(err)+"\n可稍后重试。", false)
@@ -464,7 +464,7 @@ func (app *BotApp) syncPlaylistDesc(c tb.Context, session pendingPlaylistDesc) e
 		}
 		app.savePlaylistDesc(session)
 		utils.InfoWithFormat("[Playlist] 歌单列表已同步，新增 %d，更新 %d，停用 %d", result.Added, result.Updated, result.Inactive)
-		notice := fmt.Sprintf("✅ 同步完成 · 新增 %d · 更新 %d · 停用 %d", result.Added, result.Updated, result.Inactive)
+		notice := fmt.Sprintf("✅ 歌单及描述已从 Navidrome 同步 · 新增 %d · 更新 %d · 停用 %d", result.Added, result.Updated, result.Inactive)
 		app.finishPlaylistDescSync(c, session, notice, false)
 	}()
 	return nil
@@ -536,7 +536,7 @@ func formatPlaylistDesc(session pendingPlaylistDesc, notice string) (string, *tb
 	markup := &tb.ReplyMarkup{}
 	var text strings.Builder
 	text.WriteString("🎵 <b>歌单描述</b>\n")
-	text.WriteString("──────────────────\n说明用于整理、体检和补歌，不会改动歌曲。")
+	text.WriteString("──────────────────\n说明用于整理、体检和补歌，不会改动歌曲。同步会用 Navidrome 描述覆盖本地说明，空描述也会清空。")
 	if notice != "" {
 		text.WriteString("\n")
 		text.WriteString(utils.EscapeHTML(notice))
