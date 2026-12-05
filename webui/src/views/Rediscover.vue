@@ -330,22 +330,22 @@ onUnmounted(stopPoll)
 </script>
 
 <style scoped>
-.studio-page { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
-.studio-card, .track-card { background: rgba(16, 22, 26, .42); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
-.studio-help { margin: 12px 0 0; color: #7d8c86; font-size: 12px; line-height: 1.6; }
+.studio-page { max-width: 1160px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+.studio-card, .track-card { background: var(--surface); }
+.studio-help { margin: 12px 0 0; color: var(--text-muted); font-size: 12px; line-height: 1.6; }
 .control-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .platform-select { width: 160px; }
-.empty-well { padding: 22px 16px; border: 1px dashed rgba(125,150,141,.24); border-radius: 16px; color: #8ea39b; line-height: 1.6; }
-.skel { display: block; height: 12px; margin-bottom: 8px; border-radius: 999px; background: rgba(255,255,255,.06); }
+.empty-well { padding: 22px 16px; border: 1px dashed var(--line); border-radius: 16px; color: var(--text-muted); line-height: 1.6; }
+.skel { display: block; height: 12px; margin-bottom: 8px; border-radius: 999px; background: rgba(var(--neutral-rgb), .06); }
 .skel.short { width: 55%; margin-bottom: 0; }
 .result-head, .track-card { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.result-head { color: #8ea39b; font-size: 13px; }
-.track-card { padding: 14px 16px; border: 1px solid rgba(125, 150, 141, .16); border-radius: 16px; }
-.track-title { color: #d7fff0; font-weight: 600; text-decoration: none; }
-a.track-title:hover { color: #63e2b7; }
-.track-copy p { margin: 4px 0 0; color: #8ea39b; font-size: 13px; }
+.result-head { color: var(--text-muted); font-size: 13px; }
+.track-card { padding: 14px 16px; border: 1px solid var(--line); border-radius: 16px; }
+.track-title { color: var(--accent); font-weight: 600; text-decoration: none; }
+a.track-title:hover { color: var(--accent); }
+.track-copy p { margin: 4px 0 0; color: var(--text-muted); font-size: 13px; }
 .track-meta, .track-note { font-size: 12px; }
-.track-note { color: #d9a06a; }
+.track-note { color: var(--warning); }
 .track-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 @media (max-width: 700px) {
   .track-card, .result-head { align-items: flex-start; flex-direction: column; }

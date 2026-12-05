@@ -113,16 +113,16 @@ onUnmounted(() => {
   gap: 16px;
   align-items: center;
   padding: 16px 12px;
-  border-bottom: 1px solid rgba(125, 150, 141, 0.18);
+  border-bottom: 1px solid var(--line);
   border-radius: 12px;
   transition: background .22s var(--ease, ease);
 }
-.job:hover { background: rgba(99, 226, 183, .05); }
+.job:hover { background: rgba(var(--accent-rgb), .05); }
 .job h3 { margin: 0 0 4px; font-size: 16px; font-weight: 600; }
-.job p { margin: 0; color: #8ea39b; font-size: 13px; }
+.job p { margin: 0; color: var(--text-muted); font-size: 13px; }
 .meta { margin-top: 6px !important; }
-.error { margin-top: 6px !important; color: #e7a0a0 !important; }
-.empty { padding: 28px 0; color: #8ea39b; }
+.error { margin-top: 6px !important; color: var(--danger) !important; }
+.empty { padding: 28px 0; color: var(--text-muted); }
 @media (prefers-reduced-motion: reduce) {
   .job { transition: none; }
 }

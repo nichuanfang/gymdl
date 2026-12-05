@@ -1,5 +1,7 @@
 <template>
   <TaskNotificationBridge />
+  <a class="skip-link" href="#main-content" v-if="!authLoading && authenticated && !authSessionUnavailable">跳转到内容</a>
+  <div v-if="authLoading || authSessionUnavailable || (authRequired && !authenticated)" class="login-theme"><ThemeSwitcher /></div>
   <main v-if="authLoading" class="auth-loading">
     <div class="ambient" aria-hidden="true"><span class="orb orb-a" /><span class="orb orb-b" /></div>
     <span class="auth-loader-mark">♫ GYMDL</span>
@@ -7,7 +9,7 @@
   <main v-else-if="authSessionUnavailable" class="login-screen">
     <div class="ambient" aria-hidden="true"><span class="orb orb-a" /><span class="orb orb-b" /></div>
     <section class="login-card" aria-labelledby="session-unavailable-title">
-      <div class="login-mark">GYMDL <span>WEB CONSOLE</span></div>
+      <div class="login-mark"><span class="login-note">♫</span> GYMDL <small>音乐工作台</small></div>
       <p class="login-kicker">CONNECTION / SESSION CHECK</p>
       <h1 id="session-unavailable-title">暂时无法确认登录状态</h1>
       <p class="login-copy">无法确认登录状态，请检查服务连接后重试。</p>
@@ -19,10 +21,10 @@
   <main v-else-if="authRequired && !authenticated" class="login-screen">
     <div class="ambient" aria-hidden="true"><span class="orb orb-a" /><span class="orb orb-b" /></div>
     <section class="login-card">
-      <div class="login-mark">GYMDL <span>WEB CONSOLE</span></div>
-      <p class="login-kicker">PRIVATE MUSIC LIBRARY</p>
-      <h1>欢迎回来</h1>
-      <p class="login-copy">登录后继续管理搜索、下载任务与整理文件。</p>
+      <div class="login-mark"><span class="login-note">♫</span> GYMDL <small>音乐工作台</small></div>
+      <p class="login-kicker">YOUR PRIVATE MUSIC SPACE</p>
+      <h1>让好音乐，有处安放</h1>
+      <p class="login-copy">从发现一首好歌，到收藏整个音乐世界。登录，回到你的私人曲库。</p>
       <n-form @submit.prevent="handleLogin">
         <n-form-item label="用户名">
           <n-input v-model:value="username" autocomplete="username" placeholder="输入管理员用户名" @keyup.enter="handleLogin" />
@@ -37,49 +39,52 @@
       <p class="login-footnote">仅供已授权的管理员访问</p>
     </section>
   </main>
-  <n-layout v-else class="app-shell" has-sider>
-    <n-layout-sider bordered :width="220" :collapsed-width="64" :collapsed="isCompactLayout" collapse-mode="width" class="app-sider">
-      <div class="brand-lockup"><span class="brand-note">♫</span><span>GYMDL</span></div>
-      <n-menu :options="menuOptions" :value="activeKey" @update:value="handleMenuClick" />
-      <div class="sider-footer">
-        <div class="session-indicator"><span />{{ authRequired ? '已登录' : '本地控制台' }}</div>
-        <n-button v-if="authRequired" quaternary size="small" :loading="loggingOut" @click="handleLogout">退出登录</n-button>
-      </div>
-    </n-layout-sider>
-    <n-layout-content class="content-shell">
-      <div class="ambient" aria-hidden="true"><span class="orb orb-a" /><span class="orb orb-b" /></div>
-      <div class="content-frame">
-        <router-view v-slot="{ Component, route }">
-          <transition name="page-fade" mode="out-in">
-            <KeepAlive include="Search,History,Files,Settings,Rediscover,Favorites,PlaylistDesc,AIPlaylist,Duplicates">
-              <component :is="Component" :key="route.path" />
-            </KeepAlive>
-          </transition>
-        </router-view>
-      </div>
-    </n-layout-content>
-  </n-layout>
+  <div v-else class="app-shell">
+    <aside v-if="!isCompactLayout" class="app-sider">
+      <AppNavigation :auth-required="authRequired" :logging-out="loggingOut" @logout="handleLogout" />
+    </aside>
+    <div class="workspace-shell">
+      <header class="workspace-header">
+        <n-button v-if="isCompactLayout" quaternary circle aria-label="打开导航" @click="navigationOpen = true">
+          <template #icon><n-icon><MenuOutline /></n-icon></template>
+        </n-button>
+        <div class="breadcrumb"><span>音乐空间</span><n-icon :size="12"><ChevronForwardOutline /></n-icon><strong>{{ pageTitle }}</strong></div>
+        <div class="workspace-actions"><ThemeSwitcher /><span class="workspace-badge">个人工作台</span></div>
+      </header>
+      <main ref="contentElement" id="main-content" class="content-shell" tabindex="-1">
+        <div class="content-frame">
+          <router-view v-slot="{ Component, route }">
+            <transition name="page-fade" mode="out-in">
+              <KeepAlive include="Search,History,Files,Settings,Rediscover,Favorites,PlaylistDesc,AIPlaylist,Duplicates">
+                <component :is="Component" :key="route.path" />
+              </KeepAlive>
+            </transition>
+          </router-view>
+        </div>
+        <footer class="workspace-footer"><span>GYMDL</span><span>好音乐，值得好好收藏。</span></footer>
+      </main>
+    </div>
+    <n-drawer v-model:show="navigationOpen" placement="left" :width="280" :trap-focus="true" :auto-focus="true" :close-on-esc="true">
+      <n-drawer-content :body-content-style="{ padding: '0', height: '100%' }">
+        <div class="mobile-nav-close"><n-button quaternary circle aria-label="关闭导航" @click="navigationOpen = false"><template #icon><n-icon><CloseOutline /></n-icon></template></n-button></div>
+        <AppNavigation :auth-required="authRequired" :logging-out="loggingOut" @navigate="navigationOpen = false" @logout="handleLogout" />
+      </n-drawer-content>
+    </n-drawer>
+  </div>
 </template>
 
 <script setup lang="ts">
-import { computed, h, onMounted, onUnmounted, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
-import {
-  NButton, NForm, NFormItem, NInput, NLayout, NLayoutContent, NLayoutSider, NMenu,
-  useMessage,
-} from 'naive-ui'
-import type { MenuOption } from 'naive-ui'
-import {
-  HomeOutline, DownloadOutline, TimeOutline, FolderOpenOutline, SettingsOutline,
-  DocumentTextOutline, ChatboxEllipsesOutline, SearchOutline, MusicalNotesOutline, TimerOutline,
-  CompassOutline, HeartOutline, CreateOutline, ColorWandOutline, GitCompareOutline,
-} from '@vicons/ionicons5'
-import { NIcon } from 'naive-ui'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { NButton, NForm, NFormItem, NInput, NDrawer, NDrawerContent, NIcon, useMessage } from 'naive-ui'
+import { MenuOutline, ChevronForwardOutline, CloseOutline } from '@vicons/ionicons5'
+import AppNavigation from './AppNavigation.vue'
+import ThemeSwitcher from './ThemeSwitcher.vue'
+import { navigationGroups } from '../navigation'
 import { getAuthSession, login, logout } from '../api'
 import TaskNotificationBridge from './TaskNotificationBridge.vue'
 
 const route = useRoute()
-const router = useRouter()
 const message = useMessage()
 const authLoading = ref(true)
 const authRequired = ref(false)
@@ -90,38 +95,21 @@ const loggingOut = ref(false)
 const username = ref('')
 const password = ref('')
 const isCompactLayout = ref(false)
-const compactQuery = typeof window !== 'undefined' ? window.matchMedia('(max-width: 760px)') : null
+const compactQuery = typeof window !== 'undefined' ? window.matchMedia('(max-width: 900px)') : null
 
 function updateCompactLayout() {
   isCompactLayout.value = compactQuery?.matches ?? false
 }
 
-function renderIcon(icon: any) {
-  return () => h(NIcon, null, { default: () => h(icon) })
-}
-
-const menuOptions: MenuOption[] = [
-  { label: '仪表盘', key: '/', icon: renderIcon(HomeOutline) },
-  { label: '搜索', key: '/search', icon: renderIcon(SearchOutline) },
-  { label: '听歌报告', key: '/listening', icon: renderIcon(MusicalNotesOutline) },
-  { label: '找回遗珠', key: '/rediscover', icon: renderIcon(CompassOutline) },
-  { label: '收藏同步', key: '/favorites', icon: renderIcon(HeartOutline) },
-  { label: '歌单描述', key: '/playlist-desc', icon: renderIcon(CreateOutline) },
-  { label: '生成歌单', key: '/ai-playlist', icon: renderIcon(ColorWandOutline) },
-  { label: '重复歌曲', key: '/duplicates', icon: renderIcon(GitCompareOutline) },
-  { label: '下载', key: '/download', icon: renderIcon(DownloadOutline) },
-  { label: '历史', key: '/history', icon: renderIcon(TimeOutline) },
-  { label: '文件库', key: '/files', icon: renderIcon(FolderOpenOutline) },
-  { label: '设置', key: '/settings', icon: renderIcon(SettingsOutline) },
-  { label: '日志', key: '/logs', icon: renderIcon(DocumentTextOutline) },
-  { label: '定时任务', key: '/cron', icon: renderIcon(TimerOutline) },
-  { label: 'QQ 登录', key: '/qqlogin', icon: renderIcon(ChatboxEllipsesOutline) },
-]
-const activeKey = computed(() => route.path)
-
-function handleMenuClick(key: string) {
-  router.push(key)
-}
+const navigationOpen = ref(false)
+const contentElement = ref<HTMLElement | null>(null)
+const pageTitle = computed(() => navigationGroups.flatMap((group) => group.items).find((item) => item.path === route.path)?.label || '音乐空间')
+watch(() => route.path, async () => {
+  navigationOpen.value = false
+  await nextTick()
+  contentElement.value?.scrollTo({ top: 0, behavior: 'instant' })
+})
+watch(isCompactLayout, (compact) => { if (!compact) navigationOpen.value = false })
 
 async function refreshSession() {
   authLoading.value = true
@@ -205,57 +193,39 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.app-shell { height: 100vh; background: #0b0d11; }
-.app-sider {
-  position: relative;
-  background: rgba(12, 16, 20, .62) !important;
-  backdrop-filter: blur(26px) saturate(1.5);
-  -webkit-backdrop-filter: blur(26px) saturate(1.5);
-  box-shadow: inset -1px 0 0 rgba(255,255,255,.05);
-}
-.brand-lockup { padding: 24px 20px 30px; display: flex; align-items: center; gap: 10px; color: #edf2f3; font-size: 17px; letter-spacing: .16em; font-weight: 700; }
-.brand-note { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 9px; color: #06140f; background: #63e2b7; font-size: 20px; box-shadow: 0 0 22px rgba(99,226,183,.35); }
-.sider-footer { position: absolute; right: 14px; bottom: 18px; left: 14px; display: grid; gap: 8px; color: #8b959c; font-size: 11px; }
-.session-indicator { display: flex; align-items: center; gap: 8px; padding: 8px; border-top: 1px solid rgba(255,255,255,.08); }
-.session-indicator span { width: 7px; height: 7px; border-radius: 50%; background: #63e2b7; box-shadow: 0 0 10px rgba(99,226,183,.7); animation: pulse 2.4s ease-in-out infinite; }
-.content-shell { position: relative; overflow: auto; background: #0b0d11; }
-.content-frame { position: relative; z-index: 1; padding: 30px clamp(20px, 3vw, 48px); }
-.ambient { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
-.content-shell > .ambient { position: sticky; top: 0; height: 0; overflow: visible; z-index: 0; }
-.orb { position: absolute; border-radius: 50%; filter: blur(28px); opacity: .7; }
-.orb-a { width: 420px; height: 420px; left: -80px; top: -120px; background: rgba(99,226,183,.16); animation: drift 18s ease-in-out infinite alternate; }
-.orb-b { width: 360px; height: 360px; right: -60px; bottom: -80px; background: rgba(88,140,196,.14); animation: drift 22s ease-in-out infinite alternate-reverse; }
-.page-fade-enter-active, .page-fade-leave-active { transition: opacity .32s var(--ease, ease), transform .32s cubic-bezier(.22,.8,.32,1), filter .32s ease; }
-.page-fade-enter-from { opacity: 0; transform: translateY(12px); filter: blur(6px); }
-.page-fade-leave-to { opacity: 0; transform: translateY(-6px); filter: blur(4px); }
-.app-sider :deep(.n-menu) { padding-bottom: 78px; }
-.app-sider :deep(.n-menu-item-content) { border-radius: 10px; transition: background .22s, color .22s, transform .22s; }
-.app-sider :deep(.n-menu-item-content:hover) { background: rgba(99,226,183,.1) !important; transform: translateX(2px); }
-.app-sider :deep(.n-menu-item-content--selected) { background: rgba(99,226,183,.16) !important; box-shadow: inset 0 0 0 1px rgba(99,226,183,.18); }
-.app-sider :deep(.n-menu-item-content-header) { letter-spacing: .02em; }
-.login-screen { position: relative; box-sizing: border-box; min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 24px; overflow: hidden; background: #0a0c10; }
-.login-card { position: relative; z-index: 1; box-sizing: border-box; min-width: 0; width: min(100%, 484px); padding: clamp(20px, 5vw, 36px); border: 1px solid rgba(186,206,198,.18); border-radius: 22px; background: rgba(16, 20, 25, .62); backdrop-filter: blur(24px) saturate(1.45); -webkit-backdrop-filter: blur(24px) saturate(1.45); box-shadow: 0 30px 90px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.06); }
-.login-mark { color: #edf2f3; font-size: 14px; font-weight: 700; letter-spacing: .2em; }
-.login-mark span { margin-left: 8px; color: #82918d; font-size: 9px; letter-spacing: .16em; }
-.login-kicker { margin: 36px 0 8px; color: #63e2b7; font-size: 10px; font-weight: 700; letter-spacing: .22em; }
-.login-card h1 { margin: 0; color: #f2f6f4; font-size: 28px; font-weight: 600; }
-.login-copy { margin: 10px 0 28px; color: #929ca1; font-size: 13px; line-height: 1.7; }
-.login-submit { margin-top: 8px; letter-spacing: .06em; }
-.login-footnote { margin: 22px 0 0; color: #657076; font-size: 11px; text-align: center; }
-.auth-loading { position: fixed; inset: 0; display: grid; place-items: center; background: #0a0c10; }
-.auth-loader-mark { position: relative; z-index: 1; color: #63e2b7; font-size: 13px; font-weight: 700; letter-spacing: .2em; animation: breathe 1.3s ease-in-out infinite alternate; }
-@keyframes breathe { to { opacity: .42; transform: translateY(-2px); } }
-@keyframes pulse { 50% { opacity: .45; transform: scale(.8); } }
-@keyframes drift { to { transform: translate3d(36px, 24px, 0) scale(1.08); } }
-@media (prefers-reduced-motion: reduce) {
-  .orb, .session-indicator span, .page-fade-enter-active, .page-fade-leave-active { animation: none; transition: none; }
-  .app-sider :deep(.n-menu-item-content:hover) { transform: none; }
-}
-@media (max-width: 760px) {
-  .brand-lockup { justify-content: center; padding: 20px 0 22px; }
-  .brand-lockup > span:last-child { display: none; }
-  .sider-footer { right: 0; bottom: 12px; left: 0; display: flex; justify-content: center; }
-  .session-indicator { justify-content: center; padding: 7px 0; border-top: 0; font-size: 0; }
-  .content-frame { padding: 20px 14px; }
-}
+.app-shell { height: 100vh; height: 100dvh; display: flex; overflow: hidden; background: var(--page); }
+.app-sider { flex: 0 0 236px; width: 236px; border-right: 1px solid var(--line); z-index: 20; }
+.workspace-shell { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.workspace-header { flex-shrink: 0; height: 72px; display: flex; align-items: center; gap: 14px; padding: 0 36px; border-bottom: 1px solid var(--line); background: var(--sidebar); }
+.breadcrumb { display: flex; align-items: center; gap: 12px; color: var(--text-muted); font-size: 12px; }
+.breadcrumb strong { font-weight: 500; color: var(--text-primary); }
+.workspace-actions { display: flex; gap: 20px; align-items: center; margin-left: auto; }
+.workspace-badge { border-left: 1px solid var(--line); padding-left: 20px; color: var(--text-muted); font-size: 11px; }
+.content-shell { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; outline: none; }
+.content-frame { flex: 1; width: 100%; max-width: 1560px; margin: 0 auto; padding: 36px clamp(24px, 3vw, 48px) 48px; }
+.workspace-footer { display: flex; justify-content: space-between; gap: 16px; padding: 20px 36px; color: var(--text-muted); font-size: 10px; }
+.workspace-footer > span:first-child { font-weight: 650; letter-spacing: .14em; }
+.page-fade-enter-active, .page-fade-leave-active { transition: opacity .16s ease, transform .22s var(--ease); }
+.page-fade-enter-from { opacity: 0; transform: translateY(6px); }
+.page-fade-leave-to { opacity: 0; transform: translateY(-3px); }
+.mobile-nav-close { position: absolute; z-index: 1; top: 10px; right: 10px; }
+.skip-link { position: fixed; top: -80px; left: 16px; z-index: 9999; padding: 12px 18px; border-radius: 10px; background: var(--accent); color: var(--on-accent); }
+.skip-link:focus { top: 12px; }
+.login-theme { position: fixed; top: 24px; right: 28px; z-index: 2; }
+.login-screen, .auth-loading { position: relative; box-sizing: border-box; min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 80px 24px; overflow: hidden; background: var(--page); }
+.ambient { position: absolute; inset: 0; overflow: hidden; pointer-events: none; background: radial-gradient(ellipse at 16% 12%, rgba(var(--accent-rgb), .06), transparent 55%); }
+.orb { position: absolute; border: 1px solid var(--line); border-radius: 50%; width: 700px; height: 700px; right: -300px; bottom: -450px; }
+.orb-b { width: 540px; height: 540px; right: -220px; bottom: -370px; }
+.login-card { position: relative; z-index: 1; min-width: 0; width: min(100%, 450px); padding: 40px; border: 1px solid var(--line); border-radius: 24px; background: var(--surface); box-shadow: var(--shadow-raised); animation: content-in .5s var(--ease); }
+.login-mark { display: flex; align-items: center; gap: 10px; color: var(--text-primary); font-size: 16px; font-weight: 700; letter-spacing: .08em; }
+.login-mark small { margin-left: auto; color: var(--text-muted); font-size: 10px; font-weight: 400; letter-spacing: .02em; }
+.login-note { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; background: var(--accent); color: var(--on-accent); font-size: 21px; }
+.login-kicker { margin: 42px 0 12px; color: var(--accent); font-size: 9px; font-weight: 600; letter-spacing: .18em; }
+.login-card h1 { margin: 0; color: var(--text-primary); font-size: 26px; font-weight: 600; letter-spacing: -.04em; }
+.login-copy { margin: 14px 0 30px; color: var(--text-secondary); font-size: 12px; line-height: 1.9; }
+.login-submit { margin-top: 10px; }
+.login-footnote { margin: 26px 0 0; color: var(--text-muted); font-size: 10px; text-align: center; }
+.auth-loader-mark { position: relative; z-index: 1; color: var(--accent); font-size: 14px; font-weight: 650; letter-spacing: .16em; }
+@media (max-width: 900px) { .workspace-header { padding: 0 20px; height: 64px; } .content-frame { padding: 26px 20px 36px; } }
+@media (max-width: 540px) { .workspace-badge, .breadcrumb > span, .breadcrumb > .n-icon { display: none; } .workspace-header { padding: 0 14px; gap: 8px; } .content-frame { padding: 24px 16px 32px; } .workspace-footer { padding: 18px 16px; } .login-card { padding: 28px 24px; } .login-card h1 { font-size: 24px; } }
 </style>

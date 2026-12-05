@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -625,6 +626,42 @@ func (s *Store) FailedJobs(ctx context.Context, user int64, offset, limit int) (
 		out = append(out, j)
 	}
 	return out, total, rows.Err()
+}
+
+// ReviewJobs paginates actionable queue rows independently of the card overview.
+func (s *Store) ReviewJobs(ctx context.Context, user int64, state, platform, query string, offset, limit int) ([]Job, int, error) {
+	if user <= 0 || (state != Failed && state != NeedsConfirmation) {
+		return nil, 0, errors.New("invalid review queue scope")
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	query = strings.TrimSpace(query)
+	const filter = ` FROM discovery_jobs WHERE user_id=? AND state=?
+ AND (?='' OR json_extract(track_json,'$.platform')=?)
+ AND (?='' OR instr(lower(COALESCE(json_extract(track_json,'$.title'),'') || ' ' || COALESCE(json_extract(track_json,'$.artist'),'') || ' ' || last_error),lower(?))>0)`
+	args := []any{user, state, platform, platform, query, query}
+	var total int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*)`+filter, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT `+jobColumns+filter+` ORDER BY updated DESC,id LIMIT ? OFFSET ?`, append(args, limit, offset)...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	jobs := make([]Job, 0, limit)
+	for rows.Next() {
+		job, err := scanJob(rows)
+		if err != nil {
+			return nil, 0, err
+		}
+		jobs = append(jobs, job)
+	}
+	return jobs, total, rows.Err()
 }
 
 func (s *Store) Claim(ctx context.Context, allowAuto bool) (Job, error) {

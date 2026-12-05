@@ -3,6 +3,7 @@ package discovery
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -14,10 +15,13 @@ func TestRecommendTasteSeedUsesOnlyThatArtist(t *testing.T) {
 		t.Fatal(err)
 	}
 	var artists []string
+	var artistsMu sync.Mutex
 	svc := &Service{Store: store, Library: stubLibrary{}, Taste: &TasteSources{
 		Similar: func(context.Context, string) ([]string, error) { return []string{"相近艺人"}, nil },
 		SearchPage: func(_ context.Context, platform, artist string, _ int) ([]Track, error) {
+			artistsMu.Lock()
 			artists = append(artists, artist)
+			artistsMu.Unlock()
 			if artist != "周杰伦" && artist != "相近艺人" {
 				t.Fatalf("searched %s instead of the library seed", artist)
 			}

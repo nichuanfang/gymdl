@@ -218,7 +218,7 @@ onUnmounted(() => {
 .settings-tabs :deep(.n-tabs-nav) { width: 185px; }
 .settings-tabs-compact :deep(.n-tabs-nav) { width: auto; }
 .section-card { min-height: 500px; background: transparent; }
-.section-help { margin: 0 0 20px; color: #75817b; font-size: 11px; line-height: 1.7; }
+.section-help { margin: 0 0 20px; color: var(--text-muted); font-size: 11px; line-height: 1.7; }
 .restart-alert { margin-bottom: 14px; }
 .cookie-card { margin-top: 20px; background: transparent; }
 </style>

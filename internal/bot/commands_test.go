@@ -215,7 +215,7 @@ func TestEveryMenuCommandHasHandler(t *testing.T) {
 
 // Preserve the user's chosen menu order and all daily control actions.
 func TestBotCommandsKeepUserPreferredOrder(t *testing.T) {
-	want := []string{"ai", "mode", "clear", "recommend", "rediscover", "favorites", "status", "assign_playlist", "playlist_desc", "ai_playlist", "audio_check", "music_tags", "accompaniment", "empty_trash", "help"}
+	want := []string{"clear", "ai", "mode", "assign_playlist", "playlist_desc", "ai_playlist", "rediscover", "recommend", "favorites", "audio_check", "music_tags", "accompaniment", "status", "empty_trash", "help"}
 	commands := botCommands()
 	if len(commands) != len(want) {
 		t.Fatalf("got %d commands, want %d", len(commands), len(want))

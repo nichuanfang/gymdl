@@ -9,6 +9,7 @@
     <n-alert v-if="warning" type="warning" :show-icon="false">{{ warning }}</n-alert>
     <n-alert v-if="error" type="error" :show-icon="false">{{ error }}</n-alert>
 
+    <div class="ai-workspace">
     <n-card size="small" :bordered="false" class="studio-card">
       <p class="field-label">目标歌单</p>
       <div class="mode-row" role="group" aria-label="歌单目标">
@@ -18,8 +19,11 @@
       <n-select
         v-if="mode === 'existing'"
         v-model:value="playlistId"
+        filterable
+        clearable
+        :loading="loading"
         :options="playlistOptions"
-        placeholder="选择一张歌单"
+        placeholder="搜索并选择一张歌单"
         class="field"
       />
       <n-input v-else v-model:value="newName" placeholder="新歌单名称" class="field" />
@@ -77,6 +81,10 @@
         <n-button type="primary" :loading="confirming" :disabled="previewing" @click="confirm">{{ confirmLabel }}</n-button>
       </div>
     </n-card>
+    <div v-else class="ai-preview-placeholder">
+      <span class="preview-symbol">✳</span><p class="preview-eyebrow">A LITTLE INSPIRATION</p><h2>为此刻的心情，<br />选一张专属歌单。</h2><p>选好氛围，或写下你的想法。<br />先浏览预览，满意后再写入歌单。</p><div class="preview-steps"><span>01 写下主题</span><span>02 查看预览</span><span>03 确认收藏</span></div>
+    </div>
+    </div>
   </section>
 </template>
 
@@ -234,24 +242,32 @@ onActivated(() => {
 </script>
 
 <style scoped>
-.studio-page { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
-.studio-card { background: rgba(16, 22, 26, .42); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
+.studio-page { max-width: 1160px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+.studio-card { background: var(--surface); }
 .mode-row, .preset-row, .form-actions, .preview-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.field-label { display: block; margin: 14px 0 0; color: #8ea39b; font-size: 12px; }
+.field-label { display: block; margin: 14px 0 0; color: var(--text-muted); font-size: 12px; }
 .preset-row, .field, .form-actions { margin-top: 8px; }
 .mode-chip {
-  min-height: 30px; padding: 4px 12px; border: 1px solid rgba(171, 190, 184, .16); border-radius: 999px;
-  color: #8c9a94; background: rgba(16, 22, 26, .4); cursor: pointer;
+  min-height: 30px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px;
+  color: var(--text-muted); background: var(--surface); cursor: pointer;
 }
-.mode-chip.active { color: #06140f; border-color: #63e2b7; background: #63e2b7; }
-.studio-help, .intro, .preview-head p { color: #7d8c86; font-size: 12px; line-height: 1.6; }
+.mode-chip.active { color: var(--on-accent); border-color: var(--accent); background: var(--accent); }
+.studio-help, .intro, .preview-head p { color: var(--text-muted); font-size: 12px; line-height: 1.6; }
 .studio-help { margin: 12px 0 0; }
 .preview-head { justify-content: space-between; }
 .preview-head h3 { margin: 0; font-size: 18px; }
 .preview-head p, .intro { margin: 4px 0 0; }
 .preview-list { margin: 14px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
-.preview-list li { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-top: 1px solid rgba(125,150,141,.12); }
-.song-index { width: 1.4em; color: #638078; font-variant-numeric: tabular-nums; font-size: 12px; line-height: 1.6; }
-.preview-list strong { display: block; color: #edf7f3; }
-.preview-list span, .preview-list em { display: block; color: #8ea39b; font-size: 12px; font-style: normal; }
+.preview-list li { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-top: 1px solid var(--line); }
+.song-index { width: 1.4em; color: var(--text-muted); font-variant-numeric: tabular-nums; font-size: 12px; line-height: 1.6; }
+.preview-list strong { display: block; color: var(--text-primary); }
+.preview-list span, .preview-list em { display: block; color: var(--text-muted); font-size: 12px; font-style: normal; }
+.ai-workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 24px; }
+.ai-preview-placeholder { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; min-height: 480px; border: 1px dashed var(--line-strong); border-radius: 18px; padding: 36px; background: radial-gradient(ellipse at 30% 20%, var(--accent-soft), transparent 70%); }
+.preview-symbol { color: var(--accent); font-size: 50px; line-height: 1; margin-bottom: 30px; }
+.preview-eyebrow { color: var(--accent) !important; font-size: 8px !important; letter-spacing: .15em; }
+.ai-preview-placeholder h2 { color: var(--text-primary); margin: 12px 0; font-size: 26px; font-weight: 500; line-height: 1.65; letter-spacing: -.04em; }
+.ai-preview-placeholder p { color: var(--text-muted); font-size: 12px; line-height: 1.9; margin: 0; }
+.preview-steps { display: grid; gap: 12px; margin-top: 36px; color: var(--text-muted); font-size: 10px; letter-spacing: .03em; }
+@media (max-width: 1050px) { .ai-workspace { grid-template-columns: 1fr; } .ai-preview-placeholder { display: none; } }
 </style>

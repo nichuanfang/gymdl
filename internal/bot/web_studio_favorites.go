@@ -17,6 +17,29 @@ func (s webStudio) FavoriteStatus(ctx context.Context) (web.FavoritesPage, error
 	return s.favoritePage(ctx, "")
 }
 
+func (s webStudio) FavoriteReview(ctx context.Context, state, platform, query string, offset, limit int) (web.FavoriteReviewPage, error) {
+	user, err := s.owner()
+	if err != nil {
+		return web.FavoriteReviewPage{}, err
+	}
+	if s.app.discovery == nil || s.app.discovery.Store == nil {
+		return web.FavoriteReviewPage{}, errors.New("收藏服务尚未就绪")
+	}
+	jobs, total, err := s.app.discovery.Store.ReviewJobs(ctx, user, state, platform, query, offset, limit)
+	if err != nil {
+		return web.FavoriteReviewPage{}, errors.New("读取收藏队列失败")
+	}
+	page := web.FavoriteReviewPage{Items: make([]web.FavoriteJob, 0, len(jobs)), Total: total}
+	for _, job := range jobs {
+		page.Items = append(page.Items, web.FavoriteJob{
+			ID: job.ID, Platform: job.Track.Platform, TrackID: job.Track.ID,
+			Title: job.Track.Title, Artist: job.Track.Artist, State: job.State,
+			Label: favoriteJobLabel(job.State), Error: clipStudioText(job.Error, 180),
+		})
+	}
+	return page, nil
+}
+
 func (s webStudio) PreviewFavorite(ctx context.Context, platform string) (web.FavoritePreview, error) {
 	user, err := s.owner()
 	if err != nil {

@@ -28,7 +28,7 @@
     />
     <n-space justify="space-between" align="center" style="margin-top: 16px">
       <n-text depth="3" style="font-size: 11px">每 30 秒刷新一次，保留当前过滤条件</n-text>
-      <n-pagination v-model:page="page" :page-size="pageSize" :item-count="total" @update:page="load" />
+      <n-pagination v-model:page="page" v-model:page-size="pageSize" :page-sizes="[20, 50, 100]" show-size-picker :page-slot="5" :item-count="total" @update:page="load" @update:page-size="page = 1; load()" />
     </n-space>
   </section>
 </template>
@@ -55,7 +55,7 @@ const loading = ref(true)
 const tasks = ref<Task[]>([])
 const total = ref(0)
 const page = ref(1)
-const pageSize = 20
+const pageSize = ref(20)
 const draft = ref<{ q: string; platform: string | null; status: string | null; range: [number, number] | null }>({
   q: '', platform: null, status: null, range: null,
 })
@@ -136,7 +136,7 @@ const columns: DataTableColumns<Task> = [
           trigger: () => h('span', null, row.song_info!.map((song) => song.SongName).join(', ')),
           default: () => h('div', null, row.song_info!.map((song) => `${song.SongName} - ${song.SongArtists}`).join('\n')),
         })
-      : h('span', { style: 'color:#777' }, row.url),
+      : h('span', { style: 'color:var(--text-muted)' }, row.url),
   },
   {
     title: '艺术家', key: 'artist', width: 140, ellipsis: { tooltip: true },
@@ -150,10 +150,10 @@ const columns: DataTableColumns<Task> = [
     title: '错误信息', key: 'error', width: 240,
     render: (row) => row.error
       ? h(NTooltip, { trigger: 'hover', placement: 'top' }, {
-          trigger: () => h('span', { style: 'color:#e88080;font-size:12px' }, row.error!.slice(0, 50) + (row.error!.length > 50 ? '…' : '')),
+          trigger: () => h('span', { style: 'color:var(--danger);font-size:12px' }, row.error!.slice(0, 50) + (row.error!.length > 50 ? '…' : '')),
           default: () => h('pre', { style: 'white-space:pre-wrap;font-size:11px;max-width:500px;margin:0' }, row.error),
         })
-      : h('span', { style: 'color:#666' }, '-'),
+      : h('span', { style: 'color:var(--text-muted)' }, '-'),
   },
   { title: '时间', key: 'created_at', width: 170, render: (row) => formatTime(row.created_at) },
   {
@@ -170,7 +170,7 @@ async function load() {
   const version = ++loadVersion
   loading.value = true
   try {
-    const response = await getTaskHistory((page.value - 1) * pageSize, pageSize, filters.value)
+    const response = await getTaskHistory((page.value - 1) * pageSize.value, pageSize.value, filters.value)
     if (version !== loadVersion) return
     if (response.code === 200 && response.data) {
       tasks.value = response.data.items || []
@@ -202,6 +202,9 @@ onUnmounted(deactivateHistory)
 
 <style scoped>
 .history-page { max-width: 1440px; margin: 0 auto; }
-.total-count { color: #7b8882; font-size: 12px; }
+.total-count { color: var(--text-muted); font-size: 12px; }
 .filter-card { margin-bottom: 14px; background: transparent; }
+@media (max-width: 600px) {
+  .filter-card :deep(.n-space > div), .filter-card :deep(.n-input), .filter-card :deep(.n-select), .filter-card :deep(.n-date-picker) { max-width: 100%; }
+}
 </style>

@@ -84,6 +84,7 @@ func SetupWebRoutesWithTaskManager(rg *gin.RouterGroup, c *config.Config, tm *ta
 	group.POST("/discovery/restore", web.HandleRediscoverRestore)
 	group.GET("/discovery/jobs", web.HandleDiscoveryJobs)
 	group.GET("/discovery/favorites", web.HandleFavorites)
+	group.GET("/discovery/favorites/jobs", web.HandleFavoriteReview)
 	group.POST("/discovery/favorites/preview", web.HandleFavoritePreview)
 	group.POST("/discovery/favorites/bind", web.HandleFavoriteBind)
 	group.POST("/discovery/favorites/pause", web.HandleFavoritePause)

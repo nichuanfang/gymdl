@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1626,5 +1627,64 @@ func TestProcessOneKeepsTheSourceCardAfterEnrich(t *testing.T) {
 	}
 	if notified.ID != id || !notified.Track.TasteRecommended || notified.Track.SourceCard != "cardtoken123456" {
 		t.Fatalf("ingested job lost its source: %+v", notified.Track)
+	}
+}
+
+func TestReviewJobsPaginatesFullQueueAndKeepsOwnerScope(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	for i := 0; i < 125; i++ {
+		if _, err := store.Enqueue(ctx, 42, 42, testTrack(strconv.Itoa(i), fmt.Sprintf("Song %03d", i), "Artist")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.db.Exec(`UPDATE discovery_jobs SET state='needs_confirmation' WHERE user_id=42`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Enqueue(ctx, 99, 99, testTrack("private", "Private song", "Another owner")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`UPDATE discovery_jobs SET state='needs_confirmation' WHERE user_id=99`); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for offset := 0; offset < 125; offset += 12 {
+		jobs, total, err := store.ReviewJobs(ctx, 42, NeedsConfirmation, "", "", offset, 12)
+		if err != nil || total != 125 || len(jobs) == 0 {
+			t.Fatalf("offset=%d jobs=%d total=%d err=%v", offset, len(jobs), total, err)
+		}
+		for _, job := range jobs {
+			if seen[job.ID] || job.User != 42 {
+				t.Fatalf("duplicate or foreign queue row: %s", job.ID)
+			}
+			seen[job.ID] = true
+		}
+	}
+	if len(seen) != 125 {
+		t.Fatalf("pagination lost rows: %d", len(seen))
+	}
+	for _, tc := range []struct {
+		platform, query string
+		want            int
+	}{
+		{"netease", "sOnG 12", 5}, {"qq", "", 0}, {"", "%", 0}, {"", "' OR 1=1 --", 0},
+	} {
+		jobs, total, err := store.ReviewJobs(ctx, 42, NeedsConfirmation, tc.platform, tc.query, 0, 20)
+		if err != nil || total != tc.want || len(jobs) != tc.want {
+			t.Fatalf("platform=%q query=%q jobs=%d total=%d err=%v", tc.platform, tc.query, len(jobs), total, err)
+		}
+	}
+	if _, _, err := store.ReviewJobs(ctx, 0, NeedsConfirmation, "", "", 0, 12); err == nil {
+		t.Fatal("unscoped queue query accepted")
+	}
+	if _, _, err := store.ReviewJobs(ctx, 42, Completed, "", "", 0, 12); err == nil {
+		t.Fatal("non-review state accepted")
+	}
+	if _, err := store.db.Exec(`UPDATE discovery_jobs SET state='failed', last_error='版本不可用' WHERE user_id=42`); err != nil {
+		t.Fatal(err)
+	}
+	jobs, total, err := store.ReviewJobs(ctx, 42, Failed, "netease", "版本不可用", 120, 12)
+	if err != nil || total != 125 || len(jobs) != 5 {
+		t.Fatalf("error search on final page: jobs=%d total=%d err=%v", len(jobs), total, err)
 	}
 }

@@ -9,7 +9,10 @@
     <n-space vertical :size="14">
       <div class="path-toolbar">
         <n-button quaternary size="small" @click="goUp" :disabled="!currentPath || !!appliedQuery">← 上级</n-button>
-        <span class="path-chip">/{{ currentPath }}</span>
+        <nav class="file-breadcrumbs" aria-label="目录路径">
+          <button type="button" @click="enterDirectory('/')">文件库</button>
+          <template v-for="part in pathParts" :key="part.path"><span>/</span><button type="button" @click="enterDirectory(part.path)">{{ part.name }}</button></template>
+        </nav>
       </div>
 
       <n-card size="small" :bordered="false" class="search-card">
@@ -31,6 +34,7 @@
                 :class="{ active: quickFilter === item.value }" @click="setQuickFilter(item.value)">
           {{ item.label }}<span v-if="item.count !== undefined" class="quick-count">{{ item.count }}</span>
         </button>
+        <n-select v-model:value="sortOrder" :options="sortOptions" size="small" class="sort-select" aria-label="文件排序" />
         <span class="quick-summary">{{ summaryText }}</span>
       </div>
 
@@ -64,8 +68,9 @@
         :row-key="(row: FileEntry) => row.path"
         :scroll-x="1120"
       />
-      <div v-if="filteredEntries.length > filePageSize" class="file-pagination">
-        <n-pagination v-model:page="filePage" :page-size="filePageSize" :item-count="filteredEntries.length" />
+      <div v-if="filteredEntries.length" class="file-pagination">
+        <span class="list-pagination-summary">共 {{ filteredEntries.length }} 项</span>
+        <n-pagination v-model:page="filePage" v-model:page-size="filePageSize" :page-sizes="[25, 50, 100]" show-size-picker :page-slot="5" :item-count="filteredEntries.length" />
       </div>
       <n-empty
         v-if="!loading && !searching && !loadError && filteredEntries.length === 0"
@@ -125,10 +130,10 @@ const searching = ref(false)
 const loadError = ref('')
 const entries = ref<FileEntry[]>([])
 const filePage = ref(1)
-const filePageSize = 50
+const filePageSize = ref(50)
 const visibleEntries = computed(() => {
-  const start = (filePage.value - 1) * filePageSize
-  return filteredEntries.value.slice(start, start + filePageSize)
+  const start = (filePage.value - 1) * filePageSize.value
+  return sortedEntries.value.slice(start, start + filePageSize.value)
 })
 const currentPath = ref('')
 const queryDraft = ref('')
@@ -141,6 +146,7 @@ const pendingUploads = ref<PendingWebDAVUpload[]>([])
 const maxResults = 5000
 const quickFilter = ref<'all' | 'recent' | 'lossless' | 'large'>('all')
 const lastPathKey = 'gymdl_files_path'
+let loadVersion = 0
 const loadedAt = ref(0)
 const loadedKey = ref('')
 const fileFreshMs = 30_000
@@ -186,6 +192,19 @@ const filteredEntries = computed(() => {
     return entry.size > 30 * 1024 * 1024
   })
 })
+const sortOrder = ref('newest')
+const sortOptions = [{ label: '最近更新', value: 'newest' }, { label: '名称 A–Z', value: 'name' }, { label: '文件从大到小', value: 'size' }]
+const sortedEntries = computed(() => [...filteredEntries.value].sort((a, b) => {
+  if (a.is_dir !== b.is_dir) return a.is_dir ? -1 : 1
+  if (sortOrder.value === 'name') return a.name.localeCompare(b.name, 'zh-CN', { numeric: true })
+  if (sortOrder.value === 'size') return b.size - a.size
+  return (Date.parse(b.mod_time) || 0) - (Date.parse(a.mod_time) || 0)
+}))
+const pathParts = computed(() => {
+  const parts = currentPath.value.split('/').filter(Boolean)
+  return parts.map((name, index) => ({ name, path: parts.slice(0, index + 1).join('/') }))
+})
+watch([sortOrder, filePageSize], () => { filePage.value = 1 })
 const summaryText = computed(() => {
   const directories = entries.value.filter((entry) => entry.is_dir).length
   if (loading.value && entries.value.length === 0) return '正在读取目录…'
@@ -268,7 +287,7 @@ const columns: DataTableColumns<FileEntry> = [
   { title: '整理路径', key: 'path', width: 250, ellipsis: { tooltip: true }, render: (row) => row.is_dir ? '—' : row.path },
   { title: '大小', key: 'size', width: 100, render: (row) => row.is_dir ? '—' : formatSize(row.size) },
   { title: '格式', key: 'ext', width: 75, render: (row) => row.is_dir ? '' : row.ext.replace('.', '').toUpperCase() },
-  { title: '更新时间', key: 'mod_time', width: 160, sorter: (a, b) => new Date(a.mod_time).getTime() - new Date(b.mod_time).getTime(), render: (row) => formatTime(row.mod_time) },
+  { title: '更新时间', key: 'mod_time', width: 160, render: (row) => formatTime(row.mod_time) },
   {
     title: '操作', key: 'actions', width: 145, fixed: 'right',
     render: (row) => row.is_dir ? null : h(NSpace, { size: 4, wrap: false }, {
@@ -286,16 +305,18 @@ const columns: DataTableColumns<FileEntry> = [
 ]
 
 async function load(path = '/', options: { showPageLoading?: boolean; preserveEntriesOnError?: boolean } = {}): Promise<boolean> {
+  const version = ++loadVersion
   const showPageLoading = options.showPageLoading ?? true
   if (showPageLoading) loading.value = true
   loadError.value = ''
   try {
     const response = await listFiles(path, appliedQuery.value, appliedField.value)
+    if (version !== loadVersion) return false
     if (response.code === 200 && response.data) {
       entries.value = response.data.entries || []
       filePage.value = 1
       currentPath.value = (response.data.path || '').replace(/^\/+|\/+$/g, '')
-      localStorage.setItem(lastPathKey, currentPath.value || '/')
+      try { localStorage.setItem(lastPathKey, currentPath.value || '/') } catch { /* Browsing does not depend on storage. */ }
       target.value = response.data.target || 'local'
       truncated.value = !!response.data.truncated
       loadedAt.value = Date.now()
@@ -307,11 +328,12 @@ async function load(path = '/', options: { showPageLoading?: boolean; preserveEn
       return false
     }
   } catch (error) {
+    if (version !== loadVersion) return false
     if (!options.preserveEntriesOnError) entries.value = []
     loadError.value = error instanceof Error ? `读取文件库失败：${error.message}` : '读取文件库失败'
     return false
   } finally {
-    if (showPageLoading) loading.value = false
+    if (version === loadVersion) loading.value = false
   }
 }
 async function searchLibrary() {
@@ -321,9 +343,10 @@ async function searchLibrary() {
   appliedQuery.value = queryDraft.value.trim()
   appliedField.value = fieldDraft.value
   searching.value = true
+  const searchVersion = loadVersion + 1
   try {
     const loaded = await load(currentPath.value || '/', { showPageLoading: false, preserveEntriesOnError: true })
-    if (!loaded) {
+    if (!loaded && loadVersion === searchVersion) {
       appliedQuery.value = previousQuery
       appliedField.value = previousField
     }
@@ -372,7 +395,8 @@ async function refreshPending() {
 }
 
 onActivated(() => {
-  const remembered = currentPath.value || localStorage.getItem(lastPathKey) || '/'
+  let remembered = currentPath.value || '/'
+  try { remembered = currentPath.value || localStorage.getItem(lastPathKey) || '/' } catch { /* Use the current directory. */ }
   const key = browseKey(currentPath.value || remembered)
   const fresh = entries.value.length > 0 && loadedKey.value === key && Date.now() - loadedAt.value < fileFreshMs
   if (!fresh) void load(remembered)
@@ -383,34 +407,34 @@ onDeactivated(deactivateFiles)
 
 <style scoped>
 .files-page { max-width: 1480px; margin: 0 auto; }
-.file-pagination { display: flex; justify-content: flex-end; margin-top: 14px; }
+.file-pagination { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px; margin-top: 14px; }
 .path-toolbar { display: flex; align-items: center; gap: 10px; min-height: 32px; }
-.path-chip { padding: 4px 10px; border: 1px solid rgba(186,206,198,.14); border-radius: 999px; color: #9aa8a2; background: rgba(16,22,26,.42); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; overflow-wrap: anywhere; }
+.path-chip { padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; color: var(--text-secondary); background: var(--surface); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; overflow-wrap: anywhere; }
 .search-card { background: transparent; }
 .library-search { width: min(100%, 520px); }
 .field-select { width: 130px; }
-.search-hint { margin-top: 10px; color: #788580; font-size: 11px; }
-.search-hint strong { color: #b8c8c1; font-weight: 500; }
+.search-hint { margin-top: 10px; color: var(--text-muted); font-size: 11px; }
+.search-hint strong { color: var(--text-secondary); font-weight: 500; }
 .quick-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 2px 0; }
-.quick-filter { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 4px 11px; border: 1px solid rgba(171,190,184,.16); border-radius: 999px; color: #8c9a94; background: rgba(16,22,26,.4); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); font-size: 11px; cursor: pointer; transition: color .22s var(--ease, ease), border-color .22s var(--ease, ease), background .22s var(--ease, ease), transform .22s var(--ease, ease); }
-.quick-filter:hover { color: #d5e5df; border-color: rgba(99,226,183,.35); transform: translateY(-1px); }
-.quick-filter.active { color: #06140f; border-color: #63e2b7; background: #63e2b7; }
-.quick-count { min-width: 16px; padding: 0 5px; border-radius: 999px; background: rgba(255,255,255,.1); font-size: 9px; line-height: 16px; text-align: center; }
-.quick-filter.active .quick-count { background: rgba(6,20,15,.18); }
-.quick-summary { margin-left: auto; color: #65736d; font-size: 10px; }
+.quick-filter { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 4px 11px; border: 1px solid var(--line); border-radius: 999px; color: var(--text-muted); background: var(--surface); font-size: 11px; cursor: pointer; transition: color .22s var(--ease, ease), border-color .22s var(--ease, ease), background .22s var(--ease, ease), transform .22s var(--ease, ease); }
+.quick-filter:hover { color: var(--text-primary); border-color: rgba(var(--accent-rgb), .35); transform: translateY(-1px); }
+.quick-filter.active { color: var(--on-accent); border-color: var(--accent); background: var(--accent); }
+.quick-count { min-width: 16px; padding: 0 5px; border-radius: 999px; background: rgba(var(--neutral-rgb), .1); font-size: 9px; line-height: 16px; text-align: center; }
+.quick-filter.active .quick-count { background: rgba(var(--neutral-rgb), .13); }
+.quick-summary { margin-left: auto; color: var(--text-muted); font-size: 10px; }
 .pending-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.pending-list { margin: 8px 0 0; padding-left: 18px; color: #a7b2ad; font-size: 11px; }
+.pending-list { margin: 8px 0 0; padding-left: 18px; color: var(--text-secondary); font-size: 11px; }
 .pending-list li { margin-top: 4px; overflow-wrap: anywhere; }
-.pending-error { color: #c98f76; }
-:global(.files-page .directory-link) { appearance: none; padding: 0; border: 0; background: transparent; color: #75d8b4; cursor: pointer; font: inherit; text-align: left; }
-:global(.files-page .directory-link:hover) { color: #a4f5d6; }
-:global(.files-page .directory-link:focus-visible) { border-radius: 2px; outline: 2px solid #63e2b7; outline-offset: 3px; }
-.file-name { color: #d9e2df; }
+.pending-error { color: var(--warning); }
+:global(.files-page .directory-link) { appearance: none; padding: 0; border: 0; background: transparent; color: var(--accent); cursor: pointer; font: inherit; text-align: left; }
+:global(.files-page .directory-link:hover) { color: var(--accent); }
+:global(.files-page .directory-link:focus-visible) { border-radius: 2px; outline: 2px solid var(--accent); outline-offset: 3px; }
+.file-name { color: var(--text-primary); }
 :global(.n-card.preview-modal) { width: min(520px, calc(100vw - 32px)); }
 .preview-body { padding: 8px 4px 4px; text-align: center; }
-.preview-art { display: grid; place-items: center; width: 112px; height: 112px; margin: 0 auto 18px; border: 1px solid rgba(99,226,183,.26); border-radius: 26px; color: #63e2b7; background: radial-gradient(circle at 30% 25%, rgba(99,226,183,.22), rgba(30,40,39,.4) 65%); font-size: 52px; }
-.preview-name { margin: 0; color: #edf4f1; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
-.preview-subtitle { margin: 7px 0 20px; color: #7d8984; font-size: 10px; letter-spacing: .12em; }
+.preview-art { display: grid; place-items: center; width: 112px; height: 112px; margin: 0 auto 18px; border: 1px solid rgba(var(--accent-rgb), .26); border-radius: 26px; color: var(--accent); background: radial-gradient(circle at 30% 25%, rgba(var(--accent-rgb), .22), var(--surface) 65%); font-size: 52px; }
+.preview-name { margin: 0; color: var(--text-primary); font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.preview-subtitle { margin: 7px 0 20px; color: var(--text-muted); font-size: 10px; letter-spacing: .12em; }
 .audio-player { width: 100%; height: 42px; }
 @media (prefers-reduced-motion: reduce) {
   .quick-filter:hover { transform: none; }
@@ -419,4 +443,9 @@ onDeactivated(deactivateFiles)
   .library-search { width: 100%; }
   .field-select { width: 100%; }
 }
+.file-breadcrumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; min-width: 0; color: var(--text-muted); font-size: 11px; }
+.file-breadcrumbs button { border: 0; padding: 4px; background: transparent; color: var(--text-secondary); font-size: 11px; overflow-wrap: anywhere; }
+.file-breadcrumbs button:hover { color: var(--accent); }
+.sort-select { width: 140px; margin-left: auto; }
+@media (max-width: 600px) { .sort-select { margin-left: 0; } }
 </style>

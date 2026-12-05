@@ -181,6 +181,8 @@ export interface FavoritePreview {
 }
 
 export const getFavorites = () => get<FavoritesPage>('/discovery/favorites')
+export const getFavoriteReview = (state: string, platform: string, q: string, offset: number, limit: number) =>
+  get<{ items: FavoriteJob[]; total: number }>('/discovery/favorites/jobs', { state, platform: platform === 'all' ? undefined : platform, q: q || undefined, offset, limit })
 export const previewFavorites = (platform: string) => post<FavoritePreview>('/discovery/favorites/preview', { platform })
 export const bindFavorites = (token: string) => post<FavoritesPage>('/discovery/favorites/bind', { token })
 export const pauseFavorites = (platform: string, paused: boolean) => post<FavoritesPage>('/discovery/favorites/pause', { platform, paused })

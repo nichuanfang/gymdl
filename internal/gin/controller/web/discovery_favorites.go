@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -66,6 +67,44 @@ type FavoriteJob struct {
 type FavoriteSample struct {
 	Title  string `json:"title"`
 	Artist string `json:"artist"`
+}
+
+type FavoriteReviewPage struct {
+	Items []FavoriteJob `json:"items"`
+	Total int           `json:"total"`
+}
+
+type FavoriteReviewAPI interface {
+	FavoriteReview(ctx context.Context, state, platform, query string, offset, limit int) (FavoriteReviewPage, error)
+}
+
+func HandleFavoriteReview(c *gin.Context) {
+	state := c.DefaultQuery("state", "needs_confirmation")
+	platform := strings.TrimSpace(c.Query("platform"))
+	offset, offsetErr := strconv.Atoi(c.DefaultQuery("offset", "0"))
+	limit, limitErr := strconv.Atoi(c.DefaultQuery("limit", "12"))
+	query := strings.TrimSpace(c.Query("q"))
+	if (state != "failed" && state != "needs_confirmation") || (platform != "" && favoritePlatform(platform) == "") ||
+		offsetErr != nil || limitErr != nil || offset < 0 || limit < 1 || limit > 100 || utf8.RuneCountInString(query) > 200 {
+		response.Fail(c, http.StatusBadRequest, "队列筛选参数无效")
+		return
+	}
+	api, ok := currentFavoritesAPI().(FavoriteReviewAPI)
+	if !ok {
+		response.Fail(c, http.StatusServiceUnavailable, "收藏服务尚未就绪")
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+	defer cancel()
+	if platform != "" {
+		platform = favoritePlatform(platform)
+	}
+	page, err := api.FavoriteReview(ctx, state, platform, query, offset, limit)
+	if err != nil {
+		writeFavoriteError(c, err)
+		return
+	}
+	response.Success(c, page)
 }
 
 type FavoritePreview struct {
