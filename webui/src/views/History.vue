@@ -24,7 +24,7 @@
       :bordered="false"
       :row-key="(row: Task) => row.id"
       :max-height="620"
-      :scroll-x="900"
+      :scroll-x="1120"
     />
     <n-space justify="space-between" align="center" style="margin-top: 16px">
       <n-text depth="3" style="font-size: 11px">每 30 秒刷新一次，保留当前过滤条件</n-text>
@@ -61,6 +61,7 @@ const draft = ref<{ q: string; platform: string | null; status: string | null; r
 })
 const filters = ref<TaskHistoryFilters>({})
 let timer: ReturnType<typeof setInterval> | null = null
+let loadVersion = 0
 
 const platformOptions = [
   { label: '网易云', value: 'netease' }, { label: 'QQ 音乐', value: 'qq' },
@@ -129,7 +130,7 @@ const columns: DataTableColumns<Task> = [
     render: (row) => h(NTag, { size: 'small' }, { default: () => platformLabel(row.platform) }),
   },
   {
-    title: '歌曲', key: 'song',
+    title: '歌曲', key: 'song', width: 240,
     render: (row) => row.song_info?.length
       ? h(NTooltip, { trigger: 'hover' }, {
           trigger: () => h('span', null, row.song_info!.map((song) => song.SongName).join(', ')),
@@ -166,17 +167,20 @@ const columns: DataTableColumns<Task> = [
 ]
 
 async function load() {
+  const version = ++loadVersion
   loading.value = true
   try {
     const response = await getTaskHistory((page.value - 1) * pageSize, pageSize, filters.value)
+    if (version !== loadVersion) return
     if (response.code === 200 && response.data) {
       tasks.value = response.data.items || []
       total.value = response.data.total || 0
     } else message.error(response.message || '加载下载历史失败')
   } catch (error) {
+    if (version !== loadVersion) return
     message.error(error instanceof Error ? `加载下载历史失败：${error.message}` : '加载下载历史失败')
   } finally {
-    loading.value = false
+    if (version === loadVersion) loading.value = false
   }
 }
 
@@ -186,6 +190,7 @@ function activateHistory() {
   timer = setInterval(() => void load(), 30000)
 }
 function deactivateHistory() {
+  loadVersion++
   if (timer) clearInterval(timer)
   timer = null
 }

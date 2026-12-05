@@ -2,15 +2,22 @@
   <section class="dashboard-page">
     <PageHeading eyebrow="OVERVIEW / SYSTEM HEALTH" title="仪表盘">
       <template #actions>
-        <div class="refresh-note">
+        <div v-if="!loadError" class="refresh-note">
           <span class="pulse-dot" />
           {{ checkedAtLabel }}
         </div>
       </template>
     </PageHeading>
 
+    <n-alert v-if="loadError" type="error" :show-icon="false" class="load-error">
+      <div class="error-content">
+        <span>{{ loadError }}<template v-if="status">，以下保留上次成功读取的数据。</template></span>
+        <n-button size="small" :loading="loading" @click="load">重试</n-button>
+      </div>
+    </n-alert>
     <n-spin :show="loading && !status">
-      <div class="metric-grid">
+      <div v-if="!status && loading" class="loading-state">正在读取系统状态…</div>
+      <div v-if="status" class="metric-grid">
         <article class="metric-card accent">
           <span class="metric-label">正在下载</span>
           <strong>{{ metrics.running }}</strong>
@@ -33,7 +40,7 @@
         </article>
       </div>
 
-      <section class="service-section">
+      <section v-if="status" class="service-section">
         <div class="section-heading">
           <div>
             <p class="eyebrow">CONNECTED SERVICES</p>
@@ -55,7 +62,7 @@
         </n-grid>
       </section>
 
-      <footer class="runtime-strip">
+      <footer v-if="status" class="runtime-strip">
         <div><span>运行时长</span><strong>{{ formatUptime(status?.uptime || 0) }}</strong></div>
         <div><span>Go 版本</span><strong>{{ status?.go_version || '—' }}</strong></div>
         <div><span>应用版本</span><strong>{{ status?.version || '—' }}</strong></div>
@@ -66,12 +73,13 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { NGrid, NGridItem, NSpin } from 'naive-ui'
+import { NAlert, NButton, NGrid, NGridItem, NSpin } from 'naive-ui'
 import { getDashboardSummary } from '../api'
 import PageHeading from '../components/PageHeading.vue'
 import type { SystemStatus, ServiceStatus } from '../types'
 
 const loading = ref(true)
+const loadError = ref('')
 const status = ref<SystemStatus | null>(null)
 const services = ref<ServiceStatus[]>([])
 
@@ -115,15 +123,19 @@ let disposed = false
 
 async function load() {
   if (requestInFlight || disposed) return
+  if (refreshTimer) clearTimeout(refreshTimer)
+  refreshTimer = null
   requestInFlight = true
+  loading.value = true
   try {
     const res = await getDashboardSummary()
     if (res.code === 200 && res.data) {
       status.value = res.data
       services.value = res.data.services || []
-    }
+      loadError.value = ''
+    } else loadError.value = res.message || '无法读取系统状态'
   } catch {
-    // Leave the last cached snapshot visible if a later refresh fails.
+    loadError.value = '无法读取系统状态，请检查服务连接后重试'
   } finally {
     loading.value = false
     requestInFlight = false
@@ -153,6 +165,9 @@ onUnmounted(() => {
 
 <style scoped>
 .dashboard-page { max-width: 1440px; margin: 0 auto; }
+.loading-state { padding: 48px 16px; color: #9eada8; text-align: center; }
+.load-error { margin-bottom: 16px; }
+.error-content { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .section-heading { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; }
 .eyebrow { margin: 0 0 7px; color: #638078; font-size: 10px; font-weight: 700; letter-spacing: .19em; }
 .refresh-note { display: flex; align-items: center; gap: 9px; color: #788580; font-size: 11px; }

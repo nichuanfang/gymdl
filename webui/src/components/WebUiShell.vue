@@ -43,7 +43,7 @@
       <n-menu :options="menuOptions" :value="activeKey" @update:value="handleMenuClick" />
       <div class="sider-footer">
         <div class="session-indicator"><span />{{ authRequired ? '已登录' : '本地控制台' }}</div>
-        <n-button v-if="authRequired" quaternary size="small" @click="handleLogout">退出登录</n-button>
+        <n-button v-if="authRequired" quaternary size="small" :loading="loggingOut" @click="handleLogout">退出登录</n-button>
       </div>
     </n-layout-sider>
     <n-layout-content class="content-shell">
@@ -86,6 +86,7 @@ const authRequired = ref(false)
 const authenticated = ref(true)
 const authSessionUnavailable = ref(false)
 const loggingIn = ref(false)
+const loggingOut = ref(false)
 const username = ref('')
 const password = ref('')
 const isCompactLayout = ref(false)
@@ -143,6 +144,7 @@ async function refreshSession() {
 }
 
 async function handleLogin() {
+  if (loggingIn.value) return
   if (!username.value.trim() || !password.value) {
     message.warning('请输入用户名和密码')
     return
@@ -157,17 +159,31 @@ async function handleLogin() {
     } else {
       message.error(response.message || '登录失败')
     }
+  } catch {
+    message.error('登录失败，无法连接服务，请稍后重试')
   } finally {
     loggingIn.value = false
   }
 }
 
 async function handleLogout() {
-  await logout()
-  authenticated.value = false
-  username.value = ''
-  password.value = ''
-  message.success('已退出登录')
+  if (loggingOut.value) return
+  loggingOut.value = true
+  try {
+    const response = await logout()
+    if (response.code !== 200) {
+      message.error(response.message || '退出登录失败，请重试')
+      return
+    }
+    authenticated.value = false
+    username.value = ''
+    password.value = ''
+    message.success('已退出登录')
+  } catch {
+    message.error('退出登录失败，无法连接服务，请重试')
+  } finally {
+    loggingOut.value = false
+  }
 }
 
 function handleUnauthorized() {
@@ -217,8 +233,8 @@ onUnmounted(() => {
 .app-sider :deep(.n-menu-item-content:hover) { background: rgba(99,226,183,.1) !important; transform: translateX(2px); }
 .app-sider :deep(.n-menu-item-content--selected) { background: rgba(99,226,183,.16) !important; box-shadow: inset 0 0 0 1px rgba(99,226,183,.18); }
 .app-sider :deep(.n-menu-item-content-header) { letter-spacing: .02em; }
-.login-screen { position: relative; min-height: 100vh; display: grid; place-items: center; padding: 24px; overflow: hidden; background: #0a0c10; }
-.login-card { position: relative; z-index: 1; width: min(100%, 410px); padding: 36px; border: 1px solid rgba(186,206,198,.18); border-radius: 22px; background: rgba(16, 20, 25, .62); backdrop-filter: blur(24px) saturate(1.45); -webkit-backdrop-filter: blur(24px) saturate(1.45); box-shadow: 0 30px 90px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.06); }
+.login-screen { position: relative; box-sizing: border-box; min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 24px; overflow: hidden; background: #0a0c10; }
+.login-card { position: relative; z-index: 1; box-sizing: border-box; min-width: 0; width: min(100%, 484px); padding: clamp(20px, 5vw, 36px); border: 1px solid rgba(186,206,198,.18); border-radius: 22px; background: rgba(16, 20, 25, .62); backdrop-filter: blur(24px) saturate(1.45); -webkit-backdrop-filter: blur(24px) saturate(1.45); box-shadow: 0 30px 90px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.06); }
 .login-mark { color: #edf2f3; font-size: 14px; font-weight: 700; letter-spacing: .2em; }
 .login-mark span { margin-left: 8px; color: #82918d; font-size: 9px; letter-spacing: .16em; }
 .login-kicker { margin: 36px 0 8px; color: #63e2b7; font-size: 10px; font-weight: 700; letter-spacing: .22em; }

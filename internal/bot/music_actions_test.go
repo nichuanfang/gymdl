@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -265,5 +267,144 @@ func TestRemoveMusicActionRowKeepsOtherSongs(t *testing.T) {
 	}
 	if got := updated.InlineKeyboard[0][0].Data; got != "play|second-token" {
 		t.Fatalf("remaining play callback = %q, want %q", got, "play|second-token")
+	}
+}
+
+func TestMusicPlaybackAcknowledgesBeforeSendingAndReportsFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		missing    bool
+		failUpload bool
+		failAck    bool
+	}{
+		{name: "success"},
+		{name: "missing file", missing: true},
+		{name: "upload failure", failUpload: true},
+		{name: "acknowledgement failure", failAck: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := make(chan string, 8)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				method := filepath.Base(r.URL.Path)
+				calls <- method
+				w.Header().Set("Content-Type", "application/json")
+				if (method == "sendAudio" && tc.failUpload) || (method == "answerCallbackQuery" && tc.failAck) {
+					fmt.Fprint(w, `{"ok":false,"error_code":400,"description":"request failed"}`)
+					return
+				}
+				if method == "answerCallbackQuery" {
+					fmt.Fprint(w, `{"ok":true,"result":true}`)
+					return
+				}
+				if method == "sendMessage" {
+					var body map[string]string
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil || !strings.Contains(body["text"], "播放失败") {
+						t.Errorf("missing persistent playback error: %v", err)
+					}
+				}
+				fmt.Fprint(w, `{"ok":true,"result":{"message_id":43,"chat":{"id":10,"type":"private"},"audio":{"file_id":"sample"}}}`)
+			}))
+			defer server.Close()
+			api, err := tb.NewBot(tb.Settings{Offline: true, Synchronous: true, Token: "1:test", URL: server.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			app := &BotApp{bot: api}
+			api.Handle(&musicActionCallbackEndpoint, app.HandleMusicActionCallback)
+			file := filepath.Join(t.TempDir(), "song.mp3")
+			if !tc.missing {
+				if err := os.WriteFile(file, []byte("sample audio"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			token, markup := app.musicActionMarkup(&music.SongInfo{MusicPath: file, Tidy: "LOCAL"}, "")
+			chat := &tb.Chat{ID: 10, Type: tb.ChatPrivate}
+			message := &tb.Message{ID: 42, Chat: chat}
+			app.setMusicActionMessages([]string{token}, message, markup, 20, 10)
+			click := func() {
+				api.ProcessUpdate(tb.Update{Callback: &tb.Callback{ID: "play", Sender: &tb.User{ID: 20}, Message: message, Data: "\fmusic_action|play|" + token}})
+			}
+			want := []string{"answerCallbackQuery"}
+			if !tc.failAck {
+				if !tc.missing {
+					want = append(want, "sendAudio")
+				}
+				if tc.missing || tc.failUpload {
+					want = append(want, "sendMessage")
+				}
+			}
+			for attempt := 0; attempt < 2; attempt++ {
+				click()
+				var got []string
+				for len(calls) > 0 {
+					got = append(got, <-calls)
+				}
+				if !reflect.DeepEqual(got, want) {
+					t.Fatalf("attempt %d: calls = %v, want %v", attempt, got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestMusicPlaybackRejectsConcurrentClicks(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	calls := make(chan string, 8)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		method := filepath.Base(r.URL.Path)
+		calls <- method
+		w.Header().Set("Content-Type", "application/json")
+		if method == "answerCallbackQuery" {
+			fmt.Fprint(w, `{"ok":true,"result":true}`)
+			return
+		}
+		if method == "sendAudio" {
+			close(started)
+			<-release
+		}
+		fmt.Fprint(w, `{"ok":true,"result":{"message_id":43,"chat":{"id":10,"type":"private"},"audio":{"file_id":"sample"}}}`)
+	}))
+	defer server.Close()
+	defer close(release)
+	api, err := tb.NewBot(tb.Settings{Offline: true, Synchronous: true, Token: "1:test", URL: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &BotApp{bot: api}
+	api.Handle(&musicActionCallbackEndpoint, app.HandleMusicActionCallback)
+	file := filepath.Join(t.TempDir(), "song.mp3")
+	if err := os.WriteFile(file, []byte("sample audio"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	token, markup := app.musicActionMarkup(&music.SongInfo{MusicPath: file, Tidy: "LOCAL"}, "")
+	chat := &tb.Chat{ID: 10, Type: tb.ChatPrivate}
+	message := &tb.Message{ID: 42, Chat: chat}
+	app.setMusicActionMessages([]string{token}, message, markup, 20, 10)
+	click := func(id string) {
+		api.ProcessUpdate(tb.Update{Callback: &tb.Callback{ID: id, Sender: &tb.User{ID: 20}, Message: message, Data: "\fmusic_action|play|" + token}})
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); click("first") }()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("audio upload did not start")
+	}
+	click("second")
+	var got []string
+	for len(calls) > 0 {
+		got = append(got, <-calls)
+	}
+	want := []string{"answerCallbackQuery", "sendAudio", "answerCallbackQuery"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("concurrent playback calls = %v, want %v", got, want)
+	}
+	// Let the blocked upload finish before the test server is closed.
+	release <- struct{}{}
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("playback did not finish")
 	}
 }

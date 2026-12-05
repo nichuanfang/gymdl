@@ -35,13 +35,15 @@ func Open(path string) (*sql.DB, error) {
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
-	if err := db.Ping(); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("connect SQLite database: %w", err)
-	}
+	// Ping reads the schema and can encounter another connection's transient
+	// lock, so configure the wait before issuing the first read.
 	if _, err := db.Exec(`PRAGMA busy_timeout = 5000`); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("configure SQLite busy timeout: %w", err)
+	}
+	if err := db.Ping(); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("connect SQLite database: %w", err)
 	}
 	if path != ":memory:" {
 		if _, err := db.Exec(`PRAGMA journal_mode = WAL`); err != nil {

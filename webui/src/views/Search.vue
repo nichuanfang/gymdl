@@ -529,6 +529,8 @@ onUnmounted(() => {
   .search-toolbar, .result-row, .result-toolbar, .pagination-bar { align-items: stretch; flex-direction: column; }
   .search-toolbar { display: flex; }
   .result-row { grid-template-columns: 1fr; }
+  .keyword-group { flex: 0 0 auto; min-width: 0; }
+  .pagination-controls { flex-wrap: wrap; }
   .filter-query, .filter-platform, .filter-vip, .keyword-group { width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) {

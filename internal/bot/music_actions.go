@@ -259,11 +259,18 @@ func (app *BotApp) HandleMusicActionCallback(c tb.Context) error {
 		_ = c.Respond(&tb.CallbackResponse{Text: "正在提交下载…"})
 		return app.downloadOtherMusicSource(c, action)
 	case "play":
+		if !app.setMusicActionBusy(token, true) {
+			return c.Respond(&tb.CallbackResponse{Text: "正在发送歌曲，请稍候。"})
+		}
+		defer app.setMusicActionBusy(token, false)
+		if err := c.Respond(&tb.CallbackResponse{Text: "正在发送歌曲…"}); err != nil {
+			return err
+		}
 		if err := app.sendMusicActionAudio(c, action); err != nil {
 			utils.WarnWithFormat("[Telegram] 播放入库歌曲失败: %v", err)
-			return c.Respond(&tb.CallbackResponse{Text: "播放失败：文件可能已不存在，或 Telegram 无法发送该文件。", ShowAlert: true})
+			return c.Send("播放失败：文件可能已不存在，或 Telegram 无法发送该文件，请稍后重试。")
 		}
-		return c.Respond(&tb.CallbackResponse{Text: "歌曲已发送"})
+		return nil
 	case "delete":
 		markup := &tb.ReplyMarkup{}
 		confirm := markup.Data("确认删除", musicActionCallbackUnique, "confirm_delete", token)
