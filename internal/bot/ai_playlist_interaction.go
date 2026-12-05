@@ -509,7 +509,7 @@ func (app *BotApp) HandleAIPlaylistCallback(c tb.Context) error {
 		if session.draft == nil {
 			return c.Respond(&tb.CallbackResponse{Text: "请先生成预览，再补充调整要求", ShowAlert: true})
 		}
-		updated, ok := app.setAIPlaylistAwaitingInput(token, true, "请直接发送补充要求，系统会按新要求重新生成预览。")
+		updated, ok := app.setAIPlaylistAwaitingInput(token, true, "请发送调整要求。")
 		if !ok {
 			return c.Respond(&tb.CallbackResponse{Text: "AI 歌单会话已过期", ShowAlert: true})
 		}
@@ -949,8 +949,8 @@ func (app *BotApp) beginAIPlaylistCommit(c tb.Context, session pendingAIPlaylist
 		app.setAIPlaylistSessionProcessing(claimed.token, false)
 		return c.Respond(&tb.CallbackResponse{Text: "另一项歌单维护正在运行，请稍后重试。"})
 	}
-	_ = c.Respond(&tb.CallbackResponse{Text: "已确认，正在复核并生成歌单…"})
-	if err := c.Edit("⏳ 已确认，正在复核目标歌单并写入曲目…", &tb.ReplyMarkup{}); err != nil {
+	_ = c.Respond(&tb.CallbackResponse{Text: "正在保存歌单…"})
+	if err := c.Edit("⏳ 正在保存歌单…", &tb.ReplyMarkup{}); err != nil {
 		app.finishAIPlaylistRun(claimed.chatID)
 		app.setAIPlaylistSessionProcessing(claimed.token, false)
 		return err
@@ -2221,7 +2221,7 @@ func formatAIPlaylistSession(session pendingAIPlaylistSession) string {
 	}
 	var text strings.Builder
 	if session.creating && session.pendingWrite {
-		fmt.Fprintf(&text, "继续创建\n\n%s\n\n上次已确认。\n继续后会补上预览里的歌。", aiPlaylistDisplayValue(session.newPlaylistName, 80))
+		fmt.Fprintf(&text, "继续创建\n\n%s\n\n上次创建尚未完成。", aiPlaylistDisplayValue(session.newPlaylistName, 80))
 		if session.notice != "" {
 			text.WriteString("\n\n")
 			text.WriteString(session.notice)
@@ -2229,7 +2229,7 @@ func formatAIPlaylistSession(session pendingAIPlaylistSession) string {
 		return text.String()
 	}
 	if session.creating && session.awaitingName {
-		text.WriteString("新建歌单\n\n发送歌单名称。\n确认预览前不会创建歌单。")
+		text.WriteString("新建歌单\n\n发送歌单名称。")
 		if session.notice != "" {
 			text.WriteString("\n\n")
 			text.WriteString(session.notice)
@@ -2237,7 +2237,7 @@ func formatAIPlaylistSession(session pendingAIPlaylistSession) string {
 		return text.String()
 	}
 	if session.operation == playlistSuggest && session.draft == nil {
-		text.WriteString("找歌\n\n发送音乐主题或调整要求。")
+		text.WriteString("找歌\n\n想听什么？")
 		writeAIPlaylistNotice(&text, session)
 		return text.String()
 	}
@@ -2245,12 +2245,12 @@ func formatAIPlaylistSession(session pendingAIPlaylistSession) string {
 		text.WriteString("🎵 歌单管理")
 		var lines []string
 		if len(session.playlists) == 0 {
-			lines = append(lines, "还没有可用歌单。", "可以直接新建。")
+			lines = append(lines, "暂无歌单。")
 		} else if len(session.resumePlaylists) > 0 {
-			lines = append(lines, "也可以继续上次未完成的写入。")
+			lines = append(lines, "有未完成的写入。")
 		}
 		if len(session.createIntents) > 0 {
-			lines = append(lines, "也可以继续上次确认过的新建。")
+			lines = append(lines, "有未完成的新建歌单。")
 		}
 		if notice := strings.TrimSpace(session.notice); notice != "" && !(session.awaitingSeed && notice == aiPlaylistSeedNotice()) {
 			lines = append(lines, notice)
@@ -2261,7 +2261,7 @@ func formatAIPlaylistSession(session pendingAIPlaylistSession) string {
 		}
 		if pages := (aiPlaylistMenuItemCount(session) + aiPlaylistTargetPageSize - 1) / aiPlaylistTargetPageSize; pages > 1 {
 			page := min(session.targetPage, pages-1)
-			fmt.Fprintf(&text, "\n\n第 %d / %d 页 · 共 %d 个可选目标", page+1, pages, aiPlaylistMenuItemCount(session))
+			fmt.Fprintf(&text, "\n\n第 %d / %d 页 · 共 %d 张", page+1, pages, aiPlaylistMenuItemCount(session))
 		}
 		return text.String()
 	}
@@ -2280,16 +2280,16 @@ func formatAIPlaylistSession(session pendingAIPlaylistSession) string {
 	}
 	if session.creating && session.draft == nil {
 		fmt.Fprintf(&text, "新建歌单\n\n%s", aiPlaylistDisplayValue(session.newPlaylistName, 80))
-		writeAIPlaylistThemeLead(&text, session, true)
+		writeAIPlaylistThemeLead(&text, session)
 		writeAIPlaylistNotice(&text, session)
 		return text.String()
 	}
 	if session.pendingWrite {
 		fmt.Fprintf(&text, "继续写入\n\n%s", aiPlaylistDisplayValue(session.target.Name, 80))
 		if plan, ok := session.resumePlans[session.target.ID]; ok && plan.Replace {
-			text.WriteString("\n\n有一份未完成的替换计划。\n继续后会先复核，再替换。")
+			text.WriteString("\n\n有未完成的替换计划。")
 		} else {
-			text.WriteString("\n\n上次的写入还没完成。\n继续后会先复核，再补上缺少的歌。")
+			text.WriteString("\n\n上次写入尚未完成。")
 		}
 		if session.notice != "" {
 			text.WriteString("\n\n")
@@ -2305,18 +2305,17 @@ func formatAIPlaylistSession(session pendingAIPlaylistSession) string {
 		if description := aiPlaylistDisplayValue(playlistTheme(session.target), 160); description != "" {
 			fmt.Fprintf(&text, "\n%s", description)
 		}
-		text.WriteString("\n\n补充保留原歌；智能生成会重新编排整张歌单。\n请选择要进行的操作。")
 		if len(session.savedPreviews) > 0 {
-			text.WriteString("\n未确认的预览已暂存，再次进入对应操作可继续。")
+			text.WriteString("\n有已暂存的预览。")
 		}
 		writeAIPlaylistNotice(&text, session)
 		return text.String()
 	}
 	if session.managing && (session.operation == playlistAppend || session.operation == playlistReorder) {
 		if session.operation == playlistAppend {
-			fmt.Fprintf(&text, "歌单补充\n\n%s\n\n发送补歌要求，推荐当前歌单尚未收录的新歌。\n确认后添加新歌，保留原有歌曲及顺序。", aiPlaylistDisplayValue(session.target.Name, 80))
+			fmt.Fprintf(&text, "歌单补充\n\n%s\n\n想补充什么歌？", aiPlaylistDisplayValue(session.target.Name, 80))
 		} else {
-			fmt.Fprintf(&text, "调整顺序\n\n%s\n\n发送排序要求，例如：按艺人排序、按年份从早到晚。\n确认后只调整顺序，保留全部曲目。", aiPlaylistDisplayValue(session.target.Name, 80))
+			fmt.Fprintf(&text, "调整顺序\n\n%s\n\n发送排序要求，或选择下方的排序方式。", aiPlaylistDisplayValue(session.target.Name, 80))
 		}
 		writeAIPlaylistNotice(&text, session)
 		return text.String()
@@ -2330,11 +2329,9 @@ func formatAIPlaylistSession(session pendingAIPlaylistSession) string {
 	if description := aiPlaylistDisplayValue(playlistTheme(session.target), 160); description != "" {
 		fmt.Fprintf(&text, "\n%s", description)
 	}
-	writeAIPlaylistThemeLead(&text, session, false)
+	writeAIPlaylistThemeLead(&text, session)
 	if session.target.SongCount > 0 {
-		fmt.Fprintf(&text, "\n当前有 %d 首；确认预览后会替换现有曲目。", session.target.SongCount)
-	} else {
-		text.WriteString("\n这是空歌单；确认预览后才会写入曲目。")
+		fmt.Fprintf(&text, "\n将替换当前 %d 首。", session.target.SongCount)
 	}
 	writeAIPlaylistNotice(&text, session)
 	return text.String()
@@ -2372,7 +2369,7 @@ func formatAIPlaylistDraft(session pendingAIPlaylistSession) string {
 		}
 	}
 	if session.draft.UsedFallback {
-		text.WriteString("\n\n这次没用模型编排，按相关度排了。")
+		text.WriteString("\n\n已按相关度排序。")
 	}
 	if session.notice != "" {
 		text.WriteString("\n\n")
@@ -2422,7 +2419,7 @@ func formatAIPlaylistTrackDetails(text *strings.Builder, session pendingAIPlayli
 	pageCount := (total + aiPlaylistDetailPageSize - 1) / aiPlaylistDetailPageSize
 	page := min(session.previewPage, max(pageCount-1, 0))
 	if description := aiPlaylistDisplayValue(session.draft.Description, 160); description != "" {
-		fmt.Fprintf(text, "\n检索主题：%s", description)
+		fmt.Fprintf(text, "\n主题：%s", description)
 	}
 	if intro := aiPlaylistDisplayValue(session.draft.Plan.Intro, 160); intro != "" {
 		text.WriteString("\n\n")
@@ -2450,26 +2447,19 @@ func formatAIPlaylistTrackDetails(text *strings.Builder, session pendingAIPlayli
 	}
 }
 
-func writeAIPlaylistThemeLead(text *strings.Builder, session pendingAIPlaylistSession, create bool) {
+func writeAIPlaylistThemeLead(text *strings.Builder, session pendingAIPlaylistSession) {
 	if session.awaitingSeed {
 		if len(session.seedChoices) > 0 {
-			text.WriteString("\n\n选择要作为种子的曲库版本。")
+			text.WriteString("\n\n选择歌曲版本。")
 			if session.seedMore {
-				text.WriteString("\n还有其他结果，可以补充歌手、专辑或版本。")
+				text.WriteString("\n结果较多，可补充歌手、专辑或版本。")
 			}
 		} else {
-			text.WriteString("\n\n发送歌名，或「歌名 - 歌手」。会列出曲库版本。\n例如：晴天 - 周杰伦")
-		}
-		if create {
-			text.WriteString("\n确认后才会创建。")
+			text.WriteString("\n\n发送歌名，例如：晴天 - 周杰伦")
 		}
 		return
 	}
-	if create {
-		text.WriteString("\n\n直接发送主题，或点下面的主题。\n确认后才会创建。")
-		return
-	}
-	text.WriteString("\n\n发送生成要求，或点下面的主题。")
+	text.WriteString("\n\n发送主题，或选择下方的主题。")
 }
 
 func writeAIPlaylistNotice(text *strings.Builder, session pendingAIPlaylistSession) {
@@ -2624,7 +2614,7 @@ func appendAIPlaylistThemeRows(markup *tb.ReplyMarkup, rows []tb.Row, session pe
 	}
 	if !session.awaitingSeed {
 		if !session.creating && playlistTheme(session.target) != "" {
-			rows = append(rows, markup.Row(markup.Data("按备注生成预览", aiPlaylistCallbackUnique, "base", session.token)))
+			rows = append(rows, markup.Row(markup.Data("按歌单描述生成", aiPlaylistCallbackUnique, "base", session.token)))
 		}
 		for index := 0; index < len(aiPlaylistPresets); index += 2 {
 			row := make(tb.Row, 0, 2)

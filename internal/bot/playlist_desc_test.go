@@ -47,7 +47,7 @@ func TestPlaylistDescButtonsFitTelegram(t *testing.T) {
 		},
 	}
 	text, markup := formatPlaylistDesc(session, "")
-	if !strings.Contains(text, "🎵 <b>歌单描述</b>\n──────────────────\n") || !strings.Contains(text, "还有 1 张没写描述，排在前面。") || strings.Contains(text, "点下面的名称") || strings.Contains(text, "未写") {
+	if !strings.Contains(text, "🎵 <b>歌单描述</b>\n──────────────────\n") || !strings.Contains(text, "未填写描述：1 张") || strings.Contains(text, "点下面的名称") || strings.Contains(text, "未写") {
 		t.Fatalf("list copy = %q", text)
 	}
 	if !buttonTexts(markup)["中文"] || !buttonTexts(markup)["英文"] || !buttonTexts(markup)["↻ 同步歌单"] || !buttonTexts(markup)["完成编辑"] {
@@ -88,7 +88,7 @@ func TestPlaylistDescActionsStayOffThePlaylistRows(t *testing.T) {
 		playlists: playlists,
 	}
 	text, markup := formatPlaylistDesc(session, "")
-	if !strings.Contains(text, "还有 17 张没写描述，排在前面。") || strings.Contains(text, "点下面的名称") || strings.Contains(text, "未写") {
+	if !strings.Contains(text, "未填写描述：17 张") || strings.Contains(text, "点下面的名称") || strings.Contains(text, "未写") {
 		t.Fatalf("list copy = %q", text)
 	}
 	texts := buttonTexts(markup)
@@ -168,7 +168,7 @@ func TestPlaylistDescFirstPageSharesTheSinglePagerWithActions(t *testing.T) {
 		synced:    true,
 		playlists: playlists,
 	}, "")
-	if !strings.Contains(text, "还有 1 张没写描述，排在前面。") || strings.Contains(text, "点下面的名称") || strings.Contains(text, "未写") {
+	if !strings.Contains(text, "未填写描述：1 张") || strings.Contains(text, "点下面的名称") || strings.Contains(text, "未写") {
 		t.Fatalf("list copy = %q", text)
 	}
 	var sawToolbar bool
@@ -494,7 +494,7 @@ func TestPlaylistDescSyncRefreshesNavidromeDescription(t *testing.T) {
 	if err := app.syncPlaylistDesc(ctx, session); err != nil {
 		t.Fatal(err)
 	}
-	ctx.waitEdited(t, "歌单及描述已从 Navidrome 同步")
+	ctx.waitEdited(t, "同步完成")
 	// Wait for the worker's deferred unlock before closing its database.
 	app.playlistDescCommandMu.Lock()
 	app.playlistDescCommandMu.Unlock()
@@ -582,7 +582,7 @@ func TestPlaylistDescSyncLeavesTheUpdateLoop(t *testing.T) {
 	edits := append([]string(nil), ctx.edits...)
 	markups := append([]int(nil), ctx.markups...)
 	ctx.mu.Unlock()
-	if len(edits) < 2 || !strings.Contains(edits[0], "正在从 Navidrome 同步歌单列表") || markups[0] != 0 {
+	if len(edits) < 2 || !strings.Contains(edits[0], "正在同步歌单") || markups[0] != 0 {
 		t.Fatalf("progress card = %q buttons=%v", edits, markups)
 	}
 	last := edits[len(edits)-1]

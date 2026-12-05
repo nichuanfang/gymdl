@@ -7,9 +7,8 @@
       </template>
     </PageHeading>
 
-    <n-alert v-if="!loading && !synced" type="info" :show-icon="false">还没和 Navidrome 同步过。同步后这里才会出现可编辑的歌单。</n-alert>
+    <n-alert v-if="!loading && !synced" type="info" :show-icon="false">请先同步歌单。</n-alert>
     <n-alert v-if="error" type="error" :show-icon="false">{{ error }}</n-alert>
-    <p class="studio-help">本地说明最多 200 字；同步歌单会用 Navidrome 描述覆盖，空描述也会清空。歌单、回收站和 [AI] 歌单不在这里。</p>
 
     <n-spin :show="loading">
       <article v-for="item in items" :key="item.id" class="desc-card">
@@ -21,7 +20,7 @@
           :value="drafts[item.id] ?? ''"
           type="textarea"
           :autosize="{ minRows: 2, maxRows: 5 }"
-          placeholder="给这张歌单写一句整理说明"
+          placeholder="歌单描述，最多 200 字"
           @update:value="updateDraft(item.id, $event)"
         />
         <div class="desc-actions">
@@ -112,7 +111,7 @@ async function sync() {
     const response = await syncPlaylistCatalog()
     if (response.code !== 200 || !response.data) throw new Error(response.message || '同步失败')
     const result = response.data
-    message.success(`歌单及描述已同步：新增 ${result.added}，更新 ${result.updated}，停用 ${result.inactive}`)
+    message.success(`同步完成：新增 ${result.added}，更新 ${result.updated}，停用 ${result.inactive}`)
     await load()
   } catch (err) {
     message.error(err instanceof Error ? err.message : '同步失败')
@@ -137,7 +136,6 @@ onActivated(() => {
 
 <style scoped>
 .studio-page { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
-.studio-help { margin: 0; color: #7d8c86; font-size: 12px; }
 .desc-card {
   margin-bottom: 12px; padding: 16px; border: 1px solid rgba(125, 150, 141, .16); border-radius: 16px;
   background: rgba(16, 22, 26, .42); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);

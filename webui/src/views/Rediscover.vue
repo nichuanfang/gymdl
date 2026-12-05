@@ -303,7 +303,7 @@ function confirmEnqueue() {
   if (!count || acting.value) return
   dialog.warning({
     title: '这组入库',
-    content: `将把这 ${count} 首提交到下载队列。这一步只是排队，不会当场变成已入库。`,
+    content: `将这 ${count} 首加入下载队列？`,
     positiveText: '确认入库',
     negativeText: '返回',
     maskClosable: false,

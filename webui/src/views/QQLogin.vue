@@ -15,7 +15,6 @@
       <p class="eyebrow">CREDENTIAL READY</p>
       <h3>QQ 音乐已登录</h3>
       <n-tag v-if="overview.account" type="success" :bordered="false">账号 {{ overview.account }}</n-tag>
-      <p class="status-copy">凭证状态正常，可用于 QQ 音乐搜索和下载。</p>
       <n-button secondary @click="forceQRCode = true">重新登录</n-button>
     </n-card>
 
@@ -36,7 +35,7 @@
       <div class="qr-mark">♫</div>
       <p class="eyebrow">SCAN TO CONNECT</p>
       <h3>{{ overview.status === 'logged_out' ? (overview.account ? '登录凭证已失效' : '尚未登录') : '连接 QQ 音乐' }}</h3>
-      <p class="status-copy">使用 QQ 或微信扫描二维码。登录成功后当前凭证会安全保存到本地 musickey.json，页面不会展示密钥；config.yaml 仅用作首次初始化凭证。</p>
+      <p class="status-copy">使用 QQ 或微信扫码登录。</p>
       <n-button type="primary" size="large" :loading="starting" @click="startLogin">获取登录二维码</n-button>
     </n-card>
 

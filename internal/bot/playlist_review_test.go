@@ -417,7 +417,7 @@ func TestPlaylistReviewTelegramPreview(t *testing.T) {
 		t.Fatalf("playlist %q missing", id)
 	}
 	pick("empty")
-	wait("发送一句本次检查用的主题")
+	wait("发送检查主题")
 	click("r_ls")
 	wait("傍晚")
 	pick("infer")

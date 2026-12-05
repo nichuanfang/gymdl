@@ -31,7 +31,7 @@
         <n-tabs v-model:value="activeSection" type="line" :placement="tabsPlacement" class="settings-tabs" :class="{ 'settings-tabs-compact': compactSettings }">
           <n-tab-pane v-for="key in sectionKeys" :key="key" :name="key" :tab="sectionLabel(key)">
             <n-card size="small" :title="sectionLabel(key)" class="section-card">
-              <p class="section-help">修改后统一校验并安全写回配置文件；密钥字段不会回显，留空保持原值。</p>
+              <p class="section-help">密钥留空表示保留原值。</p>
               <ConfigEditorFields
                 :model-value="config[key]"
                 :path="key"

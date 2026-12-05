@@ -174,8 +174,8 @@ func TestAIPlaylistNewFlowAsksNameBeforeThemeAndKeepsPreviewNonMutating(t *testi
 	if !ok || !session.creating || !session.awaitingName || session.newPlaylistName != "" {
 		t.Fatalf("new playlist should request a name first: %#v, exists=%t", session, ok)
 	}
-	if messageText := formatAIPlaylistSession(session); !strings.Contains(messageText, "确认预览前不会创建歌单") {
-		t.Fatalf("name prompt should explain the no-side-effect preview: %q", messageText)
+	if messageText := formatAIPlaylistSession(session); !strings.Contains(messageText, "发送歌单名称") {
+		t.Fatalf("name prompt should request a playlist name: %q", messageText)
 	}
 	name, err := normalizeAIPlaylistName("  夜间散步  ")
 	if err != nil || name != "夜间散步" {
@@ -287,7 +287,7 @@ func TestAIPlaylistSeedButtonKeepsTheNextLineAsASong(t *testing.T) {
 	for _, row := range seedMarkup.InlineKeyboard {
 		for _, button := range row {
 			seedLabels = append(seedLabels, button.Text)
-			if button.Text == "通勤节奏" || button.Text == "像这首歌" || button.Text == "删除歌单" || button.Text == "按备注生成预览" {
+			if button.Text == "通勤节奏" || button.Text == "像这首歌" || button.Text == "删除歌单" || button.Text == "按歌单描述生成" {
 				t.Fatalf("seed mode should hide themes and delete, got %q", button.Text)
 			}
 		}
@@ -299,7 +299,7 @@ func TestAIPlaylistSeedButtonKeepsTheNextLineAsASong(t *testing.T) {
 	if strings.Contains(card, "点下面的主题") || !strings.Contains(card, "例如：晴天 - 周杰伦") || strings.Count(card, "晴天") != 1 {
 		t.Fatalf("seed card = %q", card)
 	}
-	if !strings.Contains(card, "当前有 74 首") {
+	if !strings.Contains(card, "将替换当前 74 首") {
 		t.Fatalf("seed card should keep the replace warning: %q", card)
 	}
 }
@@ -447,7 +447,7 @@ func TestAIPlaylistMessageUsesPlainTextHouseStyle(t *testing.T) {
 	details := session
 	details.previewDetails = true
 	detailMessage := formatAIPlaylistSession(details)
-	for _, expected := range []string{"曲目详情", "检索主题：雨天 & 安静", "适合夜间聆听", "贴合安静氛围"} {
+	for _, expected := range []string{"曲目详情", "主题：雨天 & 安静", "适合夜间聆听", "贴合安静氛围"} {
 		if !strings.Contains(detailMessage, expected) {
 			t.Errorf("detail message %q does not contain %q", detailMessage, expected)
 		}
@@ -490,7 +490,7 @@ func TestAIPlaylistPreviewShowsTenTracksAndFullListInPages(t *testing.T) {
 		details.previewDetails = true
 		details.previewPage = page
 		message := formatAIPlaylistSession(details)
-		if !strings.Contains(message, fmt.Sprintf("第 %d / 2 页", page+1)) || !strings.Contains(message, "检索主题：夜间检索主题") || !strings.Contains(message, "AI 编排简介") {
+		if !strings.Contains(message, fmt.Sprintf("第 %d / 2 页", page+1)) || !strings.Contains(message, "主题：夜间检索主题") || !strings.Contains(message, "AI 编排简介") {
 			t.Fatalf("detail page %d is missing its heading or source notes: %q", page, message)
 		}
 		for index := range candidates {
@@ -930,7 +930,7 @@ func TestAIPlaylistSeedTextOffersLibraryChoicesWithoutGenerating(t *testing.T) {
 	if labels[0] != "晴天 · 周杰伦 · 叶惠美" || labels[1] != "七里香 · 周杰伦 · 七里香" || labels[2] != "仍按这段文字继续" {
 		t.Fatalf("seed menu = %#v", labels)
 	}
-	if strings.Contains(formatAIPlaylistSession(session), "提取伴奏") || !strings.Contains(formatAIPlaylistSession(session), "选择要作为种子的曲库版本。") {
+	if strings.Contains(formatAIPlaylistSession(session), "提取伴奏") || !strings.Contains(formatAIPlaylistSession(session), "选择歌曲版本。") {
 		t.Fatalf("seed card = %q", formatAIPlaylistSession(session))
 	}
 

@@ -55,7 +55,7 @@
       <div>
         <h3>确认 {{ platformLabel(preview.platform) }} 账号</h3>
         <p>账号 {{ preview.account || '未命名' }} · 读到 {{ preview.count }} 首收藏</p>
-        <p class="studio-help">确认后只建立基线。这批已经收藏的歌不会下载。之后新增的收藏{{ preview.enabled ? '会进入上面的入库队列' : '也不会自动入库，因为自动同步没开' }}。</p>
+        <p class="studio-help">已有收藏不下载。{{ preview.enabled ? '绑定后自动同步新增收藏。' : '自动同步未开启。' }}</p>
       </div>
       <ul v-if="preview.samples?.length" class="sample-list">
         <li v-for="(song, index) in preview.samples" :key="`${song.title}-${index}`">
@@ -77,10 +77,9 @@
       <div class="track-copy">
         <span class="track-title">{{ job.title || '未命名' }}</span>
         <p>{{ job.artist || '未知歌手' }} · {{ platformLabel(job.platform) }}</p>
-        <p class="track-note">确认后会入库。不再处理之后，这首不会再出现。</p>
       </div>
       <div class="track-actions">
-        <n-button size="small" type="primary" secondary :loading="resolving === job.id + ':1'" :disabled="acting" @click="resolve(job.id, true)">确认</n-button>
+        <n-button size="small" type="primary" secondary :loading="resolving === job.id + ':1'" :disabled="acting" @click="resolve(job.id, true)">确认入库</n-button>
         <n-button size="small" quaternary :loading="resolving === job.id + ':0'" :disabled="acting" @click="resolve(job.id, false)">不再处理</n-button>
       </div>
     </article>
@@ -130,9 +129,9 @@ const platforms = computed(() => page.value?.platforms || [])
 const failedCount = computed(() => page.value?.queue.find((item) => item.state === 'failed')?.count || page.value?.ingest_exceptions.length || 0)
 const acting = computed(() => loading.value || syncing.value || refreshing.value || retrying.value || binding.value || previewing.value !== '' || pausing.value !== '' || resolving.value !== '')
 const helpText = computed(() => {
-  if (!page.value) return '读取收藏只是预览。确认后才建立基线，这批已有收藏不会下载。'
-  if (page.value.enabled) return `每 ${page.value.poll_minutes} 分钟检查一次，并按网易云、QQ 音乐、YouTube 顺序读取。新收藏会出现在这页的入库队列里。确认绑定只建立基线，这批已有收藏不会下载。`
-  return '自动同步没开。绑定之后，新增收藏也不会自动入库。确认绑定只建立基线，这批已有收藏不会下载。'
+  if (!page.value) return ''
+  if (page.value.enabled) return `自动同步已开启 · 每 ${page.value.poll_minutes} 分钟检查新增收藏`
+  return '自动同步未开启'
 })
 const noticeType = computed(() => (notice.value.includes('异常') || notice.value.includes('失败') || notice.value.includes('没有完成') ? 'warning' : 'success') as 'warning' | 'success')
 const platformNames: Record<string, string> = { netease: '网易云', qq: 'QQ 音乐', youtube: 'YouTube' }

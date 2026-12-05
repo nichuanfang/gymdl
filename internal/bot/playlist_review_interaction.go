@@ -528,7 +528,7 @@ func formatPlaylistReview(session pendingAIPlaylistSession) (string, *tb.ReplyMa
 			fmt.Fprintf(&text, "\n\n<b>%s</b>\n<blockquote>%s</blockquote>", label, utils.EscapeHTML(aiPlaylistDisplayValue(review.theme, 200)))
 		}
 		if review.editing {
-			text.WriteString("\n\n发送一句本次检查用的主题。")
+			text.WriteString("\n\n发送检查主题。")
 		} else {
 			label := "开始检查"
 			if review.target.Desc == "" {

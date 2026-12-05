@@ -190,7 +190,7 @@ func (app *BotApp) HandlePlaylistDescCallback(c tb.Context) error {
 		if err := c.Respond(); err != nil {
 			return err
 		}
-		return c.Edit("已结束歌单描述编辑。已保存的说明保留。", &tb.ReplyMarkup{})
+		return c.Edit("已结束编辑。", &tb.ReplyMarkup{})
 	case "page":
 		if len(args) != 3 {
 			return c.Respond(&tb.CallbackResponse{Text: "页码无效", ShowAlert: true})
@@ -355,7 +355,7 @@ func (app *BotApp) handlePlaylistDescText(c tb.Context, downloadLink bool) (bool
 		app.deletePlaylistDesc(session.token)
 		return true, app.updatePlaylistDescCard(c, session, "✅ 描述已保存，但列表刷新失败。重新发送 /playlist_desc 查看最新状态。", true)
 	}
-	return true, app.updatePlaylistDescCard(c, session, "✅ 描述已保存；整理歌单和 AI 歌单将使用这条说明。", false)
+	return true, app.updatePlaylistDescCard(c, session, "✅ 描述已保存。", false)
 }
 
 func (app *BotApp) updatePlaylistDescCard(c tb.Context, session pendingPlaylistDesc, notice string, closed bool) error {
@@ -423,7 +423,7 @@ func (app *BotApp) syncPlaylistDesc(c tb.Context, session pendingPlaylistDesc) e
 		app.playlistDescCommandMu.Unlock()
 		return c.Send("找不到原来的消息，请重新发送 /playlist_desc。")
 	}
-	if err := editPlaylistDescCard(c, "⌛ 正在从 Navidrome 同步歌单列表…\n完成后会回到这张卡片。", nil, false); err != nil {
+	if err := editPlaylistDescCard(c, "⌛ 正在同步歌单…", nil, false); err != nil {
 		app.playlistDescCommandMu.Unlock()
 		return err
 	}
@@ -464,7 +464,7 @@ func (app *BotApp) syncPlaylistDesc(c tb.Context, session pendingPlaylistDesc) e
 		}
 		app.savePlaylistDesc(session)
 		utils.InfoWithFormat("[Playlist] 歌单列表已同步，新增 %d，更新 %d，停用 %d", result.Added, result.Updated, result.Inactive)
-		notice := fmt.Sprintf("✅ 歌单及描述已从 Navidrome 同步 · 新增 %d · 更新 %d · 停用 %d", result.Added, result.Updated, result.Inactive)
+		notice := fmt.Sprintf("✅ 同步完成 · 新增 %d · 更新 %d · 停用 %d", result.Added, result.Updated, result.Inactive)
 		app.finishPlaylistDescSync(c, session, notice, false)
 	}()
 	return nil
@@ -536,13 +536,13 @@ func formatPlaylistDesc(session pendingPlaylistDesc, notice string) (string, *tb
 	markup := &tb.ReplyMarkup{}
 	var text strings.Builder
 	text.WriteString("🎵 <b>歌单描述</b>\n")
-	text.WriteString("──────────────────\n说明用于整理、体检和补歌，不会改动歌曲。同步会用 Navidrome 描述覆盖本地说明，空描述也会清空。")
+	text.WriteString("──────────────────")
 	if notice != "" {
 		text.WriteString("\n")
 		text.WriteString(utils.EscapeHTML(notice))
 	}
 	if !session.synced {
-		text.WriteString("\n歌单列表尚未同步。\n同步后会显示可编辑歌单。")
+		text.WriteString("\n请先同步歌单。")
 		markup.Inline(playlistDescActionRows(markup, session, false)...)
 		return text.String(), markup
 	}
@@ -554,7 +554,7 @@ func formatPlaylistDesc(session pendingPlaylistDesc, notice string) (string, *tb
 		} else {
 			fmt.Fprintf(&text, "\n\n%s", utils.EscapeHTML(utils.TruncateString(current.Desc, 180)))
 		}
-		fmt.Fprintf(&text, "\n\n当前 %d / 200 字\n发送新描述即可保存", len([]rune(current.Desc)))
+		fmt.Fprintf(&text, "\n\n%d / 200 字\n发送新描述即可保存", len([]rune(current.Desc)))
 		editRow := tb.Row{markup.Data("↩ 返回列表", playlistDescCallbackUnique, "back", session.token)}
 		if strings.TrimSpace(current.Desc) != "" {
 			editRow = append(editRow, markup.Data("⌫ 清空描述", playlistDescCallbackUnique, "clear", session.token))
@@ -572,7 +572,7 @@ func formatPlaylistDesc(session pendingPlaylistDesc, notice string) (string, *tb
 	}
 	fmt.Fprintf(&text, "\n第 %d / %d 页 · 共 %d 张", session.page+1, playlistDescPages(len(session.playlists)), len(session.playlists))
 	if missing := playlistDescMissingCount(session.playlists); missing > 0 {
-		fmt.Fprintf(&text, "\n还有 %d 张没写描述，排在前面。", missing)
+		fmt.Fprintf(&text, "\n未填写描述：%d 张", missing)
 	}
 	start := session.page * playlistDescPageSize
 	if start > len(session.playlists) {
@@ -592,7 +592,7 @@ func formatPlaylistDesc(session pendingPlaylistDesc, notice string) (string, *tb
 }
 
 func formatPlaylistDescClearConfirm(session pendingPlaylistDesc, current playlistcatalog.Playlist) (string, *tb.ReplyMarkup) {
-	text := fmt.Sprintf("清空歌单描述？\n\n<b>%s</b>\n\n当前描述：\n%s\n\n清空后 /assign_playlist 和 /ai_playlist 将不再参考这条说明。", utils.EscapeHTML(utils.TruncateString(current.Name, 40)), utils.EscapeHTML(utils.TruncateString(current.Desc, 180)))
+	text := fmt.Sprintf("清空歌单描述？\n\n<b>%s</b>\n\n当前描述：\n%s", utils.EscapeHTML(utils.TruncateString(current.Name, 40)), utils.EscapeHTML(utils.TruncateString(current.Desc, 180)))
 	markup := &tb.ReplyMarkup{}
 	markup.Inline(
 		markup.Row(

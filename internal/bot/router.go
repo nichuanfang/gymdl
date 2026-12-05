@@ -15,9 +15,9 @@ func (app *BotApp) registerHandlers() {
 		case "accompaniment":
 			return app.showAccompanimentLibrary(c, "")
 		case "assign_search":
-			return app.showLibraryPickCard(c, "整理歌单", "搜索曲库后整理这一首，不会自动开始未归档队列。", assignLibraryPrefix, "搜索曲库")
+			return app.showLibraryPickCard(c, "整理歌单", "选择要整理的歌曲。", assignLibraryPrefix, "搜索曲库")
 		case "recommend_seed":
-			return app.showLibraryPickCard(c, "猜你喜欢", "选曲库里的一首，找库里还没有的相似歌。不会马上开始普通推荐。", recommendLibraryPrefix, "像曲库这首")
+			return app.showLibraryPickCard(c, "猜你喜欢", "选择一首歌，查找相似歌曲。", recommendLibraryPrefix, "像曲库这首")
 		case "music_tags":
 			return app.showMusicTagPicker(c)
 		}

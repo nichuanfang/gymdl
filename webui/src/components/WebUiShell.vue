@@ -10,7 +10,7 @@
       <div class="login-mark">GYMDL <span>WEB CONSOLE</span></div>
       <p class="login-kicker">CONNECTION / SESSION CHECK</p>
       <h1 id="session-unavailable-title">暂时无法确认登录状态</h1>
-      <p class="login-copy">为保护控制台，登录状态未确认前不会显示管理页面。请检查服务连接后重试。</p>
+      <p class="login-copy">无法确认登录状态，请检查服务连接后重试。</p>
       <n-button class="login-submit" type="primary" block size="large" :loading="authLoading" @click="refreshSession">
         重试连接
       </n-button>
@@ -42,7 +42,7 @@
       <div class="brand-lockup"><span class="brand-note">♫</span><span>GYMDL</span></div>
       <n-menu :options="menuOptions" :value="activeKey" @update:value="handleMenuClick" />
       <div class="sider-footer">
-        <div class="session-indicator"><span />{{ authRequired ? '已安全连接' : '本地控制台' }}</div>
+        <div class="session-indicator"><span />{{ authRequired ? '已登录' : '本地控制台' }}</div>
         <n-button v-if="authRequired" quaternary size="small" @click="handleLogout">退出登录</n-button>
       </div>
     </n-layout-sider>

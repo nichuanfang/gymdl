@@ -8,7 +8,7 @@
       </template>
     </PageHeading>
 
-    <n-alert type="info" :show-icon="false">查重只分组。选定留下的版本后，才会删掉同组里勾选的文件，并清掉曲库记录和向量。</n-alert>
+    <n-alert type="info" :show-icon="false">选定保留版本，再勾选要删除的文件。</n-alert>
     <n-alert v-if="error" type="error" :show-icon="false">{{ error }}</n-alert>
 
     <n-card size="small" :bordered="false" class="studio-card">
@@ -25,7 +25,7 @@
     <n-card v-if="conflictGroups.length" size="small" :bordered="false" class="studio-card">
       <header class="conflict-head">
         <n-tag :bordered="false" type="error">需要人工核对</n-tag>
-        <span>音频相同，但一首有歌词、一首是纯音乐。这里不会批量删歌，请自己确认。</span>
+        <span>音频指纹相同，歌词信息不一致。请试听核对。</span>
       </header>
       <ul>
         <li v-for="(group, index) in conflictGroups" :key="`conflict-${index}`">
@@ -63,7 +63,7 @@
           <a :href="streamUrl(track.path)" target="_blank" rel="noopener noreferrer">试听</a>
         </li>
       </ul>
-      <p v-if="group.kind !== 'same'" class="studio-help">这组只是听感接近。要删哪一版，需要你自己勾。</p>
+      <p v-if="group.kind !== 'same'" class="studio-help">请试听后勾选要删除的版本。</p>
       <n-button size="small" type="primary" :disabled="running || applying || !canApply(group, index)" :loading="applying" @click="apply(group, index)">
         留下所选
       </n-button>

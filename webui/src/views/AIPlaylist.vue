@@ -10,7 +10,7 @@
     <n-alert v-if="error" type="error" :show-icon="false">{{ error }}</n-alert>
 
     <n-card size="small" :bordered="false" class="studio-card">
-      <p class="field-label">写到哪</p>
+      <p class="field-label">目标歌单</p>
       <div class="mode-row" role="group" aria-label="歌单目标">
         <button type="button" class="mode-chip" :class="{ active: mode === 'existing' }" @click="mode = 'existing'">已有歌单</button>
         <button type="button" class="mode-chip" :class="{ active: mode === 'new' }" @click="mode = 'new'">新建歌单</button>
@@ -35,18 +35,17 @@
         >{{ preset.label }}</button>
       </div>
       <label class="field-label" for="ai-seed">种子歌曲</label>
-      <n-input id="ai-seed" v-model:value="seedText" placeholder="可选。例如：晴天 - 周杰伦" class="field" />
+      <n-input id="ai-seed" v-model:value="seedText" placeholder="歌名 - 歌手（可选）" class="field" />
       <label class="field-label" for="ai-theme">主题</label>
       <n-input
         id="ai-theme"
         v-model:value="requestText"
         type="textarea"
         :autosize="{ minRows: 2, maxRows: 5 }"
-        placeholder="可选。只选氛围，或只填一首种子歌，也可以生成。"
+        placeholder="例如：雨夜、慢节奏、纯音乐"
       />
       <div class="form-actions">
         <n-button type="primary" :loading="previewing" :disabled="confirming" @click="preview">生成预览</n-button>
-        <span class="studio-help action-note">先看一批歌。确认之后才会写入歌单。</span>
       </div>
     </n-card>
 
@@ -54,7 +53,7 @@
       <header class="preview-head">
         <div>
           <h3>{{ previewPage.name }}</h3>
-          <p>{{ previewPage.description || '还没有描述' }}</p>
+          <p v-if="previewPage.description">{{ previewPage.description }}</p>
         </div>
         <n-tag :bordered="false" :type="previewPage.creating ? 'info' : previewPage.existing > 0 ? 'warning' : 'success'">{{ previewBadge }}</n-tag>
       </header>
@@ -74,7 +73,6 @@
         <span class="studio-help">第 {{ previewIndex }} / {{ previewPages }} 页 · 共 {{ previewPage.total }} 首</span>
         <n-button size="small" :disabled="previewIndex >= previewPages" @click="previewIndex++">下一页</n-button>
       </div>
-      <p class="studio-help">{{ previewScope }}</p>
       <div class="form-actions">
         <n-button type="primary" :loading="confirming" :disabled="previewing" @click="confirm">{{ confirmLabel }}</n-button>
       </div>
@@ -126,21 +124,8 @@ const previewBadge = computed(() => {
   const page = previewPage.value
   if (!page) return ''
   if (page.creating) return `新建 · 共 ${page.total} 首`
-  if (page.existing > 0) return `替换当前 ${page.existing} 首`
+  if (page.existing > 0) return `${page.existing} 首 → ${page.total} 首`
   return `空歌单 · 写入 ${page.total} 首`
-})
-const previewScope = computed(() => {
-  const page = previewPage.value
-  if (!page) return ''
-  const shown = visiblePreviewSongs.value.length
-  const total = page.total
-  const existing = page.existing || 0
-  if (page.creating && total > shown) return `确认后才会创建这张歌单，并写入全部 ${total} 首。上面先展示 ${shown} 首。`
-  if (page.creating) return `确认后才会创建这张歌单，并写入这 ${total} 首。`
-  if (existing > 0 && total > shown) return `确认后会替换当前 ${existing} 首，并写入全部 ${total} 首。上面先展示 ${shown} 首。`
-  if (existing > 0) return `确认后会替换当前 ${existing} 首，并写入这 ${total} 首。`
-  if (total > shown) return `这是空歌单。确认后写入全部 ${total} 首。上面先展示 ${shown} 首。`
-  return `这是空歌单。确认后写入这 ${total} 首。`
 })
 
 function togglePreset(id: string) {
@@ -201,7 +186,7 @@ function confirm() {
   if (!page.creating && page.existing > 0) {
     dialog.warning({
       title: '替换当前歌单',
-      content: () => h('div', { style: 'white-space: pre-line; line-height: 1.7' }, `确认后会替换当前 ${page.existing} 首，并写入全部 ${page.total} 首。`),
+      content: () => h('div', { style: 'white-space: pre-line; line-height: 1.7' }, `将当前 ${page.existing} 首替换为预览中的 ${page.total} 首。`),
       positiveText: '确认替换',
       negativeText: '返回',
       maskClosable: false,
@@ -254,7 +239,6 @@ onActivated(() => {
 .mode-row, .preset-row, .form-actions, .preview-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .field-label { display: block; margin: 14px 0 0; color: #8ea39b; font-size: 12px; }
 .preset-row, .field, .form-actions { margin-top: 8px; }
-.action-note { margin: 0; }
 .mode-chip {
   min-height: 30px; padding: 4px 12px; border: 1px solid rgba(171, 190, 184, .16); border-radius: 999px;
   color: #8c9a94; background: rgba(16, 22, 26, .4); cursor: pointer;
