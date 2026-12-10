@@ -19,7 +19,7 @@ const (
 	aiPlaylistSessionTTL      = 20 * time.Minute
 	aiPlaylistPreviewLimit    = 10
 	aiPlaylistDetailPageSize  = 1
-	aiPlaylistTargetPageSize  = 4
+	aiPlaylistTargetPageSize  = 8
 	aiPlaylistInitialTargets  = 1
 	aiPlaylistBrowseThreshold = 5
 	aiPlaylistSeedPageSize    = 4

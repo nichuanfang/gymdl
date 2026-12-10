@@ -49,7 +49,7 @@ func TestAIPlaylistTelegramOperationMenu(t *testing.T) {
 	api.Handle(&aiPlaylistCallbackEndpoint, app.HandleAIPlaylistCallback)
 	message := &tb.Message{ID: 42, Chat: &tb.Chat{ID: 7, Type: tb.ChatPrivate}}
 	token := strings.Repeat("a", 32)
-	playlists := make([]aiPlaylist, 8)
+	playlists := make([]aiPlaylist, 9)
 	for i := range playlists {
 		playlists[i] = aiPlaylist{ID: strconv.Itoa(i), Name: "[AI]歌单 " + strconv.Itoa(i), Description: "安静的音乐", SongCount: 20}
 	}
@@ -71,10 +71,6 @@ func TestAIPlaylistTelegramOperationMenu(t *testing.T) {
 	}
 	click("target_more")
 	maintWait(t, calls, "editMessageText", func(call maintCall) bool { return strings.Contains(call.markup, "歌单 0") })
-	for page := 1; page <= 1; page++ {
-		click("target_page", strconv.Itoa(page))
-		maintWait(t, calls, "editMessageText", nil)
-	}
 	click("select", "6")
 	maintWait(t, calls, "editMessageText", func(call maintCall) bool { return strings.Contains(call.markup, "歌单补充") })
 	menu, _ := app.getAIPlaylistSession(token)
@@ -146,7 +142,7 @@ func TestAIPlaylistTelegramOperationMenu(t *testing.T) {
 		click("operations")
 		maintWait(t, calls, "editMessageText", func(call maintCall) bool { return strings.Contains(call.markup, "歌单补充") })
 		current, _ = app.getAIPlaylistSession(token)
-		if !aiPlaylistOperationMenu(current) || current.target.ID != "6" || current.targetPage != 1 ||
+		if !aiPlaylistOperationMenu(current) || current.target.ID != "6" || current.targetPage != 0 ||
 			current.request != "" || current.requestedCount != 0 || current.draft != nil || len(current.excludedIDs) != 0 || current.awaitingInput {
 			t.Fatalf("returning to the menu leaked operation state: %+v", current)
 		}
@@ -165,9 +161,9 @@ func TestAIPlaylistTelegramOperationMenu(t *testing.T) {
 		maintWait(t, calls, "editMessageText", func(call maintCall) bool { return strings.Contains(call.markup, "歌单补充") })
 	}
 	click("change")
-	maintWait(t, calls, "editMessageText", func(call maintCall) bool { return strings.Contains(call.text, "第 2 / 2 页") })
+	maintWait(t, calls, "editMessageText", func(call maintCall) bool { return strings.Contains(call.text, "第 1 / 2 页") })
 	current, _ := app.getAIPlaylistSession(token)
-	if current.managing || current.target.ID != "" || current.targetPage != 1 {
+	if current.managing || current.target.ID != "" || current.targetPage != 0 {
 		t.Fatalf("returning to the list lost the page: %+v", current)
 	}
 	click("cancel")

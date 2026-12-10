@@ -86,7 +86,15 @@ func TestAIPlaylistTargetMenuPaginatesWithoutChangingTargets(t *testing.T) {
 		t.Fatalf("browse page = %d, updated=%t", firstBrowse.targetPage, ok)
 	}
 	markup = aiPlaylistSessionMarkup(firstBrowse)
-	if got := aiPlaylistButtonLabels(markup); !slices.Equal(got, []string{"Playlist 0 · 0 首", "Playlist 1 · 0 首", "Playlist 2 · 0 首", "Playlist 3 · 0 首", "下一页 ▶", "返回常用歌单"}) {
+	if !aiPlaylistTargetVisible(firstBrowse, 7, "select") || aiPlaylistTargetVisible(firstBrowse, 8, "select") {
+		t.Fatal("AI playlist browse page must contain exactly playlists 0 through 7")
+	}
+	wantBrowse := []string{
+		"Playlist 0 · 0 首", "Playlist 1 · 0 首", "Playlist 2 · 0 首", "Playlist 3 · 0 首",
+		"Playlist 4 · 0 首", "Playlist 5 · 0 首", "Playlist 6 · 0 首", "Playlist 7 · 0 首",
+		"下一页 ▶", "返回常用歌单",
+	}
+	if got := aiPlaylistButtonLabels(markup); !slices.Equal(got, wantBrowse) {
 		t.Fatalf("browse page buttons = %v", got)
 	}
 	for i := 0; i < aiPlaylistTargetPageSize; i++ {
@@ -99,20 +107,20 @@ func TestAIPlaylistTargetMenuPaginatesWithoutChangingTargets(t *testing.T) {
 		t.Fatalf("target page = %d, updated=%t", updated.targetPage, ok)
 	}
 	markup = aiPlaylistSessionMarkup(updated)
-	if got := markup.InlineKeyboard[0][0].Text; got != "Playlist 4 · 0 首" {
+	if got := markup.InlineKeyboard[0][0].Text; got != "Playlist 8 · 0 首" {
 		t.Fatalf("second page first target = %q", got)
 	}
-	lastPage, ok := app.setAIPlaylistTargetPage("token", 3)
-	if !ok || lastPage.targetPage != 3 {
+	lastPage, ok := app.setAIPlaylistTargetPage("token", 1)
+	if !ok || lastPage.targetPage != 1 {
 		t.Fatalf("last target page = %d, updated=%t", lastPage.targetPage, ok)
 	}
-	if _, ok := app.setAIPlaylistTargetPage("token", 4); ok {
+	if _, ok := app.setAIPlaylistTargetPage("token", 2); ok {
 		t.Fatal("accepted an out-of-range target page")
 	}
 	if _, ok := app.selectAIPlaylistTarget("token", playlists[12]); !ok {
 		t.Fatal("page navigation changed the selectable target list")
 	}
-	if aiPlaylistTargetVisible(firstBrowse, 3, "select") == aiPlaylistTargetVisible(firstBrowse, 4, "select") {
+	if aiPlaylistTargetVisible(firstBrowse, 7, "select") == aiPlaylistTargetVisible(firstBrowse, 8, "select") {
 		t.Fatal("first browse page includes an overlapping playlist")
 	}
 	assertTelegramButtons(t, aiPlaylistSessionMarkup(lastPage))
@@ -131,6 +139,10 @@ func TestAIPlaylistSmallTargetMenuShowsAllPlaylists(t *testing.T) {
 		"Playlist 1 · 0 首",
 		"Playlist 2 · 0 首",
 		"Playlist 3 · 0 首",
+		"Playlist 4 · 0 首",
+		"Playlist 5 · 0 首",
+		"Playlist 6 · 0 首",
+		"Playlist 7 · 0 首",
 		"取消",
 	}) {
 		t.Fatalf("small target menu = %v", labels)
@@ -138,8 +150,8 @@ func TestAIPlaylistSmallTargetMenuShowsAllPlaylists(t *testing.T) {
 	if strings.Contains(formatAIPlaylistSession(session), "更多歌单") || strings.Contains(formatAIPlaylistSession(session), "页") {
 		t.Fatal("small target menu still describes browse pagination")
 	}
-	if aiPlaylistTargetVisible(session, 3, "select") != true {
-		t.Fatal("fourth playlist is hidden from a small menu")
+	if aiPlaylistTargetVisible(session, 7, "select") != true {
+		t.Fatal("eighth playlist is hidden from a small menu")
 	}
 }
 

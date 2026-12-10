@@ -18,7 +18,7 @@ import (
 
 const (
 	playlistDescTTL            = 20 * time.Minute
-	playlistDescPageSize       = 1
+	playlistDescPageSize       = 8
 	playlistDescCallbackUnique = "pldesc"
 	// 整行按钮的显示宽度。超出就在末尾省略，避免客户端从歌名中间截断。
 	playlistDescButtonWidth = 40

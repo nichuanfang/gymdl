@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -50,7 +51,7 @@ func TestPlaylistDescButtonsFitTelegram(t *testing.T) {
 	if !strings.Contains(text, "🎵 <b>歌单描述</b>\n──────────────────\n") || !strings.Contains(text, "未填写描述：1 张") || strings.Contains(text, "点下面的名称") || strings.Contains(text, "未写") {
 		t.Fatalf("list copy = %q", text)
 	}
-	if !buttonTexts(markup)["中文"] || buttonTexts(markup)["英文"] || !buttonTexts(markup)["↻ 同步"] || !buttonTexts(markup)["下一页 ▶"] || !buttonTexts(markup)["完成编辑"] {
+	if !buttonTexts(markup)["中文"] || !buttonTexts(markup)["英文"] || !buttonTexts(markup)["↻ 同步歌单"] || buttonTexts(markup)["下一页 ▶"] || !buttonTexts(markup)["完成编辑"] {
 		t.Fatalf("labels = %#v", buttonTexts(markup))
 	}
 	if buttonTexts(markup)["中文 · 未写"] || buttonTexts(markup)["同步歌单"] || buttonTexts(markup)["取消"] {
@@ -84,7 +85,7 @@ func TestPlaylistDescActionsStayOffThePlaylistRows(t *testing.T) {
 	session := pendingPlaylistDesc{
 		token:     strings.Repeat("b", 32),
 		synced:    true,
-		page:      1,
+		page:      0,
 		playlists: playlists,
 	}
 	text, markup := formatPlaylistDesc(session, "")
@@ -92,7 +93,7 @@ func TestPlaylistDescActionsStayOffThePlaylistRows(t *testing.T) {
 		t.Fatalf("list copy = %q", text)
 	}
 	texts := buttonTexts(markup)
-	for _, label := range []string{"◀ 上一页", "下一页 ▶", "完成编辑", "歌01"} {
+	for _, label := range []string{"下一页 ▶", "完成编辑", "歌00", "歌07"} {
 		if !texts[label] {
 			t.Fatalf("missing %s in %#v", label, texts)
 		}
@@ -147,8 +148,11 @@ func TestPlaylistDescActionsStayOffThePlaylistRows(t *testing.T) {
 				t.Fatalf("playlist name should occupy the whole row: %s", joined)
 			}
 			sawNames = true
-		case "page,page":
+		case "page":
 			sawPaging = true
+		case "page,sync,cancel":
+			sawPaging = true
+			sawActions = true
 		case "sync,cancel":
 			sawActions = true
 		default:
@@ -160,8 +164,41 @@ func TestPlaylistDescActionsStayOffThePlaylistRows(t *testing.T) {
 	}
 }
 
+func TestPlaylistDescShowsEightPlaylistsPerPage(t *testing.T) {
+	playlists := make([]playlistcatalog.Playlist, 17)
+	for i := range playlists {
+		playlists[i] = playlistcatalog.Playlist{ID: fmt.Sprintf("id-%d", i), Name: fmt.Sprintf("歌%02d", i)}
+	}
+	firstText, first := formatPlaylistDesc(pendingPlaylistDesc{
+		token: strings.Repeat("e", 32), synced: true, playlists: playlists,
+	}, "")
+	if !strings.Contains(firstText, "第 1 / 3 页 · 共 17 张") {
+		t.Fatalf("first page text = %q", firstText)
+	}
+	var firstIDs []string
+	for _, row := range first.InlineKeyboard {
+		for _, button := range row {
+			if strings.HasPrefix(button.Data, "open|") {
+				firstIDs = append(firstIDs, strings.Split(button.Data, "|")[2])
+			}
+		}
+	}
+	if !slices.Equal(firstIDs, []string{"0", "1", "2", "3", "4", "5", "6", "7"}) {
+		t.Fatalf("first page playlists = %v", firstIDs)
+	}
+	secondText, second := formatPlaylistDesc(pendingPlaylistDesc{
+		token: strings.Repeat("e", 32), synced: true, page: 1, playlists: playlists,
+	}, "")
+	if !strings.Contains(secondText, "第 2 / 3 页 · 共 17 张") {
+		t.Fatalf("second page text = %q", secondText)
+	}
+	if got := playlistDescRowTexts(t, second.InlineKeyboard[0]); !slices.Equal(got, []string{"歌08"}) {
+		t.Fatalf("second page starts with %v", got)
+	}
+}
+
 func TestPlaylistDescFirstPageSharesTheSinglePagerWithActions(t *testing.T) {
-	playlists := make([]playlistcatalog.Playlist, 10)
+	playlists := make([]playlistcatalog.Playlist, 17)
 	for i := range playlists {
 		playlists[i] = playlistcatalog.Playlist{ID: fmt.Sprintf("id-%d", i), Name: fmt.Sprintf("歌%02d", i), Desc: "已写"}
 	}
