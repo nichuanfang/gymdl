@@ -56,6 +56,40 @@ func songCardButtons(markup *tb.ReplyMarkup, card discovery.Card, page int) {
 		appendDiscoveryRows(markup, markup.Row(markup.Data("返回歌曲卡片", discoveryCallbackUnique, "rediscover_back", card.Token)))
 		return
 	}
+	if card.Kind == discovery.FavoriteBatchKind && card.View == "batch_actions" {
+		if track.IngestNote != "" || track.CardAction == discovery.Completed {
+			appendDiscoveryRows(markup, markup.Row(button("查看详情", "detail")))
+		}
+		var nav tb.Row
+		if page > 0 {
+			nav = append(nav, button("上一首", "prev"))
+		}
+		if page+1 < len(card.Tracks) {
+			nav = append(nav, button("下一首", "next"))
+		}
+		appendDiscoveryRows(markup, nav, markup.Row(button("返回歌曲卡片", "batch_back")))
+		return
+	}
+	if card.Kind == discovery.FavoriteBatchKind &&
+		((track.CardAction == discovery.Failed && track.IngestID != "") ||
+			(track.CardAction == discovery.NeedsConfirmation && track.IngestNote != "")) {
+		more := button("更多操作", "batch_more")
+		if card.View == "detail" {
+			more = button("收起详情", "detail")
+		}
+		if track.CardAction == discovery.Failed {
+			appendDiscoveryRows(markup,
+				markup.Row(button("重试", "retry"), button("换平台", "switch")),
+				markup.Row(button("不再处理", "dismiss"), more),
+			)
+		} else {
+			appendDiscoveryRows(markup,
+				markup.Row(button("确认入库", "yes"), button("不再处理", "no")),
+				markup.Row(more),
+			)
+		}
+		return
+	}
 	switch track.CardAction {
 	case "":
 		if card.Kind == discovery.FavoriteBatchKind {
@@ -73,10 +107,14 @@ func songCardButtons(markup *tb.ReplyMarkup, card discovery.Card, page int) {
 		if track.IngestID == "" {
 			appendDiscoveryRows(markup, markup.Row(button("重试", "download")))
 		} else {
-			appendDiscoveryRows(markup, markup.Row(button("重试", "retry"), button("换平台", "switch"), button("不再处理", "dismiss")))
+			appendDiscoveryRows(markup, markup.Row(button("重试", "retry")))
 		}
 	}
-	if track.CardAction == discovery.Completed || track.IngestNote != "" {
+	if track.CardAction == discovery.NeedsConfirmation && card.View == "detail" {
+		appendDiscoveryRows(markup, markup.Row(button("收起详情", "detail")))
+		return
+	}
+	if track.CardAction == discovery.Completed || (track.IngestNote != "" && track.CardAction != discovery.NeedsConfirmation) {
 		label := "查看详情"
 		if card.View == "detail" {
 			label = "收起详情"
@@ -130,7 +168,8 @@ func appendRediscoverActions(markup *tb.ReplyMarkup, card discovery.Card, page i
 	}
 }
 
-func rediscoverActionsMarkup(markup *tb.ReplyMarkup, card discovery.Card, page int) *tb.ReplyMarkup {
+func rediscoverActionsMarkup(card discovery.Card, page int) *tb.ReplyMarkup {
+	markup := &tb.ReplyMarkup{}
 	button := func(label, action string, args ...string) tb.Btn {
 		return markup.Data(label, discoveryCallbackUnique, append([]string{action}, args...)...)
 	}
@@ -142,21 +181,33 @@ func rediscoverActionsMarkup(markup *tb.ReplyMarkup, card discovery.Card, page i
 			actions = append(actions, button("不再推荐", "ignore", card.Token, strconv.Itoa(page)))
 		}
 	}
+	if card.Managed && page >= 0 && page < len(card.Tracks) {
+		track := card.Tracks[page]
+		if track.CardAction == discovery.Failed && track.IngestID != "" {
+			actions = append(actions, songCardButton(markup, card, "换平台", "switch", page), songCardButton(markup, card, "不再处理", "dismiss", page))
+		}
+		if track.CardAction == discovery.NeedsConfirmation && track.IngestNote != "" {
+			actions = append(actions, songCardButton(markup, card, "查看详情", "detail", page))
+		}
+	}
 	actions = append(actions, button("平台设置", "rediscover_settings", card.Token))
 	platform := card.FindPlatform
 	if platform == "" && page >= 0 && page < len(card.Tracks) {
 		platform = card.Tracks[page].Platform
 	}
-	if card.Notice != "" && !card.AutoPlatform && platform != "youtube" && platform != "" {
+	sourceSwitchAvailable := page >= 0 && page < len(card.Tracks) && card.Tracks[page].CardAction == discovery.Failed && card.Tracks[page].IngestID != ""
+	if card.Notice != "" && !card.AutoPlatform && platform != "youtube" && platform != "" && len(actions) < 4 && !sourceSwitchAvailable {
 		other := otherDiscoveryPlatform(platform)
 		actions = append(actions, button("试试 "+aichat.PlatformLabel(other), "rediscover_platform", card.Token, other))
 	}
 	if len(card.Tracks) == 0 {
 		actions = append(actions, button("收藏同步", "favorites", "menu"))
-		appendDiscoveryRows(markup, actions, markup.Row(button("取消", "cancel", "card")))
+		appendDiscoveryActionRows(markup, actions)
+		appendDiscoveryRows(markup, markup.Row(button("取消", "cancel", "card")))
 		return markup
 	}
-	appendDiscoveryRows(markup, actions, markup.Row(button("返回歌曲卡片", "rediscover_back", card.Token)))
+	appendDiscoveryActionRows(markup, actions)
+	appendDiscoveryRows(markup, markup.Row(button("返回歌曲卡片", "rediscover_back", card.Token)))
 	return markup
 }
 
@@ -196,7 +247,7 @@ func (app *BotApp) managedSongCardText(ctx context.Context, card discovery.Card)
 	page := card.Page
 	text, markup := app.renderDiscoveryCard(card, page)
 	preview := app.discoveryCardPreviewURL(card, page)
-	if card.View == "settings" {
+	if card.View == "settings" || (card.Taste != nil && strings.HasPrefix(card.View, "settings_")) {
 		if card.Taste != nil {
 			markup = tasteSettingsMarkup(card)
 		} else {
@@ -208,7 +259,7 @@ func (app *BotApp) managedSongCardText(ctx context.Context, card discovery.Card)
 		if card.Taste != nil {
 			markup = tasteActionsMarkup(card, page)
 		} else if card.Kind == "recommend" {
-			markup = rediscoverActionsMarkup(markup, card, page)
+			markup = rediscoverActionsMarkup(card, page)
 		}
 	} else if card.View == "history" && card.Kind == "recommend" {
 		markup = &tb.ReplyMarkup{}
@@ -361,8 +412,9 @@ func (app *BotApp) handleManagedSongAction(c tb.Context, token string, args []st
 	}
 	action := args[0]
 	if (card.View == "overview" && action != "batch") ||
-		(card.View == "settings" && (action != "close" || card.Kind != "recommend")) ||
-		(card.View == "actions" && (action != "ignore" || (card.Kind != discovery.TasteCardKind && card.Kind != "recommend"))) ||
+		(strings.HasPrefix(card.View, "settings") && (action != "close" || card.Kind != "recommend")) ||
+		(card.View == "actions" && action != "ignore" && action != "switch" && action != "dismiss" && action != "detail") ||
+		(card.View == "batch_actions" && action != "detail" && action != "prev" && action != "next" && action != "batch_back") ||
 		(card.View == "history" && (action != "prev" && action != "next")) ||
 		(action == "batch" && card.View != "overview") {
 		return c.Respond(&tb.CallbackResponse{Text: "请使用当前页面的按钮"})
@@ -384,6 +436,14 @@ func (app *BotApp) handleManagedSongAction(c tb.Context, token string, args []st
 	track := &card.Tracks[page]
 	store := app.discovery.Store
 	switch action {
+	case "batch_more", "batch_back":
+		if card.Kind != discovery.FavoriteBatchKind {
+			return nil
+		}
+		card.View = ""
+		if action == "batch_more" {
+			card.View = "batch_actions"
+		}
 	case "prev", "next":
 		step := 1
 		if action == "prev" {
@@ -447,6 +507,7 @@ func (app *BotApp) handleManagedSongAction(c tb.Context, token string, args []st
 				track.CardAction = ""
 			}
 		}
+		card.View = ""
 	case "hold":
 		if card.Kind == discovery.FavoriteBatchKind && track.CardAction == discovery.Queued {
 			var cancelled bool
@@ -459,10 +520,12 @@ func (app *BotApp) handleManagedSongAction(c tb.Context, token string, args []st
 		if track.CardAction == discovery.NeedsConfirmation {
 			err = store.ResolveJob(ctx, track.IngestID, card.User, action == "yes")
 		}
+		card.View = ""
 	case "retry", "dismiss", "switch":
 		if track.CardAction != discovery.Failed || track.IngestID == "" {
 			break
 		}
+		card.View = ""
 		switch action {
 		case "retry":
 			_, err = store.RetryJob(ctx, track.IngestID, card.User)
@@ -613,6 +676,14 @@ func (app *BotApp) sendFavoriteBatch(fresh []discovery.FreshFavorite) error {
 }
 
 func favoriteBatchOverviewMarkup(markup *tb.ReplyMarkup, card discovery.Card) {
+	for i, row := range markup.InlineKeyboard {
+		for j, button := range row {
+			if button.Data == "favorites|menu" {
+				markup.InlineKeyboard[i][j] = *songCardButton(markup, card, "查看本批", "batch", card.Page).Inline()
+				return
+			}
+		}
+	}
 	appendDiscoveryRows(markup, markup.Row(songCardButton(markup, card, "查看本批", "batch", card.Page)))
 }
 

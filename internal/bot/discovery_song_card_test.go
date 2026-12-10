@@ -38,7 +38,7 @@ func TestRecommendationCardStateActions(t *testing.T) {
 				}
 				for _, action := range map[string][]string{
 					"dismissed": {"恢复推荐"}, discovery.NeedsConfirmation: {"确认入库", "不再处理"},
-					discovery.Failed: {"重试", "换平台", "不再处理"}, discovery.Completed: {"查看详情"},
+					discovery.Failed: {"重试"}, discovery.Completed: {"查看详情"},
 				}[state] {
 					if !labels[action] {
 						t.Fatalf("state %q lost %s", state, action)
@@ -60,6 +60,33 @@ func TestTasteActionsMenuPreservesSecondaryControls(t *testing.T) {
 		t.Fatalf("taste actions = %v, want %v", got, want)
 	}
 	assertTelegramButtons(t, markup)
+}
+
+func TestRecoveryMoreMenusKeepAlternatePlatformWithinFourButtons(t *testing.T) {
+	rediscover := discovery.Card{
+		Token: "rediscover", Kind: "recommend", Managed: true, FindPlatform: "netease", Notice: "未找到歌曲",
+		Tracks: []discovery.Track{{Platform: "netease", CardAction: discovery.Failed, IngestID: "job"}},
+	}
+	rediscoverLabels := buttonTexts(rediscoverActionsMarkup(rediscover, 0))
+	for _, label := range []string{"换平台", "不再处理", "平台设置"} {
+		if !rediscoverLabels[label] {
+			t.Errorf("rediscover recovery menu lost %q: %v", label, rediscoverLabels)
+		}
+	}
+	taste := rediscover
+	taste.Kind = discovery.TasteCardKind
+	taste.Taste = &discovery.TasteCard{Notice: "未找到歌曲", Request: discovery.TasteRequest{Platform: "netease"}}
+	tasteLabels := buttonTexts(tasteActionsMarkup(taste, 0))
+	for _, label := range []string{"换平台", "不再处理", "偏好设置"} {
+		if !tasteLabels[label] {
+			t.Errorf("taste recovery menu lost %q: %v", label, tasteLabels)
+		}
+	}
+	for name, labels := range map[string]map[string]bool{"rediscover": rediscoverLabels, "taste": tasteLabels} {
+		if len(labels) > 4 {
+			t.Errorf("%s recovery menu has %d actions: %v", name, len(labels), labels)
+		}
+	}
 }
 
 func TestFavoriteBatchSongCardOmitsFavoritesShortcut(t *testing.T) {
@@ -396,7 +423,9 @@ func TestFavoriteBatchKeepsOneSilentMessageAcrossRestart(t *testing.T) {
 	app.refreshSongCards(ctx)
 	done := take("editMessageText", "已入库")
 	click(button(done, "查看详情"), 1, 42)
-	take("editMessageText", "FLAC")
+	details := take("editMessageText", "FLAC")
+	click(button(details, "收起详情"), 1, 42)
+	take("editMessageText", "已入库")
 	if err := app.sendDiscoveryIngested(job); err != nil {
 		t.Fatal(err)
 	}
@@ -410,6 +439,35 @@ func TestFavoriteBatchKeepsOneSilentMessageAcrossRestart(t *testing.T) {
 	}
 	app.refreshSongCards(ctx)
 	failed := take("editMessageText", "入库失败")
+	click(button(failed, "更多操作"), 1, 42)
+	more := take("editMessageText", "入库失败")
+	click(button(more, "查看详情"), 1, 42)
+	detail := take("editMessageText", "上游暂时不可用")
+	click(button(detail, "收起详情"), 1, 42)
+	failed = take("editMessageText", "入库失败")
+	click(button(failed, "更多操作"), 1, 42)
+	more = take("editMessageText", "入库失败")
+	click(button(more, "下一首"), 1, 42)
+	second = take("editMessageText", "第二首")
+	click(button(second, "上一首"), 1, 42)
+	failed = take("editMessageText", "入库失败")
 	click(button(failed, "重试"), 1, 42)
 	take("editMessageText", "排队中")
+	if err := store.Finish(ctx, job, discovery.NeedsConfirmation, "同版本需要确认", "", 0); err != nil {
+		t.Fatal(err)
+	}
+	app.refreshSongCards(ctx)
+	confirm := take("editMessageText", "待确认")
+	click(button(confirm, "更多操作"), 1, 42)
+	more = take("editMessageText", "待确认")
+	click(button(more, "返回歌曲卡片"), 1, 42)
+	confirm = take("editMessageText", "待确认")
+	approve := button(confirm, "确认入库")
+	click(approve, 1, 42)
+	take("editMessageText", "排队中")
+	click(approve, 1, 42)
+	take("editMessageText", "排队中")
+	if jobs, err := store.Jobs(ctx, 1, false); err != nil || len(jobs) != 2 {
+		t.Fatalf("repeated approval created another job: %v %v", jobs, err)
+	}
 }

@@ -637,7 +637,7 @@ func (app *BotApp) showRediscoverActions(c tb.Context, token string) error {
 		return app.paintSongCard(context.Background(), c.Bot(), card)
 	}
 	text, _ := app.renderDiscoveryCard(card, card.Page)
-	markup := rediscoverActionsMarkup(&tb.ReplyMarkup{}, card, card.Page)
+	markup := rediscoverActionsMarkup(card, card.Page)
 	return app.editDiscoveryCard(c, card, card.Page, text, markup, true)
 }
 
@@ -676,8 +676,8 @@ func rediscoverSettingsMarkup(card discovery.Card) *tb.ReplyMarkup {
 			button("网易云", "netease"),
 			button("QQ 音乐", "qq"),
 		),
-		markup.Row(markup.Data(discoverySelectedLabel(discoveryAutoPlatformLabel, card.AutoPlatform), discoveryCallbackUnique, "find_auto", "1", card.Token),
-			markup.Data("更多平台", discoveryCallbackUnique, "rediscover_platform", card.Token, "more")),
+		markup.Row(markup.Data("更多平台", discoveryCallbackUnique, "rediscover_platform", card.Token, "more"),
+			markup.Data("返回歌曲卡片", discoveryCallbackUnique, "rediscover_back", card.Token)),
 	)
 	return markup
 }
@@ -685,9 +685,10 @@ func rediscoverSettingsMarkup(card discovery.Card) *tb.ReplyMarkup {
 func rediscoverPlatformMoreMarkup(card discovery.Card) *tb.ReplyMarkup {
 	markup := &tb.ReplyMarkup{}
 	markup.Inline(
-		markup.Row(markup.Data("YouTube", discoveryCallbackUnique, "rediscover_platform", card.Token, "youtube")),
-		markup.Row(markup.Data("返回平台设置", discoveryCallbackUnique, "rediscover_platform_back", card.Token)),
-		markup.Row(markup.Data("返回歌曲卡片", discoveryCallbackUnique, "rediscover_back", card.Token)),
+		markup.Row(markup.Data(discoverySelectedLabel(discoveryAutoPlatformLabel, card.AutoPlatform), discoveryCallbackUnique, "find_auto", "1", card.Token)),
+		markup.Row(markup.Data(discoverySelectedLabel("YouTube", !card.AutoPlatform && card.FindPlatform == "youtube"), discoveryCallbackUnique, "rediscover_platform", card.Token, "youtube")),
+		markup.Row(markup.Data("返回平台设置", discoveryCallbackUnique, "rediscover_platform_back", card.Token),
+			markup.Data("返回歌曲卡片", discoveryCallbackUnique, "rediscover_back", card.Token)),
 	)
 	return markup
 }
@@ -1290,19 +1291,20 @@ func (app *BotApp) showFavoritePlatformSettings(c tb.Context, platform, notice s
 	markup := &tb.ReplyMarkup{}
 	var actions tb.Row
 	if !bound {
-		actions = append(actions, markup.Data("绑定"+name, discoveryCallbackUnique, "probe", platform))
+		actions = append(actions, markup.Data("绑定账号", discoveryCallbackUnique, "probe", platform))
 	} else {
 		if app.discovery.Enabled && !binding.PausedByUser {
-			actions = append(actions, markup.Data("同步"+name, discoveryCallbackUnique, "sync", platform))
+			actions = append(actions, markup.Data("立即同步", discoveryCallbackUnique, "sync", platform))
 		}
-		pauseAction, pauseLabel := "pause", "暂停"+name
+		pauseAction, pauseLabel := "pause", "暂停同步"
 		if binding.PausedByUser {
-			pauseAction, pauseLabel = "resume", "恢复"+name
+			pauseAction, pauseLabel = "resume", "恢复同步"
 		}
 		actions = append(actions, markup.Data(pauseLabel, discoveryCallbackUnique, pauseAction, platform, "platform_settings", platform))
 		actions = append(actions, markup.Data("重新绑定", discoveryCallbackUnique, "probe", platform))
 	}
-	appendDiscoveryRows(markup, actions, markup.Row(markup.Data("返回平台设置", discoveryCallbackUnique, "platform_settings", "menu")))
+	appendDiscoveryActionRows(markup, actions)
+	appendDiscoveryRows(markup, markup.Row(markup.Data("返回平台设置", discoveryCallbackUnique, "platform_settings", "menu")))
 	return answerOnCard(c, text.String(), markup, true)
 }
 
@@ -1415,7 +1417,7 @@ func favoritesMoreMenu() (string, *tb.ReplyMarkup) {
 		markup.Row(markup.Data("队列处理", discoveryCallbackUnique, "favorites_queue", "menu")),
 		markup.Row(markup.Data("返回收藏同步", discoveryCallbackUnique, "favorites", "menu")),
 	)
-	return "🎵 <b>收藏同步 · 更多</b>\n\n平台绑定与找回遗珠", markup
+	return "🎵 <b>收藏同步 · 更多</b>\n\n平台设置与入库队列", markup
 }
 
 func favoritesQueueMenu(counts map[string]int) (string, *tb.ReplyMarkup) {
@@ -2500,7 +2502,16 @@ func appendDiscoveryRows(markup *tb.ReplyMarkup, rows ...tb.Row) {
 				buttons = append(buttons, *b)
 			}
 		}
-		markup.InlineKeyboard = append(markup.InlineKeyboard, buttons)
+		if len(buttons) > 0 {
+			markup.InlineKeyboard = append(markup.InlineKeyboard, buttons)
+		}
+	}
+}
+
+// Keep action labels readable on narrow Telegram clients.
+func appendDiscoveryActionRows(markup *tb.ReplyMarkup, actions tb.Row) {
+	for start := 0; start < len(actions); start += 2 {
+		appendDiscoveryRows(markup, actions[start:min(start+2, len(actions))])
 	}
 }
 

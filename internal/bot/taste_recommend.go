@@ -82,8 +82,18 @@ func tasteActionsMarkup(card discovery.Card, page int) *tb.ReplyMarkup {
 			actions = append(actions, markup.Data("不再推荐", discoveryCallbackUnique, "ignore", card.Token, strconv.Itoa(page)))
 		}
 	}
+	if card.Managed && page >= 0 && page < len(card.Tracks) {
+		track := card.Tracks[page]
+		if track.CardAction == discovery.Failed && track.IngestID != "" {
+			actions = append(actions, songCardButton(markup, card, "换平台", "switch", page), songCardButton(markup, card, "不再处理", "dismiss", page))
+		}
+		if track.CardAction == discovery.NeedsConfirmation && track.IngestNote != "" {
+			actions = append(actions, songCardButton(markup, card, "查看详情", "detail", page))
+		}
+	}
 	actions = append(actions, button("偏好设置", "settings"))
-	if card.Taste != nil && card.Taste.Notice != "" && !card.Taste.Request.AutoPlatform {
+	sourceSwitchAvailable := page >= 0 && page < len(card.Tracks) && card.Tracks[page].CardAction == discovery.Failed && card.Tracks[page].IngestID != ""
+	if card.Taste != nil && card.Taste.Notice != "" && !card.Taste.Request.AutoPlatform && len(actions) < 4 && !sourceSwitchAvailable {
 		switch card.Taste.Request.Platform {
 		case "netease":
 			actions = append(actions, button("试试 QQ 音乐", "platform", "qq"))
@@ -91,7 +101,8 @@ func tasteActionsMarkup(card discovery.Card, page int) *tb.ReplyMarkup {
 			actions = append(actions, button("试试网易云", "platform", "netease"))
 		}
 	}
-	appendDiscoveryRows(markup, actions, markup.Row(button("返回歌曲卡片", "back")))
+	appendDiscoveryActionRows(markup, actions)
+	appendDiscoveryRows(markup, markup.Row(button("返回歌曲卡片", "back")))
 	return markup
 }
 
@@ -123,30 +134,38 @@ func tasteSettingsMarkup(card discovery.Card) *tb.ReplyMarkup {
 		label = discoverySelectedLabel(label, selected)
 		return markup.Data(label, discoveryCallbackUnique, append([]string{"taste", card.Token}, args...)...)
 	}
-	rows := []tb.Row{
-		markup.Row(
-			button("通勤", "scene", "commute"),
-			button("放松", "scene", "relax"),
-		),
-		markup.Row(
-			button("运动", "scene", "workout"),
-			button("睡前", "scene", "sleep"),
-			button("按口味", "scene", "taste"),
-		),
-		markup.Row(
-			button("网易云", "platform", "netease"),
-			button("QQ 音乐", "platform", "qq"),
-		),
-		markup.Row(button(discoveryAutoPlatformLabel, "platform", discovery.TasteBoth)),
-		markup.Row(markup.QueryChat("像曲库这首", recommendLibraryPrefix)),
+	back := button("返回偏好设置", "settings")
+	switch card.View {
+	case "settings_platforms":
+		appendDiscoveryRows(markup,
+			markup.Row(button("网易云", "platform", "netease"), button("QQ 音乐", "platform", "qq")),
+			markup.Row(button(discoveryAutoPlatformLabel, "platform", discovery.TasteBoth)),
+			markup.Row(back),
+		)
+	case "settings_preferences":
+		appendDiscoveryRows(markup, markup.Row(markup.QueryChat("像曲库这首", recommendLibraryPrefix)))
+		if strings.TrimSpace(request.SeedArtist) != "" {
+			appendDiscoveryRows(markup, markup.Row(button("按我的口味", "clear_seed")))
+		}
+		appendDiscoveryRows(markup, markup.Row(back))
+	case "settings_scenes_0", "settings_scenes_1", "settings_scenes_2":
+		page, _ := strconv.Atoi(strings.TrimPrefix(card.View, "settings_scenes_"))
+		scenes := [][2]string{{"通勤", "commute"}, {"放松", "relax"}, {"运动", "workout"}, {"睡前", "sleep"}, {"按口味", "taste"}}
+		var choices tb.Row
+		for _, scene := range scenes[page*2 : min(page*2+2, len(scenes))] {
+			choices = append(choices, button(scene[0], "scene", scene[1]))
+		}
+		nextLabel := "更多场景"
+		if page == 2 {
+			nextLabel = "回到场景 1"
+		}
+		appendDiscoveryRows(markup, choices, markup.Row(button(nextLabel, "scenes", strconv.Itoa((page+1)%3)), back))
+	default:
+		appendDiscoveryRows(markup,
+			markup.Row(button("听歌场景", "scenes", "0"), button("音乐平台", "platforms")),
+			markup.Row(button("更多偏好", "preferences"), button("返回歌曲卡片", "back")),
+		)
 	}
-	if card.Taste != nil && strings.TrimSpace(card.Taste.Request.SeedArtist) != "" {
-		rows = append(rows, markup.Row(button("按我的口味", "clear_seed")))
-		rows = append(rows, markup.Row(button("返回歌曲卡片", "back")))
-	} else {
-		rows = append(rows, markup.Row(button("返回歌曲卡片", "back")))
-	}
-	appendDiscoveryRows(markup, rows...)
 	return markup
 }
 
@@ -164,20 +183,32 @@ func (app *BotApp) handleTasteCallback(c tb.Context, token string, args []string
 		return c.Respond(&tb.CallbackResponse{Text: "这张卡片已过期，请重新发送 /recommend", ShowAlert: true})
 	}
 	request := card.Taste.Request
-	if args[0] == "actions" || args[0] == "settings" || args[0] == "scenes" || args[0] == "back" {
+	if args[0] == "actions" || args[0] == "settings" || args[0] == "scenes" || args[0] == "platforms" || args[0] == "preferences" || args[0] == "back" {
 		defer app.rediscoverMu.Unlock()
 		if err := c.Respond(); err != nil {
 			return err
 		}
-		if card.Managed {
-			switch args[0] {
-			case "actions":
-				card.View = "actions"
-			case "settings", "scenes":
-				card.View = "settings"
-			case "back":
-				card.View = ""
+		switch args[0] {
+		case "actions":
+			card.View = "actions"
+		case "settings":
+			card.View = "settings"
+		case "platforms", "preferences":
+			card.View = "settings_" + args[0]
+		case "scenes":
+			page := 0
+			if len(args) == 2 {
+				var err error
+				page, err = strconv.Atoi(args[1])
+				if err != nil || page < 0 || page > 2 {
+					return nil
+				}
 			}
+			card.View = "settings_scenes_" + strconv.Itoa(page)
+		case "back":
+			card.View = ""
+		}
+		if card.Managed {
 			return app.paintSongCard(ctx, c.Bot(), card)
 		}
 		if args[0] == "back" {

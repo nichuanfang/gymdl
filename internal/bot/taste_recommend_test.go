@@ -36,28 +36,36 @@ func TestRecommendationSettingsSelectedOptions(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			card := discovery.Card{Token: "card", Taste: &discovery.TasteCard{Request: tt.request}}
 			card.Taste.Request.SeedArtist = "Artist"
-			markup := tasteSettingsMarkup(card)
 			var selected []string
-			for _, row := range buttonRowTexts(markup) {
-				for _, label := range row {
-					if strings.HasPrefix(label, "✓ ") {
-						selected = append(selected, label)
+			for _, view := range []string{"settings_scenes_0", "settings_scenes_1", "settings_scenes_2", "settings_platforms"} {
+				card.View = view
+				markup := tasteSettingsMarkup(card)
+				for _, row := range buttonRowTexts(markup) {
+					for _, label := range row {
+						if strings.HasPrefix(label, "✓ ") {
+							selected = append(selected, label)
+						}
 					}
 				}
 			}
 			if fmt.Sprint(selected) != fmt.Sprint(tt.selected) {
 				t.Fatalf("selected options = %v, want %v", selected, tt.selected)
 			}
-			if labels := buttonTexts(markup); !labels["像曲库这首"] || !labels["按我的口味"] {
+			card.View = "settings_preferences"
+			if labels := buttonTexts(tasteSettingsMarkup(card)); !labels["像曲库这首"] || !labels["按我的口味"] {
 				t.Fatal("settings lost seed actions")
 			}
 		})
 	}
 	for _, auto := range []bool{false, true} {
 		for _, platform := range []string{"netease", "qq", "youtube"} {
-			markup := rediscoverSettingsMarkup(discovery.Card{Token: "card", AutoPlatform: auto, Tracks: []discovery.Track{{Platform: platform}}})
+			card := discovery.Card{Token: "card", AutoPlatform: auto, FindPlatform: platform, Tracks: []discovery.Track{{Platform: platform}}}
+			markup := rediscoverSettingsMarkup(card)
 			labels := buttonTexts(markup)
-			for value, label := range map[string]string{"netease": "网易云", "qq": "QQ 音乐", "both": discoveryAutoPlatformLabel} {
+			for label := range buttonTexts(rediscoverPlatformMoreMarkup(card)) {
+				labels[label] = true
+			}
+			for value, label := range map[string]string{"netease": "网易云", "qq": "QQ 音乐", "youtube": "YouTube", "both": discoveryAutoPlatformLabel} {
 				want := (auto && value == "both") || (!auto && value == platform)
 				if labels["✓ "+label] != want {
 					t.Fatalf("rediscover platform=%s auto=%t marked %s incorrectly", platform, auto, label)
@@ -331,7 +339,7 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 		t.Fatalf("settings repeated song metadata: %s", settings["text"])
 	}
 
-	if got := buttonRows(settings); len(got) != 6 || got[0][0] != "通勤" || got[1][2] != "按口味" || got[2][0] != "网易云" || got[3][0] != "✓ 自动选择（网易云 / QQ）" || got[4][0] != "像曲库这首" || got[5][0] != "返回歌曲卡片" {
+	if got, want := buttonRows(settings), [][]string{{"听歌场景", "音乐平台"}, {"更多偏好", "返回歌曲卡片"}}; fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("recommendation settings buttons = %v", got)
 	}
 	click(1, button(settings, "返回歌曲卡片"))
@@ -343,10 +351,14 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 		t.Fatalf("returned recommendation buttons = %v, want %v", got, want)
 	}
 	settings = openTasteSettings(returned)
+	click(1, button(settings, "听歌场景"))
+	settings = next("editMessageText", "text", "猜你喜欢")
 	click(1, button(settings, "放松"))
 	third := next("editMessageText", "text", "猜你喜欢 ·")
 	waitReady()
 	settings = openTasteSettings(third)
+	click(1, button(settings, "听歌场景"))
+	settings = next("editMessageText", "text", "猜你喜欢")
 	if strings.Contains(settings["text"], "当前场景：") {
 		t.Fatalf("settings repeated the updated scene: %s", settings["text"])
 	}
@@ -354,6 +366,10 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 		t.Fatalf("selected scene is not marked: %v", got)
 	}
 
+	click(1, button(settings, "返回偏好设置"))
+	settings = next("editMessageText", "text", "猜你喜欢")
+	click(1, button(settings, "音乐平台"))
+	settings = next("editMessageText", "text", "猜你喜欢")
 	click(1, button(settings, "自动选择（网易云 / QQ）"))
 	fourth := next("editMessageText", "text", "猜你喜欢 ·")
 	if strings.Contains(fourth["text"], "放松 · 粤语 · 爵士") {
@@ -361,6 +377,8 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 	}
 	waitReady()
 	settings = openTasteSettings(fourth)
+	click(1, button(settings, "音乐平台"))
+	settings = next("editMessageText", "text", "猜你喜欢")
 	click(1, button(settings, "QQ 音乐"))
 	fifth := next("editMessageText", "text", "猜你喜欢 · QQ 音乐")
 	if strings.Contains(fifth["text"], "放松 · 粤语 · 爵士") {
@@ -391,6 +409,8 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 	if strings.Contains(confirm["text"], "同版时长存疑") {
 		t.Fatal("confirmation details should be collapsed")
 	}
+	click(1, button(confirm, "更多操作"))
+	confirm = next("editMessageText", "text", "待确认")
 	click(1, button(confirm, "查看详情"))
 	confirm = next("editMessageText", "text", "同版时长存疑")
 	click(1, button(confirm, "确认入库"))

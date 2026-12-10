@@ -64,6 +64,7 @@ type pendingPlaylistAssignment struct {
 	statusNote              string
 	expiresAt               time.Time
 	processing              bool
+	actionsMore             bool
 	addedAny                bool
 	selectionComplete       bool
 	playlistAssist          bool
@@ -1783,6 +1784,22 @@ func (app *BotApp) HandlePlaylistAssignmentCallback(c tb.Context) error {
 	}
 
 	switch action {
+	case "more", "more_back":
+		if len(args) != 2 {
+			return c.Respond(&tb.CallbackResponse{Text: "整理操作无效", ShowAlert: true})
+		}
+		updated, ok := app.setPlaylistAssignmentActionView(token, action == "more")
+		if !ok {
+			return c.Respond(&tb.CallbackResponse{Text: "请使用当前卡片上的按钮", ShowAlert: true})
+		}
+		if err := c.Respond(); err != nil {
+			return err
+		}
+		if err := app.editPlaylistAssignmentCard(updated.message, updated); err != nil {
+			app.updatePlaylistAssignment(assignment)
+			return err
+		}
+		return nil
 	case "add":
 		if len(args) != 2 || assignment.song.ID == "" || !assignment.selectionComplete || len(assignment.selectedPlaylists) == 0 {
 			return c.Respond(&tb.CallbackResponse{Text: "当前没有可加入的歌曲", ShowAlert: true})
@@ -2191,6 +2208,7 @@ func playlistAssignmentHeading(assignment pendingPlaylistAssignment) string {
 
 func (assignment *pendingPlaylistAssignment) setCurrentSong(song unplaylistSong) {
 	assignment.song = song
+	assignment.actionsMore = false
 	if assignment.targetSong == nil && assignment.progressTotal == 0 && song.RemainingCount > 0 {
 		assignment.progressTotal = assignment.processedCount + assignment.skippedCount + song.RemainingCount
 	}
@@ -2242,13 +2260,13 @@ func formatPlaylistAssignment(assignment pendingPlaylistAssignment) string {
 		return text.String()
 	}
 	fmt.Fprintf(&text, "<b>%s</b>\n", playlistAssignmentTitle(assignment.song))
-	fmt.Fprintf(&text, "%s\n", utils.EscapeHTML(displaySongValue(assignment.song.Artist)))
+	fmt.Fprintf(&text, "%s\n", utils.EscapeHTML(utils.TruncateString(displaySongValue(assignment.song.Artist), 32)))
 	album := strings.TrimSpace(assignment.song.Album)
 	switch {
 	case album != "" && assignment.song.Year > 0:
-		fmt.Fprintf(&text, "《%s》 · %d", utils.EscapeHTML(displaySongValue(album)), assignment.song.Year)
+		fmt.Fprintf(&text, "《%s》 · %d", utils.EscapeHTML(utils.TruncateString(displaySongValue(album), 32)), assignment.song.Year)
 	case album != "":
-		fmt.Fprintf(&text, "《%s》", utils.EscapeHTML(displaySongValue(album)))
+		fmt.Fprintf(&text, "《%s》", utils.EscapeHTML(utils.TruncateString(displaySongValue(album), 32)))
 	case assignment.song.Year > 0:
 		fmt.Fprintf(&text, "%d", assignment.song.Year)
 	}
@@ -2256,11 +2274,11 @@ func formatPlaylistAssignment(assignment pendingPlaylistAssignment) string {
 		fmt.Fprintf(&text, "\n\n放入 %s", utils.EscapeHTML(formatPlaylistNameList(assignment.selectedPlaylists)))
 		if note := strings.TrimSpace(assignment.statusNote); note != "" {
 			text.WriteString("\n\n")
-			text.WriteString(utils.EscapeHTML(note))
+			text.WriteString(utils.EscapeHTML(utils.TruncateString(note, 180)))
 		}
 	} else if note := strings.TrimSpace(assignment.statusNote); note != "" {
 		text.WriteString("\n\n")
-		text.WriteString(utils.EscapeHTML(note))
+		text.WriteString(utils.EscapeHTML(utils.TruncateString(note, 180)))
 	} else if assignment.autoAssign && !assignment.selectionComplete {
 		text.WriteString("\n\n")
 		if assignment.aiSuggestionUnavailable {
@@ -2402,6 +2420,23 @@ func playlistAssignmentMarkup(assignment pendingPlaylistAssignment) *tb.ReplyMar
 	if assignment.playlistAssist && assignment.targetSong == nil {
 		rows = append(rows, markup.Row(playlistAssignmentAutoButton(markup, assignment)))
 	}
+	var buttons tb.Row
+	for _, row := range rows {
+		buttons = append(buttons, row...)
+	}
+	if len(buttons) > 4 {
+		if assignment.actionsMore {
+			rows = []tb.Row{
+				buttons[2 : len(buttons)-1],
+				markup.Row(markup.Data("返回整理", playlistAssignmentCallbackUnique, "more_back", assignment.token)),
+			}
+		} else {
+			rows = []tb.Row{
+				buttons[:2],
+				markup.Row(buttons[len(buttons)-1], markup.Data("更多操作", playlistAssignmentCallbackUnique, "more", assignment.token)),
+			}
+		}
+	}
 	markup.Inline(rows...)
 	return markup
 }
@@ -2413,9 +2448,33 @@ func playlistAssignmentAutoButton(markup *tb.ReplyMarkup, assignment pendingPlay
 		if playlistAssignmentNeedsManual(assignment) {
 			return markup.Data("✋ 后面改手动", playlistAssignmentCallbackUnique, "auto", assignment.token, "off")
 		}
-		return markup.Data("✋ 改为手动确认", playlistAssignmentCallbackUnique, "auto", assignment.token, "off")
+		return markup.Data("✋ 改为手动", playlistAssignmentCallbackUnique, "auto", assignment.token, "off")
 	}
-	return markup.Data("⚡ 自动整理剩余歌曲", playlistAssignmentCallbackUnique, "auto", assignment.token, "on")
+	return markup.Data("⚡ 自动整理", playlistAssignmentCallbackUnique, "auto", assignment.token, "on")
+}
+
+func (app *BotApp) setPlaylistAssignmentActionView(token string, more bool) (pendingPlaylistAssignment, bool) {
+	app.playlistAssignmentMu.Lock()
+	defer app.playlistAssignmentMu.Unlock()
+	assignment, ok := app.playlistAssignments[token]
+	if !ok || assignment.processing || time.Now().After(assignment.expiresAt) {
+		return pendingPlaylistAssignment{}, false
+	}
+	base := assignment
+	base.actionsMore = false
+	hasMore := false
+	for _, row := range playlistAssignmentMarkup(base).InlineKeyboard {
+		for _, button := range row {
+			hasMore = hasMore || strings.HasPrefix(button.Data, "more|")
+		}
+	}
+	if !hasMore || (!more && !assignment.actionsMore) {
+		return pendingPlaylistAssignment{}, false
+	}
+	assignment.actionsMore = more
+	assignment.expiresAt = time.Now().Add(playlistAssignmentTTL)
+	app.playlistAssignments[token] = assignment
+	return clonePlaylistAssignment(assignment), true
 }
 
 func displaySongValue(value string) string {

@@ -1404,7 +1404,7 @@ func TestAutoAssignToggleIsOfferedOnlyForTheBatchFlow(t *testing.T) {
 		t.Fatal("failed to register assignment")
 	}
 	texts := buttonTexts(playlistAssignmentMarkup(assignment))
-	if !texts["⚡ 自动整理剩余歌曲"] {
+	if !texts["⚡ 自动整理"] {
 		t.Fatalf("batch flow should offer auto mode: %#v", texts)
 	}
 
@@ -1421,7 +1421,7 @@ func TestAutoAssignToggleIsOfferedOnlyForTheBatchFlow(t *testing.T) {
 	}
 	running := updated
 	running.aiSuggestedPlaylists = []string{"华语"}
-	if !buttonTexts(playlistAssignmentMarkup(running))["✋ 改为手动确认"] {
+	if !buttonTexts(playlistAssignmentMarkup(running))["✋ 改为手动"] {
 		t.Fatal("a running auto card should still offer a way back")
 	}
 	// 真实 token 是去掉连字符的 UUID，回调数据必须放进 Telegram 的 64 字节上限。
@@ -1445,7 +1445,7 @@ func TestAutoAssignToggleIsOfferedOnlyForTheBatchFlow(t *testing.T) {
 	if !app.registerPlaylistAssignment(target) {
 		t.Fatal("failed to register target assignment")
 	}
-	if buttonTexts(playlistAssignmentMarkup(target))["⚡ 自动整理剩余歌曲"] {
+	if buttonTexts(playlistAssignmentMarkup(target))["⚡ 自动整理"] {
 		t.Fatal("single-song flow should not offer auto mode")
 	}
 
@@ -1457,7 +1457,7 @@ func TestAutoAssignToggleIsOfferedOnlyForTheBatchFlow(t *testing.T) {
 	if !app.registerPlaylistAssignment(noAssist) {
 		t.Fatal("failed to register assignment without AI assistance")
 	}
-	if buttonTexts(playlistAssignmentMarkup(noAssist))["⚡ 自动整理剩余歌曲"] {
+	if buttonTexts(playlistAssignmentMarkup(noAssist))["⚡ 自动整理"] {
 		t.Fatal("auto mode needs the classifier")
 	}
 	if _, ok := app.togglePlaylistAssignmentAuto(noAssist.token, true); ok {

@@ -180,6 +180,11 @@ func (app *BotApp) handleAssignmentReviewCallback(c tb.Context, action, token st
 	var markup *tb.ReplyMarkup
 	var preview string
 	switch action {
+	case "more", "more_back":
+		_ = c.Respond()
+		next.actionsMore = action == "more"
+		text, markup, preview = formatPlaylistAssignment(next), playlistAssignmentMarkup(next), playlistAssignmentCardPreviewURL(next)
+		review.assignment = next
 	case "add":
 		_ = c.Respond(&tb.CallbackResponse{Text: "已确认，正在归档…"})
 		_ = editDiscoveryText(c.Bot(), c.Message(), "⏳ 正在核对歌曲并更新所选歌单…", &tb.ReplyMarkup{}, true, "")

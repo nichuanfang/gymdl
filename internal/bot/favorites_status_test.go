@@ -187,11 +187,11 @@ func TestFavoritesAndStatusNavigationThroughTelebot(t *testing.T) {
 		t.Fatalf("platform picker rows = %v", got)
 	}
 	settings = clickCard(settings, "网易云")
-	if got := buttonRowTexts(markupOf(settings)); fmt.Sprint(got) != "[[同步网易云 暂停网易云 重新绑定] [返回平台设置]]" {
+	if got := buttonRowTexts(markupOf(settings)); fmt.Sprint(got) != "[[立即同步 暂停同步] [重新绑定] [返回平台设置]]" {
 		t.Fatalf("platform actions = %v", got)
 	}
-	settings = clickCard(settings, "暂停网易云")
-	if !buttonTexts(markupOf(settings))["恢复网易云"] || buttonTexts(markupOf(settings))["同步网易云"] {
+	settings = clickCard(settings, "暂停同步")
+	if !buttonTexts(markupOf(settings))["恢复同步"] || buttonTexts(markupOf(settings))["立即同步"] {
 		t.Fatal("paused platform still offers synchronization")
 	}
 	settings = clickCard(settings, "返回平台设置")
