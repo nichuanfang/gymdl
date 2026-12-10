@@ -118,6 +118,31 @@ func TestAIPlaylistTargetMenuPaginatesWithoutChangingTargets(t *testing.T) {
 	assertTelegramButtons(t, aiPlaylistSessionMarkup(lastPage))
 }
 
+func TestAIPlaylistSmallTargetMenuShowsAllPlaylists(t *testing.T) {
+	playlists := make([]aiPlaylist, aiPlaylistTargetPageSize)
+	for i := range playlists {
+		playlists[i] = aiPlaylist{ID: strconv.Itoa(i), Name: "[AI] Playlist " + strconv.Itoa(i)}
+	}
+	session := pendingAIPlaylistSession{token: "token", playlists: playlists}
+	labels := aiPlaylistButtonLabels(aiPlaylistSessionMarkup(session))
+	if !slices.Equal(labels, []string{
+		"＋ 新建歌单",
+		"Playlist 0 · 0 首",
+		"Playlist 1 · 0 首",
+		"Playlist 2 · 0 首",
+		"Playlist 3 · 0 首",
+		"取消",
+	}) {
+		t.Fatalf("small target menu = %v", labels)
+	}
+	if strings.Contains(formatAIPlaylistSession(session), "更多歌单") || strings.Contains(formatAIPlaylistSession(session), "页") {
+		t.Fatal("small target menu still describes browse pagination")
+	}
+	if aiPlaylistTargetVisible(session, 3, "select") != true {
+		t.Fatal("fourth playlist is hidden from a small menu")
+	}
+}
+
 func TestAIPlaylistThemeKeyboardFitsTelegramCallbackLimit(t *testing.T) {
 	session := pendingAIPlaylistSession{
 		token:  strings.Repeat("a", 32),

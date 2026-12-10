@@ -328,7 +328,9 @@ func TestAIPlaylistTelegramSortAndContinueAfterCompletion(t *testing.T) {
 		t.Fatal("continue management did not reset completed operation state")
 	}
 	click("change")
-	maintWait(t, calls, "editMessageText", func(call maintCall) bool { return strings.Contains(call.markup, "夜间 · 3 首") })
+	maintWait(t, calls, "editMessageText", func(call maintCall) bool {
+		return strings.Contains(call.markup, "夜间 · 3 首") && !strings.Contains(call.markup, "更多歌单")
+	})
 }
 
 func TestAIPlaylistTelegramReviewUsesSelectedLivePlaylist(t *testing.T) {
