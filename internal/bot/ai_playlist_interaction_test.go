@@ -51,107 +51,99 @@ func TestAIPlaylistInitialMenuKeepsCancelAndShortResumeCallbacks(t *testing.T) {
 		resumePlans:     map[string]aiPlaylistResumePlan{strings.Repeat("b", 32): {}},
 	}
 	markup := aiPlaylistSessionMarkup(session)
-	if len(markup.InlineKeyboard) != 3 {
-		t.Fatalf("keyboard rows = %d, want new playlist, resume, cancel", len(markup.InlineKeyboard))
+	if len(markup.InlineKeyboard) != 2 {
+		t.Fatalf("keyboard rows = %d, want resume and an action row", len(markup.InlineKeyboard))
 	}
-	if got := markup.InlineKeyboard[len(markup.InlineKeyboard)-1][0].Text; got != "取消" {
+	if got := markup.InlineKeyboard[len(markup.InlineKeyboard)-1][1].Text; got != "取消" {
 		t.Fatalf("final button = %q, want cancel", got)
 	}
-	if got := markup.InlineKeyboard[0][0].Text; got != "＋ 新建歌单" {
+	if got := markup.InlineKeyboard[1][0].Text; got != "＋ 新建歌单" {
 		t.Fatalf("first menu action = %q, want create playlist", got)
 	}
-	resume := markup.InlineKeyboard[1][0]
+	resume := markup.InlineKeyboard[0][0]
 	if !strings.HasSuffix(resume.Data, "|0") {
 		t.Fatalf("resume callback should carry a short session index, got %q", resume.Data)
 	}
 	assertTelegramButtons(t, markup)
 }
 
-func TestAIPlaylistTargetMenuPaginatesWithoutChangingTargets(t *testing.T) {
-	playlists := make([]aiPlaylist, 13)
-	for i := range playlists {
-		playlists[i] = aiPlaylist{ID: strconv.Itoa(i), Name: "[AI] Playlist " + strconv.Itoa(i)}
+func TestAIPlaylistTargetMenuShowsEightImmediately(t *testing.T) {
+	for _, count := range []int{0, 1, 8, 9, 22} {
+		t.Run(strconv.Itoa(count), func(t *testing.T) {
+			playlists := make([]aiPlaylist, count)
+			for i := range playlists {
+				playlists[i] = aiPlaylist{ID: strconv.Itoa(i), Name: "[AI] Playlist " + strconv.Itoa(i)}
+			}
+			session := pendingAIPlaylistSession{token: "token", playlists: playlists, expiresAt: time.Now().Add(time.Minute)}
+			app := &BotApp{}
+			if !app.registerAIPlaylistSession(session) {
+				t.Fatal("could not register playlist session")
+			}
+			pages := max(1, (count+7)/8)
+			for page := 0; page < pages; page++ {
+				if page > 0 {
+					var ok bool
+					session, ok = app.setAIPlaylistTargetPage("token", page)
+					if !ok {
+						t.Fatalf("could not open page %d", page)
+					}
+				}
+				markup := aiPlaylistSessionMarkup(session)
+				var want []string
+				for i := page * 8; i < min((page+1)*8, count); i++ {
+					want = append(want, "Playlist "+strconv.Itoa(i)+" · 0 首")
+					if len(markup.InlineKeyboard[i-page*8]) != 1 {
+						t.Fatal("playlist must occupy its own row")
+					}
+				}
+				if page > 0 {
+					want = append(want, "◀ 上一页")
+				}
+				if page+1 < pages {
+					want = append(want, "下一页 ▶")
+				}
+				want = append(want, "＋ 新建歌单", "取消")
+				if got := aiPlaylistButtonLabels(markup); !slices.Equal(got, want) {
+					t.Fatalf("page %d buttons = %v, want %v", page, got, want)
+				}
+				text := formatAIPlaylistSession(session)
+				if strings.Contains(text, "更多歌单") {
+					t.Fatal("playlist list still has a collapsed browsing layer")
+				}
+				if pages > 1 && !strings.Contains(text, fmt.Sprintf("第 %d / %d 页 · 共 %d 张歌单", page+1, pages, count)) {
+					t.Fatalf("page text = %q", text)
+				}
+				for i := -1; i <= count; i++ {
+					if got, want := aiPlaylistTargetVisible(session, i, "select"), i >= page*8 && i < min((page+1)*8, count); got != want {
+						t.Fatalf("page %d playlist %d visibility = %t, want %t", page, i, got, want)
+					}
+				}
+				assertTelegramButtons(t, markup)
+			}
+			for _, page := range []int{-1, pages} {
+				if _, ok := app.setAIPlaylistTargetPage("token", page); ok {
+					t.Fatalf("accepted out-of-range page %d", page)
+				}
+			}
+		})
 	}
-	session := pendingAIPlaylistSession{token: "token", playlists: playlists, expiresAt: time.Now().Add(time.Minute)}
-	app := &BotApp{}
-	if !app.registerAIPlaylistSession(session) {
-		t.Fatal("could not register playlist session")
-	}
-	markup := aiPlaylistSessionMarkup(session)
-	if got := markup.InlineKeyboard[1][0].Text; got != "Playlist 0 · 0 首" || len(aiPlaylistButtonLabels(markup)) > 4 {
-		t.Fatalf("first visible target = %q", got)
-	}
-	firstBrowse, ok := app.setAIPlaylistTargetBrowse("token", true)
-	if !ok || firstBrowse.targetPage != 0 {
-		t.Fatalf("browse page = %d, updated=%t", firstBrowse.targetPage, ok)
-	}
-	markup = aiPlaylistSessionMarkup(firstBrowse)
-	if !aiPlaylistTargetVisible(firstBrowse, 7, "select") || aiPlaylistTargetVisible(firstBrowse, 8, "select") {
-		t.Fatal("AI playlist browse page must contain exactly playlists 0 through 7")
-	}
-	wantBrowse := []string{
-		"Playlist 0 · 0 首", "Playlist 1 · 0 首", "Playlist 2 · 0 首", "Playlist 3 · 0 首",
-		"Playlist 4 · 0 首", "Playlist 5 · 0 首", "Playlist 6 · 0 首", "Playlist 7 · 0 首",
-		"下一页 ▶", "返回常用歌单",
-	}
-	if got := aiPlaylistButtonLabels(markup); !slices.Equal(got, wantBrowse) {
-		t.Fatalf("browse page buttons = %v", got)
-	}
-	for i := 0; i < aiPlaylistTargetPageSize; i++ {
-		if !aiPlaylistTargetVisible(firstBrowse, i, "select") {
-			t.Fatalf("playlist %d missing from first browse page", i)
-		}
-	}
-	updated, ok := app.setAIPlaylistTargetPage("token", 1)
-	if !ok || updated.targetPage != 1 {
-		t.Fatalf("target page = %d, updated=%t", updated.targetPage, ok)
-	}
-	markup = aiPlaylistSessionMarkup(updated)
-	if got := markup.InlineKeyboard[0][0].Text; got != "Playlist 8 · 0 首" {
-		t.Fatalf("second page first target = %q", got)
-	}
-	lastPage, ok := app.setAIPlaylistTargetPage("token", 1)
-	if !ok || lastPage.targetPage != 1 {
-		t.Fatalf("last target page = %d, updated=%t", lastPage.targetPage, ok)
-	}
-	if _, ok := app.setAIPlaylistTargetPage("token", 2); ok {
-		t.Fatal("accepted an out-of-range target page")
-	}
-	if _, ok := app.selectAIPlaylistTarget("token", playlists[12]); !ok {
-		t.Fatal("page navigation changed the selectable target list")
-	}
-	if aiPlaylistTargetVisible(firstBrowse, 7, "select") == aiPlaylistTargetVisible(firstBrowse, 8, "select") {
-		t.Fatal("first browse page includes an overlapping playlist")
-	}
-	assertTelegramButtons(t, aiPlaylistSessionMarkup(lastPage))
 }
 
-func TestAIPlaylistSmallTargetMenuShowsAllPlaylists(t *testing.T) {
-	playlists := make([]aiPlaylist, aiPlaylistTargetPageSize)
-	for i := range playlists {
-		playlists[i] = aiPlaylist{ID: strconv.Itoa(i), Name: "[AI] Playlist " + strconv.Itoa(i)}
+func TestAIPlaylistTargetPagesIncludePendingWrites(t *testing.T) {
+	session := pendingAIPlaylistSession{token: "token", expiresAt: time.Now().Add(time.Minute)}
+	for i := 0; i < 7; i++ {
+		session.playlists = append(session.playlists, aiPlaylist{ID: strconv.Itoa(i), Name: "Playlist " + strconv.Itoa(i)})
 	}
-	session := pendingAIPlaylistSession{token: "token", playlists: playlists}
-	labels := aiPlaylistButtonLabels(aiPlaylistSessionMarkup(session))
-	if !slices.Equal(labels, []string{
-		"＋ 新建歌单",
-		"Playlist 0 · 0 首",
-		"Playlist 1 · 0 首",
-		"Playlist 2 · 0 首",
-		"Playlist 3 · 0 首",
-		"Playlist 4 · 0 首",
-		"Playlist 5 · 0 首",
-		"Playlist 6 · 0 首",
-		"Playlist 7 · 0 首",
-		"取消",
-	}) {
-		t.Fatalf("small target menu = %v", labels)
+	session.resumePlaylists = []aiPlaylist{{ID: "resume", Name: "Resume"}}
+	session.createIntents = []aiPlaylistCreateIntent{{Name: "Create"}}
+	first := aiPlaylistSessionMarkup(session)
+	if len(first.InlineKeyboard) != 10 || !aiPlaylistTargetVisible(session, 0, "resume") || aiPlaylistTargetVisible(session, 0, "resume_create") {
+		t.Fatal("pending writes do not share the first page's eight slots")
 	}
-	if strings.Contains(formatAIPlaylistSession(session), "更多歌单") || strings.Contains(formatAIPlaylistSession(session), "页") {
-		t.Fatal("small target menu still describes browse pagination")
-	}
-	if aiPlaylistTargetVisible(session, 7, "select") != true {
-		t.Fatal("eighth playlist is hidden from a small menu")
+	session.targetPage = 1
+	second := aiPlaylistButtonLabels(aiPlaylistSessionMarkup(session))
+	if len(second) != 4 || !strings.Contains(second[0], "继续创建") || !aiPlaylistTargetVisible(session, 0, "resume_create") || aiPlaylistTargetVisible(session, 0, "resume") {
+		t.Fatalf("pending create is not on the next page: %v", second)
 	}
 }
 
@@ -198,7 +190,7 @@ func assertTelegramButtons(t *testing.T, markup *tb.ReplyMarkup) {
 
 func TestAIPlaylistUnavailableMenuStillHasCancelButton(t *testing.T) {
 	markup := aiPlaylistSessionMarkup(pendingAIPlaylistSession{token: "token"})
-	if len(markup.InlineKeyboard) != 2 || markup.InlineKeyboard[0][0].Text != "＋ 新建歌单" || markup.InlineKeyboard[1][0].Text != "取消" {
+	if len(markup.InlineKeyboard) != 1 || len(markup.InlineKeyboard[0]) != 2 || markup.InlineKeyboard[0][0].Text != "＋ 新建歌单" || markup.InlineKeyboard[0][1].Text != "取消" {
 		t.Fatalf("unavailable menu should still allow cancel: %#v", markup.InlineKeyboard)
 	}
 }
@@ -658,7 +650,7 @@ func TestAIPlaylistCanSelectPopulatedTargetAndClearlyConfirmReplacement(t *testi
 		t.Fatalf("menu should stay a title and the playlist buttons: %q", message)
 	}
 	markup := aiPlaylistSessionMarkup(menu)
-	if got := markup.InlineKeyboard[1][0].Text; got != "夜间 · 28 首" {
+	if got := markup.InlineKeyboard[0][0].Text; got != "夜间 · 28 首" {
 		t.Fatalf("populated target label = %q", got)
 	}
 	selected := pendingAIPlaylistSession{

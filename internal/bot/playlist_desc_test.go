@@ -197,6 +197,87 @@ func TestPlaylistDescShowsEightPlaylistsPerPage(t *testing.T) {
 	}
 }
 
+func TestPlaylistDescTelegramPagesAndReturn(t *testing.T) {
+	api, calls := maintTestBot(t)
+	app := maintTestApp(t, api)
+	store, err := playlistcatalog.Open(filepath.Join(t.TempDir(), "gymdl.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	var remote []playlistcatalog.Remote
+	for i := 0; i < 22; i++ {
+		remote = append(remote, playlistcatalog.Remote{ID: fmt.Sprintf("id-%02d", i), Name: fmt.Sprintf("歌%02d", i)})
+	}
+	if _, err := store.Apply(t.Context(), remote, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	app.playlistCatalog = store
+	api.Handle(&playlistDescEndpoint, app.HandlePlaylistDescCallback)
+	if err := app.PlaylistDescCommand(maintContext(api, 7)); err != nil {
+		t.Fatal(err)
+	}
+	session, ok := app.livePlaylistDesc(7, 7)
+	if !ok {
+		t.Fatal("missing fresh description session")
+	}
+	call := maintWait(t, calls, "sendMessage", nil)
+	var keyboard tb.ReplyMarkup
+	readMarkup := func() {
+		t.Helper()
+		if err := json.Unmarshal([]byte(call.markup), &keyboard); err != nil {
+			t.Fatal(err)
+		}
+	}
+	readMarkup()
+	click := func(label string) {
+		t.Helper()
+		for _, row := range keyboard.InlineKeyboard {
+			for _, button := range row {
+				if button.Text == label {
+					api.ProcessUpdate(tb.Update{Callback: &tb.Callback{
+						ID: "description", Sender: &tb.User{ID: 7}, Message: session.message, Data: button.Data,
+					}})
+					call = maintWait(t, calls, "editMessageText", nil)
+					readMarkup()
+					return
+				}
+			}
+		}
+		t.Fatalf("missing button %q", label)
+	}
+	assertPage := func(page int) {
+		t.Helper()
+		if !strings.Contains(call.text, fmt.Sprintf("第 %d / 3 页 · 共 22 张", page+1)) {
+			t.Fatalf("description page text = %q", call.text)
+		}
+		var got, want []string
+		for _, row := range keyboard.InlineKeyboard {
+			for _, button := range row {
+				if strings.HasPrefix(button.Data, "\fpldesc|open|") {
+					got = append(got, button.Text)
+				}
+			}
+		}
+		for i := page * 8; i < min((page+1)*8, 22); i++ {
+			want = append(want, fmt.Sprintf("歌%02d", i))
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("description page %d = %v, want %v", page, got, want)
+		}
+	}
+	assertPage(0)
+	click("下一页 ▶")
+	assertPage(1)
+	click("歌08")
+	click("↩ 返回列表")
+	assertPage(1)
+	click("下一页 ▶")
+	assertPage(2)
+	click("◀ 上一页")
+	assertPage(1)
+}
+
 func TestPlaylistDescFirstPageSharesTheSinglePagerWithActions(t *testing.T) {
 	playlists := make([]playlistcatalog.Playlist, 17)
 	for i := range playlists {

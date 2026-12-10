@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"encoding/json"
 	"errors"
 	"net/url"
 	"slices"
@@ -12,6 +13,106 @@ import (
 	"github.com/nichuanfang/gymdl/config"
 	tb "gopkg.in/telebot.v4"
 )
+
+func TestAIPlaylistTelegramTargetPages(t *testing.T) {
+	api, calls := maintTestBot(t)
+	app := maintTestApp(t, api)
+	api.Handle(&aiPlaylistCallbackEndpoint, app.HandleAIPlaylistCallback)
+	message := &tb.Message{ID: 42, Chat: &tb.Chat{ID: 7, Type: tb.ChatPrivate}}
+	session := pendingAIPlaylistSession{
+		token: strings.Repeat("a", 32), userID: 7, chatID: 7, message: message,
+		expiresAt: time.Now().Add(time.Minute),
+	}
+	for i := 0; i < 22; i++ {
+		session.playlists = append(session.playlists, aiPlaylist{ID: strconv.Itoa(i), Name: "Playlist " + strconv.Itoa(i)})
+	}
+	if !app.registerAIPlaylistSession(session) {
+		t.Fatal("register playlist session")
+	}
+	if _, err := api.Edit(message, formatAIPlaylistSession(session), aiPlaylistSessionMarkup(session)); err != nil {
+		t.Fatal(err)
+	}
+	var keyboard tb.ReplyMarkup
+	readCard := func() maintCall {
+		t.Helper()
+		call := maintWait(t, calls, "editMessageText", nil)
+		if err := json.Unmarshal([]byte(call.markup), &keyboard); err != nil {
+			t.Fatal(err)
+		}
+		return call
+	}
+	click := func(action string, args ...string) maintCall {
+		t.Helper()
+		data := "\fai_playlist|" + strings.Join(append([]string{action, session.token}, args...), "|")
+		found := false
+		for _, row := range keyboard.InlineKeyboard {
+			for _, button := range row {
+				found = found || button.Data == data
+			}
+		}
+		if !found {
+			t.Fatalf("current keyboard has no %s button", data)
+		}
+		api.ProcessUpdate(tb.Update{Callback: &tb.Callback{
+			ID: "callback", Sender: &tb.User{ID: 7}, Message: message, Data: data,
+		}})
+		return readCard()
+	}
+	assertPage := func(call maintCall, page int) {
+		t.Helper()
+		if !strings.Contains(call.text, "第 "+strconv.Itoa(page+1)+" / 3 页 · 共 22 张歌单") {
+			t.Fatalf("page text = %q", call.text)
+		}
+		var got, want []string
+		for _, row := range keyboard.InlineKeyboard {
+			for _, button := range row {
+				if strings.HasPrefix(button.Data, "\fai_playlist|select|") {
+					got = append(got, strings.Split(button.Data, "|")[3])
+				}
+				if button.Text == "更多歌单" || button.Text == "返回常用歌单" {
+					t.Fatal("playlist list still has a browsing layer")
+				}
+			}
+		}
+		for i := page * 8; i < min((page+1)*8, 22); i++ {
+			want = append(want, strconv.Itoa(i))
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("page %d playlists = %v, want %v", page, got, want)
+		}
+	}
+	assertPage(readCard(), 0)
+	click("select", "7")
+	assertPage(click("change"), 0)
+	assertPage(click("target_page", "1"), 1)
+	click("select", "8")
+	current, _ := app.getAIPlaylistSession(session.token)
+	if current.target.ID != "8" {
+		t.Fatalf("selected playlist = %q", current.target.ID)
+	}
+	assertPage(click("change"), 1)
+	assertPage(click("target_page", "2"), 2)
+	assertPage(click("target_page", "1"), 1)
+	for _, data := range []string{"select|" + session.token + "|0", "target_page|" + session.token + "|3"} {
+		api.ProcessUpdate(tb.Update{Callback: &tb.Callback{
+			ID: "stale", Sender: &tb.User{ID: 7}, Message: message, Data: "\fai_playlist|" + data,
+		}})
+		maintWait(t, calls, "answerCallbackQuery", nil)
+		current, _ = app.getAIPlaylistSession(session.token)
+		if current.target.ID != "" || current.targetPage != 1 {
+			t.Fatal("invalid callback changed the current playlist page")
+		}
+	}
+	click("cancel")
+	if _, ok := app.getAIPlaylistSession(session.token); ok {
+		t.Fatal("cancel retained the playlist session")
+	}
+	api.ProcessUpdate(tb.Update{Callback: &tb.Callback{
+		ID: "expired", Sender: &tb.User{ID: 7}, Message: message,
+		Data: "\fai_playlist|target_page|" + session.token + "|0",
+	}})
+	maintWait(t, calls, "answerCallbackQuery", nil)
+}
 
 func TestAIPlaylistOperationRollsBackRejectedKeyboard(t *testing.T) {
 	app := &BotApp{}
@@ -66,11 +167,9 @@ func TestAIPlaylistTelegramOperationMenu(t *testing.T) {
 			Data: "\fai_playlist|" + strings.Join(data, "|"),
 		}})
 	}
-	if got := aiPlaylistButtonLabels(aiPlaylistSessionMarkup(pendingAIPlaylistSession{token: token, playlists: playlists})); len(got) > 4 {
-		t.Fatalf("AI playlist target menu has %d buttons", len(got))
+	if got := aiPlaylistButtonLabels(aiPlaylistSessionMarkup(pendingAIPlaylistSession{token: token, playlists: playlists})); len(got) != 11 || got[0] != "歌单 0 · 20 首" || got[7] != "歌单 7 · 20 首" {
+		t.Fatalf("AI playlist target menu = %v", got)
 	}
-	click("target_more")
-	maintWait(t, calls, "editMessageText", func(call maintCall) bool { return strings.Contains(call.markup, "歌单 0") })
 	click("select", "6")
 	maintWait(t, calls, "editMessageText", func(call maintCall) bool { return strings.Contains(call.markup, "歌单补充") })
 	menu, _ := app.getAIPlaylistSession(token)
