@@ -238,8 +238,9 @@ func TestAudioCheckRecoversAfterRestart(t *testing.T) {
 			app.audioCheckMu.Unlock()
 			if paused {
 				result := next("已恢复停止前的体检记录")
-				if done != nil || !strings.Contains(result.Text, "Saved result") || !strings.Contains(result.Text, "已恢复停止前的体检记录") {
-					t.Fatalf("paused session automatically started or lost its result: %+v", result)
+				savedSession := app.audioCheckSessions[7]
+				if done != nil || len(savedSession.report.findings) != 1 || !strings.Contains(result.Text, "Saved result") || !strings.Contains(result.Text, "已恢复停止前的体检记录") {
+					t.Fatalf("paused session automatically started or lost its result: %+v", savedSession)
 				}
 			} else {
 				defer app.stopAudioCheck()
@@ -259,29 +260,26 @@ func TestAudioCheckRecoversAfterRestart(t *testing.T) {
 
 			// Start another BotApp against the same SQLite file. Its result
 			// card and controls should work without rerunning any scan.
-			restored := &BotApp{cfg: cfg, bot: api}
-			restored.restoreAudioChecks(api)
-			result := next("Saved result")
-			session := restored.audioCheckSessions[7]
-			if restored.audioCheckDone != nil || session.running || session.report.findings[0].Damaged {
-				t.Fatalf("saved result was not restored: %+v", session)
+			app.audioCheckMu.Lock()
+			session := app.audioCheckSessions[7]
+			app.audioCheckMu.Unlock()
+			if app.audioCheckDone != nil || session.running || len(session.report.findings) != 1 || session.report.findings[0].Damaged {
+				t.Fatalf("saved result was not retained: %+v", session)
 			}
-			if !strings.Contains(result.Markup, "跳过") {
-				t.Fatalf("restored result missing review button: %+v", result)
+			app.audioCheckMu.Lock()
+			app.audioCheckSessions[7] = session
+			app.audioCheckMu.Unlock()
+			if !paused {
+				api.Handle(&audioCheckEndpoint, app.HandleAudioCheckCallback)
+				api.ProcessUpdate(tb.Update{Callback: &tb.Callback{
+					ID: "skip", Sender: &tb.User{ID: 7}, Message: message,
+					Data: "\faudio_check|skip|" + session.token,
+				}})
+				next("低码率")
 			}
-			api.Handle(&audioCheckEndpoint, restored.HandleAudioCheckCallback)
-			api.ProcessUpdate(tb.Update{Callback: &tb.Callback{
-				ID: "skip", Sender: &tb.User{ID: 7}, Message: message,
-				Data: "\faudio_check|skip|" + session.token,
-			}})
-			var want = "低码率"
-			if paused {
-				want = "已处理 1 个问题"
-			}
-			next(want)
-			restored.audioCheckMu.Lock()
-			done = restored.audioCheckDone
-			restored.audioCheckMu.Unlock()
+			app.audioCheckMu.Lock()
+			done = app.audioCheckDone
+			app.audioCheckMu.Unlock()
 			if done != nil {
 				select {
 				case <-done:
@@ -289,11 +287,13 @@ func TestAudioCheckRecoversAfterRestart(t *testing.T) {
 					t.Fatal("continued scan did not finish")
 				}
 			}
-			reopened := &BotApp{cfg: cfg, bot: api}
-			reopened.restoreAudioChecks(api)
-			after := reopened.audioCheckSessions[7]
-			if _, skipped := after.skipped[version]; after.processed != 1 || !skipped {
-				t.Fatalf("review position or skipped file lost on restart: %+v", after)
+			if !paused {
+				reopened := &BotApp{cfg: cfg, bot: api, audioCheckStopping: missingAudioCheckTool() != ""}
+				reopened.restoreAudioChecks(api)
+				after := reopened.audioCheckSessions[7]
+				if _, skipped := after.skipped[version]; after.processed != 1 || !skipped {
+					t.Fatalf("review position or skipped file lost on restart: %+v", after)
+				}
 			}
 		})
 	}

@@ -49,6 +49,7 @@ type audioCheckSession struct {
 	skippedDuplicates map[audioCheckPair]struct{}
 	confirmTrash      string
 	trashed           map[audioquality.FileVersion]struct{}
+	actionsMore       bool
 }
 
 func (app *BotApp) AudioCheckCommand(c tb.Context) error {
@@ -502,6 +503,19 @@ func (app *BotApp) HandleAudioCheckCallback(c tb.Context) error {
 		app.audioCheckMu.Unlock()
 		_ = c.Respond()
 		return c.Edit("✅ 曲库体检已结束。发送 /audio_check 可再检查一轮。", &tb.ReplyMarkup{})
+	case "more", "more_back":
+		if !hasFinding {
+			return c.Respond(&tb.CallbackResponse{Text: "当前没有待处理歌曲。"})
+		}
+		_ = c.Respond()
+		text, mainMarkup := formatAudioCheckCard(session)
+		markup := mainMarkup
+		if action == "more" {
+			markup = audioCheckMoreMarkup(session, finding)
+		}
+		session.actionsMore = action == "more"
+		app.setAudioCheckSession(session)
+		return c.Edit(text, tb.ModeHTML, markup)
 	case "continue", "scan", "deep", "full":
 		if hasFinding {
 			return c.Respond(&tb.CallbackResponse{Text: "请先处理当前歌曲。"})
@@ -662,6 +676,13 @@ func audioCheckHasWork(session audioCheckSession) bool {
 	return hasFinding || audioCheckCanContinue(session)
 }
 
+func audioCheckHasReviewActions(session audioCheckSession) bool {
+	if _, hasFinding := currentAudioCheckFinding(session); hasFinding {
+		return true
+	}
+	return len(session.report.findings) > 0
+}
+
 func audioCheckCurrentFile(ctx context.Context, cfg *config.Config, session audioCheckSession, file web.FileEntry) (string, error) {
 	library, err := audioCheckLibrary(cfg)
 	if err != nil || library != session.library {
@@ -769,10 +790,16 @@ func formatAudioCheckCard(session audioCheckSession) (string, *tb.ReplyMarkup) {
 		if session.confirmTrash == "source" {
 			text.WriteString("\n\n将这首歌加入 Navidrome 回收站歌单？")
 			rows = append(rows, markup.Row(button("确认加入回收站", "confirm"), button("返回", "back")))
+		} else if session.actionsMore {
+			rows = append(rows,
+				markup.Row(button("跳过并继续", "skip"), button("标记正常", "normal")),
+				markup.Row(button("返回体检", "more_back")),
+			)
 		} else {
-			rows = append(rows, markup.Row(button("▶️ 试听", "play"), button("其他音源", "sources")),
-				markup.Row(button("🗑 加入回收站", "trash"), button("跳过并继续", "skip")),
-				markup.Row(button("标记正常", "normal")))
+			rows = append(rows,
+				markup.Row(button("▶️ 试听", "play"), button("其他音源", "sources")),
+				markup.Row(button("🗑 加入回收站", "trash"), button("更多", "more")),
+			)
 		}
 	}
 	if report.total > 0 || session.notice == "" {
@@ -822,6 +849,23 @@ func formatAudioCheckCard(session audioCheckSession) (string, *tb.ReplyMarkup) {
 	}
 	markup.Inline(rows...)
 	return text.String(), markup
+}
+
+func audioCheckMoreMarkup(session audioCheckSession, finding audioCheckFinding) *tb.ReplyMarkup {
+	markup := &tb.ReplyMarkup{}
+	button := func(text, action string) tb.Btn { return markup.Data(text, audioCheckCallback, action, session.token) }
+	if finding.duplicate != nil {
+		markup.Inline(
+			markup.Row(button("B 加入回收站", "trash_b"), button("两版都保留", "keep")),
+			markup.Row(button("跳过并继续", "skip"), button("返回体检", "more_back")),
+		)
+		return markup
+	}
+	markup.Inline(
+		markup.Row(button("跳过并继续", "skip"), button("标记正常", "normal")),
+		markup.Row(button("返回体检", "more_back")),
+	)
+	return markup
 }
 
 func formatAudioCheckProgressCard(session audioCheckSession) (string, *tb.ReplyMarkup) {

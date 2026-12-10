@@ -12,6 +12,7 @@ import (
 	"github.com/nichuanfang/gymdl/config"
 	"github.com/nichuanfang/gymdl/internal/gin/controller/web"
 	"github.com/nichuanfang/gymdl/internal/musicrag"
+	"github.com/nichuanfang/gymdl/processor/music"
 	tb "gopkg.in/telebot.v4"
 )
 
@@ -252,6 +253,34 @@ func TestMusicTagsCommandRequiresQueryAndIdleCheck(t *testing.T) {
 		t.Fatal("empty command created a session")
 	}
 	_ = texts
+}
+
+func TestMusicTagLoadedCardKeepsMoreAndSearchPaginationSeparate(t *testing.T) {
+	session := musicTagSession{
+		token: "tag", loaded: true, file: web.FileEntry{Name: "Song.flac"},
+		snap: music.TagSnapshot{Title: "Song", Artist: "Artist", Album: "Album"},
+		more: true, retryRAG: true, cfg: &config.Config{},
+	}
+	_, main := formatMusicTagCard(session)
+	mainLabels := buttonTexts(main)
+	if len(mainLabels) > 4 || !mainLabels["AI 补全"] || !mainLabels["写入这些建议"] || !mainLabels["更多"] || mainLabels["跳过"] || mainLabels["结束"] {
+		t.Fatalf("loaded tag actions = %#v", buttonRowTexts(main))
+	}
+
+	session.actionsMore = true
+	_, more := formatMusicTagCard(session)
+	moreLabels := buttonTexts(more)
+	if len(moreLabels) > 4 || !moreLabels["重试 RAG"] || !moreLabels["跳过"] || !moreLabels["结束"] || !moreLabels["返回歌曲标签"] {
+		t.Fatalf("tag more actions = %#v", buttonRowTexts(more))
+	}
+
+	session.loaded = false
+	session.actionsMore = false
+	_, search := formatMusicTagCard(session)
+	searchLabels := buttonTexts(search)
+	if !searchLabels["结束"] || !searchLabels["下一页 ▶"] {
+		t.Fatalf("search controls = %#v", buttonRowTexts(search))
+	}
 }
 
 type musicTagFakeEmbed struct{ calls int }

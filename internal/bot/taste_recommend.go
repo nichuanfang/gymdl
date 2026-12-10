@@ -56,17 +56,43 @@ func appendTasteActions(markup *tb.ReplyMarkup, card discovery.Card, page int) {
 	if len(card.Tracks) == 0 {
 		next = "再找一次"
 	}
-	appendRecommendationActions(markup, card, page, button(next, "next"), button("更多设置", "settings"))
-	var rows []tb.Row
+	nextButton := button(next, "next")
+	moreButton := button("更多操作", "actions")
+	if page >= 0 && page < len(card.Tracks) && card.Tracks[page].CardAction == "" {
+		download := markup.Data("入库", discoveryCallbackUnique, "download", card.Token, strconv.Itoa(page))
+		if card.Managed {
+			download = songCardButton(markup, card, "入库", "download", page)
+		}
+		appendDiscoveryRows(markup, markup.Row(download, nextButton), markup.Row(moreButton))
+	} else {
+		appendDiscoveryRows(markup, markup.Row(nextButton, moreButton))
+	}
+}
+
+func tasteActionsMarkup(card discovery.Card, page int) *tb.ReplyMarkup {
+	markup := &tb.ReplyMarkup{}
+	button := func(label string, args ...string) tb.Btn {
+		return markup.Data(label, discoveryCallbackUnique, append([]string{"taste", card.Token}, args...)...)
+	}
+	var actions tb.Row
+	if page >= 0 && page < len(card.Tracks) && card.Tracks[page].CardAction == "" {
+		if card.Managed {
+			actions = append(actions, songCardButton(markup, card, "不再推荐", "ignore", page))
+		} else {
+			actions = append(actions, markup.Data("不再推荐", discoveryCallbackUnique, "ignore", card.Token, strconv.Itoa(page)))
+		}
+	}
+	actions = append(actions, button("偏好设置", "settings"))
 	if card.Taste != nil && card.Taste.Notice != "" && !card.Taste.Request.AutoPlatform {
 		switch card.Taste.Request.Platform {
 		case "netease":
-			rows = append(rows, markup.Row(button("试试 QQ 音乐", "platform", "qq")))
+			actions = append(actions, button("试试 QQ 音乐", "platform", "qq"))
 		case "qq":
-			rows = append(rows, markup.Row(button("试试网易云", "platform", "netease")))
+			actions = append(actions, button("试试网易云", "platform", "netease"))
 		}
 	}
-	appendDiscoveryRows(markup, rows...)
+	appendDiscoveryRows(markup, actions, markup.Row(button("返回歌曲卡片", "back")))
+	return markup
 }
 
 const discoveryAutoPlatformLabel = "自动选择（网易云 / QQ）"
@@ -98,16 +124,28 @@ func tasteSettingsMarkup(card discovery.Card) *tb.ReplyMarkup {
 		return markup.Data(label, discoveryCallbackUnique, append([]string{"taste", card.Token}, args...)...)
 	}
 	rows := []tb.Row{
-		markup.Row(button("通勤", "scene", "commute"), button("放松", "scene", "relax"), button("运动", "scene", "workout")),
-		markup.Row(button("睡前", "scene", "sleep"), button("按口味", "scene", "taste")),
-		markup.Row(button("网易云", "platform", "netease"), button("QQ 音乐", "platform", "qq")),
+		markup.Row(
+			button("通勤", "scene", "commute"),
+			button("放松", "scene", "relax"),
+		),
+		markup.Row(
+			button("运动", "scene", "workout"),
+			button("睡前", "scene", "sleep"),
+			button("按口味", "scene", "taste"),
+		),
+		markup.Row(
+			button("网易云", "platform", "netease"),
+			button("QQ 音乐", "platform", "qq"),
+		),
 		markup.Row(button(discoveryAutoPlatformLabel, "platform", discovery.TasteBoth)),
 		markup.Row(markup.QueryChat("像曲库这首", recommendLibraryPrefix)),
 	}
 	if card.Taste != nil && strings.TrimSpace(card.Taste.Request.SeedArtist) != "" {
 		rows = append(rows, markup.Row(button("按我的口味", "clear_seed")))
+		rows = append(rows, markup.Row(button("返回歌曲卡片", "back")))
+	} else {
+		rows = append(rows, markup.Row(button("返回歌曲卡片", "back")))
 	}
-	rows = append(rows, markup.Row(button("返回歌曲卡片", "back")))
 	appendDiscoveryRows(markup, rows...)
 	return markup
 }
@@ -126,14 +164,18 @@ func (app *BotApp) handleTasteCallback(c tb.Context, token string, args []string
 		return c.Respond(&tb.CallbackResponse{Text: "这张卡片已过期，请重新发送 /recommend", ShowAlert: true})
 	}
 	request := card.Taste.Request
-	if args[0] == "settings" || args[0] == "scenes" || args[0] == "back" {
+	if args[0] == "actions" || args[0] == "settings" || args[0] == "scenes" || args[0] == "back" {
 		defer app.rediscoverMu.Unlock()
 		if err := c.Respond(); err != nil {
 			return err
 		}
 		if card.Managed {
-			card.View = "settings"
-			if args[0] == "back" {
+			switch args[0] {
+			case "actions":
+				card.View = "actions"
+			case "settings", "scenes":
+				card.View = "settings"
+			case "back":
 				card.View = ""
 			}
 			return app.paintSongCard(ctx, c.Bot(), card)
@@ -144,6 +186,9 @@ func (app *BotApp) handleTasteCallback(c tb.Context, token string, args []string
 		}
 		text, _ := app.renderDiscoveryCard(card, 0)
 		markup := tasteSettingsMarkup(card)
+		if args[0] == "actions" {
+			markup = tasteActionsMarkup(card, 0)
+		}
 		return app.editDiscoveryCard(c, card, 0, text, markup, true)
 	}
 	app.rediscoverMu.Unlock()

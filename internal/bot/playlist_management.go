@@ -749,37 +749,49 @@ func playlistPreviewTitle(session pendingAIPlaylistSession) string {
 }
 
 func playlistPreviewMarkup(session pendingAIPlaylistSession) *tb.ReplyMarkup {
-	session.previewPage = min(max(0, session.previewPage), max(0, (len(session.draft.Plan.Playlist)-1)/aiPlaylistPreviewLimit))
 	markup := &tb.ReplyMarkup{}
 	rows := []tb.Row{}
-	pages := max(1, (len(session.draft.Plan.Playlist)+aiPlaylistPreviewLimit-1)/aiPlaylistPreviewLimit)
-	var navigation tb.Row
-	if session.previewPage > 0 {
-		navigation = append(navigation, markup.Data("◀ 上一页", aiPlaylistCallbackUnique, "preview_page", session.token, fmt.Sprint(session.previewPage-1)))
+	pageSize := aiPlaylistPreviewLimit
+	if session.previewDetails {
+		pageSize = aiPlaylistDetailPageSize
 	}
-	if session.previewPage+1 < pages {
-		navigation = append(navigation, markup.Data("下一页 ▶", aiPlaylistCallbackUnique, "preview_page", session.token, fmt.Sprint(session.previewPage+1)))
+	pages := max(1, (len(session.draft.Plan.Playlist)+pageSize-1)/pageSize)
+	session.previewPage = min(max(0, session.previewPage), pages-1)
+	page := session.previewPage
+	pageAction := "preview_page"
+	if session.previewDetails {
+		pageAction = "detail_page"
+	}
+	var navigation tb.Row
+	if page > 0 {
+		navigation = append(navigation, markup.Data("◀ 上一页", aiPlaylistCallbackUnique, pageAction, session.token, fmt.Sprint(page-1)))
+	}
+	if page+1 < pages {
+		navigation = append(navigation, markup.Data("下一页 ▶", aiPlaylistCallbackUnique, pageAction, session.token, fmt.Sprint(page+1)))
 	}
 	if len(navigation) > 0 {
 		rows = append(rows, navigation)
 	}
-	viewLabel, viewAction := "查看推荐理由", "details"
-	if session.managing && session.previewBaseURL != "" {
-		viewLabel = "查看理由与试听"
-	}
 	if session.previewDetails {
-		viewLabel, viewAction = "精简列表", "summary"
-	}
-	rows = append(rows, markup.Row(markup.Data(viewLabel, aiPlaylistCallbackUnique, viewAction, session.token)))
-	if session.managing && session.previewDetails {
-		start := session.previewPage * aiPlaylistDetailPageSize
-		for index := start; index < min(start+aiPlaylistDetailPageSize, len(session.draft.Plan.Playlist)); index++ {
+		start := page * aiPlaylistDetailPageSize
+		rows = []tb.Row{}
+		if len(navigation) > 0 {
+			rows = append(rows, navigation)
+		}
+		if session.managing && start < len(session.draft.Plan.Playlist) {
+			index := start
 			song := findAIPlaylistCandidate(session.draft.Candidates, session.draft.Plan.Playlist[index].ID)
 			if link := aiPlaylistSongURL(session, song); link != "" {
 				label := fmt.Sprintf("试听 · %d. %s", index+1, aiPlaylistDisplayValue(song.Title, 40))
 				rows = append(rows, markup.Row(markup.URL(label, link)))
 			}
 		}
+		rows = append(rows, markup.Row(markup.Data("精简列表", aiPlaylistCallbackUnique, "summary", session.token)))
+		if len(rows) > 3 {
+			rows = append(rows[:3], rows[len(rows)-1])
+		}
+		markup.Inline(rows...)
+		return markup
 	}
 	label := "确认替换"
 	switch {
@@ -796,22 +808,36 @@ func playlistPreviewMarkup(session pendingAIPlaylistSession) *tb.ReplyMarkup {
 	if session.operation == playlistSuggest {
 		action = "save"
 	}
-	rows = append(rows, markup.Row(markup.Data(label, aiPlaylistCallbackUnique, action, session.token)))
-	adjust := tb.Row{markup.Data("调整要求", aiPlaylistCallbackUnique, "refine", session.token)}
-	if session.operation != playlistReorder {
-		adjust = append(adjust, markup.Data("换一批", aiPlaylistCallbackUnique, "reroll", session.token))
-	}
-	rows = append(rows, adjust)
-	if session.managing {
-		rows = append(rows, markup.Row(markup.Data("返回歌单菜单", aiPlaylistCallbackUnique, "operations", session.token)))
-	} else if session.operation == "" || session.operation == playlistCreate || session.operation == playlistReplace {
-		label := "更换歌单"
-		if session.creating {
-			label = "改名并重新生成"
+	if session.previewMore {
+		rows = []tb.Row{}
+		viewLabel := "查看推荐理由"
+		if session.managing && session.previewBaseURL != "" {
+			viewLabel = "查看理由与试听"
 		}
-		rows = append(rows, markup.Row(markup.Data(label, aiPlaylistCallbackUnique, "change", session.token)))
+		rows = append(rows, markup.Row(markup.Data(viewLabel, aiPlaylistCallbackUnique, "details", session.token)))
+		var adjust tb.Row
+		if session.operation != playlistReorder {
+			adjust = append(adjust, markup.Data("换一批", aiPlaylistCallbackUnique, "reroll", session.token))
+		}
+		if len(adjust) > 0 {
+			adjust = append(adjust, markup.Data("调整要求", aiPlaylistCallbackUnique, "refine", session.token))
+			rows = append(rows, adjust)
+		}
+		if session.managing {
+			rows = append(rows, markup.Row(markup.Data("返回歌单菜单", aiPlaylistCallbackUnique, "operations", session.token)))
+		} else {
+			rows = append(rows, markup.Row(markup.Data("取消", aiPlaylistCallbackUnique, "cancel", session.token)))
+		}
+	} else {
+		rows = append(rows, markup.Row(markup.Data(label, aiPlaylistCallbackUnique, action, session.token)))
+		more := tb.Row{markup.Data("更多操作", aiPlaylistCallbackUnique, "preview_more", session.token)}
+		if session.managing {
+			more = append(more, markup.Data("返回歌单菜单", aiPlaylistCallbackUnique, "operations", session.token))
+		} else {
+			more = append(more, markup.Data("取消", aiPlaylistCallbackUnique, "cancel", session.token))
+		}
+		rows = append(rows, more)
 	}
-	rows = append(rows, markup.Row(markup.Data("取消", aiPlaylistCallbackUnique, "cancel", session.token)))
 	markup.Inline(rows...)
 	return markup
 }

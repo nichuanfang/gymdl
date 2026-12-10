@@ -232,6 +232,9 @@ func (app *BotApp) accompanimentSearchCard(user int64, files []web.FileEntry, mo
 			label += " · " + file.Album
 		}
 		rows = append(rows, markup.Row(markup.Data(utils.TruncateString(label, 100), accompanimentEndpoint.Unique, "pick", token)))
+		if len(rows) == 4 {
+			break
+		}
 	}
 	markup.Inline(rows...)
 	message := "选择要提取伴奏的歌曲。"
@@ -240,6 +243,8 @@ func (app *BotApp) accompanimentSearchCard(user int64, files []web.FileEntry, mo
 	}
 	if more {
 		message += "\n还有其他结果，可以补充歌手、专辑或版本。"
+	} else if len(files) > 4 {
+		message += "\n只显示前 4 个结果，可补充歌手、专辑或版本。"
 	}
 	return message + "\n\n" + accompanimentUploadNotice, markup
 }

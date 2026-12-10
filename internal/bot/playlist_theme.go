@@ -45,6 +45,9 @@ func syncManagementCatalog(ctx context.Context, catalog *playlistcatalog.Store, 
 	for _, playlist := range playlists {
 		remotes = append(remotes, playlistcatalog.Remote{ID: playlist.ID, Name: playlist.Name, Comment: playlist.Description})
 	}
+	if len(remotes) == 0 {
+		return nil
+	}
 	_, err := catalog.Apply(ctx, remotes, nil, time.Now())
 	return err
 }

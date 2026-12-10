@@ -29,10 +29,11 @@ func TestRecommendationCardStateActions(t *testing.T) {
 				}
 				_, markup := discoveryRecommendationCard(card, 0)
 				labels := buttonTexts(markup)
-				if !labels["换一首"] || !labels["更多设置"] || labels["关闭"] || labels["像曲库这首"] || labels["按我的口味"] {
+				moreLabel := "更多操作"
+				if !labels["换一首"] || !labels[moreLabel] || labels["关闭"] || labels["像曲库这首"] || labels["按我的口味"] {
 					t.Fatalf("unexpected main actions: %v", buttonRowTexts(markup))
 				}
-				if labels["入库"] != (state == "") || labels["不再推荐"] != (state == "") {
+				if labels["入库"] != (state == "") || labels["不再推荐"] {
 					t.Fatalf("song actions do not match state %q: %v", state, buttonRowTexts(markup))
 				}
 				for _, action := range map[string][]string{
@@ -48,6 +49,31 @@ func TestRecommendationCardStateActions(t *testing.T) {
 	}
 }
 
+func TestTasteActionsMenuPreservesSecondaryControls(t *testing.T) {
+	card := discovery.Card{
+		Token: "taste", Kind: discovery.TasteCardKind, Managed: true,
+		Tracks: []discovery.Track{{Platform: "qq", ID: "1"}},
+		Taste:  &discovery.TasteCard{Request: discovery.TasteRequest{Platform: "qq"}},
+	}
+	markup := tasteActionsMarkup(card, 0)
+	if got, want := buttonRowTexts(markup), [][]string{{"不再推荐", "偏好设置"}, {"返回歌曲卡片"}}; fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("taste actions = %v, want %v", got, want)
+	}
+	assertTelegramButtons(t, markup)
+}
+
+func TestFavoriteBatchSongCardOmitsFavoritesShortcut(t *testing.T) {
+	card := discovery.Card{
+		Kind: discovery.FavoriteBatchKind, Managed: true, Token: "batch",
+		Tracks: []discovery.Track{{Platform: "qq", ID: "1", CardAction: discovery.Completed}},
+	}
+	_, markup := discoveryRecommendationCard(card, 0)
+	labels := buttonTexts(markup)
+	if !labels["查看详情"] || labels["收藏同步"] {
+		t.Fatalf("favorite batch buttons = %v", buttonRowTexts(markup))
+	}
+}
+
 func TestRecommendationEmptyRecoveryActions(t *testing.T) {
 	for _, managed := range []bool{false, true} {
 		for _, kind := range []string{"recommend", discovery.TasteCardKind} {
@@ -57,14 +83,15 @@ func TestRecommendationEmptyRecoveryActions(t *testing.T) {
 			}
 			_, markup := discoveryRecommendationCard(card, 0)
 			rows := buttonRowTexts(markup)
-			if len(rows) < 2 || fmt.Sprint(rows[0]) != "[再找一次 更多设置]" || fmt.Sprint(rows[1]) != "[试试 QQ 音乐]" {
+			moreLabel := "更多操作"
+			if len(rows) != 1 || fmt.Sprint(rows[0]) != fmt.Sprintf("[再找一次 %s]", moreLabel) {
 				t.Fatalf("empty %s managed=%t lost recovery actions: %v", kind, managed, rows)
 			}
 		}
 	}
 }
 
-func TestRediscoverSettingsCloseThroughTelebot(t *testing.T) {
+func TestRediscoverSettingsStayWithinFourButtons(t *testing.T) {
 	for _, variant := range []string{"managed", "empty", "legacy"} {
 		t.Run(variant, func(t *testing.T) {
 			store, err := discovery.Open(filepath.Join(t.TempDir(), "close.db"))
@@ -89,7 +116,7 @@ func TestRediscoverSettingsCloseThroughTelebot(t *testing.T) {
 			}
 			responses := 0
 			var edits []string
-			var settingsMarkup string
+			var editedMarkup string
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				if strings.HasSuffix(r.URL.Path, "answerCallbackQuery") {
@@ -105,7 +132,7 @@ func TestRediscoverSettingsCloseThroughTelebot(t *testing.T) {
 					t.Error(err)
 				}
 				edits = append(edits, data.Text)
-				settingsMarkup = data.Markup
+				editedMarkup = data.Markup
 				fmt.Fprint(w, `{"ok":true,"result":{"message_id":42,"chat":{"id":1,"type":"private"}}}`)
 			}))
 			defer server.Close()
@@ -122,36 +149,51 @@ func TestRediscoverSettingsCloseThroughTelebot(t *testing.T) {
 			if len(edits) != 1 {
 				t.Fatal("settings did not open")
 			}
-			var markup tb.ReplyMarkup
-			if err := json.Unmarshal([]byte(settingsMarkup), &markup); err != nil {
-				t.Fatal(err)
+			markupOf := func() tb.ReplyMarkup {
+				t.Helper()
+				var markup tb.ReplyMarkup
+				if err := json.Unmarshal([]byte(editedMarkup), &markup); err != nil {
+					t.Fatal(err)
+				}
+				return markup
 			}
-			rows := markup.InlineKeyboard
-			closeButton := rows[len(rows)-1][0]
-			if len(closeButton.Data) > 64 {
-				t.Fatal("close callback exceeds Telegram limit")
+			find := func(markup tb.ReplyMarkup, label string) string {
+				t.Helper()
+				for _, row := range markup.InlineKeyboard {
+					for _, button := range row {
+						if button.Text == label {
+							if len(button.Data) > 64 {
+								t.Fatal("callback exceeds Telegram limit")
+							}
+							return button.Data
+						}
+					}
+				}
+				t.Fatalf("missing %q in settings keyboard", label)
+				return ""
 			}
-			click(closeButton.Data, 2, 1, 42)
-			click(closeButton.Data, 1, 2, 42)
-			click(closeButton.Data, 1, 1, 43)
-			if len(edits) != 1 {
-				t.Fatal("wrong owner, chat or message closed the card")
+			markup := markupOf()
+			if count := len(buttonTexts(&markup)); count > 4 {
+				t.Fatalf("platform picker has %d buttons", count)
 			}
-			click(closeButton.Data, 1, 1, 42)
-			if len(edits) != 2 || (!strings.Contains(edits[1], "已关闭") && !strings.Contains(edits[1], "已取消")) {
-				t.Fatalf("close from settings failed: %v", edits)
+			click(find(markup, "更多平台"), 1, 1, 42)
+			if len(edits) != 2 {
+				t.Fatal("more platforms did not open")
+			}
+			markup = markupOf()
+			if count := len(buttonTexts(&markup)); count > 4 {
+				t.Fatalf("platform overflow menu has %d buttons", count)
+			}
+			click(find(markup, "返回歌曲卡片"), 1, 1, 42)
+			if len(edits) != 3 {
+				t.Fatalf("return from settings failed: %v", edits)
 			}
 			saved, err := store.Card(ctx, card.Token, 1, 1)
-			if variant == "managed" {
-				if err != nil || saved.View != "closed" {
-					t.Fatalf("card was not closed: %+v %v", saved, err)
-				}
-			} else if err == nil {
-				t.Fatalf("cancelled card is still available: %v", err)
+			if err != nil || saved.View == "closed" || (variant == "managed" && saved.View != "") {
+				t.Fatalf("return did not preserve the song card: %+v %v", saved, err)
 			}
-			click(closeButton.Data, 1, 1, 42)
-			if responses != 6 || len(edits) != 2 {
-				t.Fatal("repeated close should acknowledge without editing")
+			if responses != 3 || len(edits) != 3 {
+				t.Fatalf("callbacks were not acknowledged: responses=%d edits=%d", responses, len(edits))
 			}
 			job, err := store.Job(ctx, jobID)
 			if err != nil || job.State != discovery.Queued {

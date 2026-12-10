@@ -57,15 +57,14 @@ func TestRecommendationSettingsSelectedOptions(t *testing.T) {
 		for _, platform := range []string{"netease", "qq", "youtube"} {
 			markup := rediscoverSettingsMarkup(discovery.Card{Token: "card", AutoPlatform: auto, Tracks: []discovery.Track{{Platform: platform}}})
 			labels := buttonTexts(markup)
-			for value, label := range map[string]string{"netease": "网易云", "qq": "QQ 音乐", "youtube": "YouTube", "both": discoveryAutoPlatformLabel} {
+			for value, label := range map[string]string{"netease": "网易云", "qq": "QQ 音乐", "both": discoveryAutoPlatformLabel} {
 				want := (auto && value == "both") || (!auto && value == platform)
 				if labels["✓ "+label] != want {
 					t.Fatalf("rediscover platform=%s auto=%t marked %s incorrectly", platform, auto, label)
 				}
 			}
-			rows := buttonRowTexts(markup)
-			if fmt.Sprint(rows[len(rows)-2:]) != "[[返回歌曲卡片] [关闭]]" {
-				t.Fatalf("settings footer = %v", rows)
+			if labels := buttonTexts(markup); !labels["返回歌曲卡片"] && !labels["更多平台"] {
+				t.Fatalf("settings footer lost its navigation action: %v", buttonRowTexts(markup))
 			}
 		}
 	}
@@ -230,6 +229,13 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 		}
 		return rows
 	}
+	openTasteSettings := func(data map[string]string) map[string]string {
+		t.Helper()
+		click(1, button(data, "更多操作"))
+		actions := next("editMessageText", "text", "猜你喜欢")
+		click(1, button(actions, "偏好设置"))
+		return next("editMessageText", "text", "猜你喜欢")
+	}
 	bot.ProcessUpdate(tb.Update{Message: &tb.Message{ID: 7, Chat: chat, Sender: &tb.User{ID: 1}, Text: "/recommend 粤语爵士"}})
 	next("sendMessage", "text", "找适合你的歌")
 	first := next("editMessageText", "text", "猜你喜欢 ·")
@@ -275,7 +281,7 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 	if jobs, err := store.Jobs(ctx, 1, false); err != nil || len(jobs) != 0 {
 		t.Fatalf("showing a recommendation created a job: %v, %v", jobs, err)
 	}
-	if got, want := buttonRows(first), [][]string{{"入库", "换一首"}, {"不再推荐", "更多设置"}}; fmt.Sprint(got) != fmt.Sprint(want) {
+	if got, want := buttonRows(first), [][]string{{"入库", "换一首"}, {"更多操作"}}; fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("recommendation card buttons = %v, want %v", got, want)
 	}
 	oldNext := button(first, "换一首")
@@ -317,16 +323,15 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 	if nextSearches != firstSearches {
 		t.Fatalf("next searched QQ again: initial=%d after next=%d", firstSearches, nextSearches)
 	}
-	click(1, button(second, "更多设置"))
-	settings := next("editMessageText", "text", "猜你喜欢")
+	settings := openTasteSettings(second)
 	if previewMID(settings) != previewMID(second) {
 		t.Fatal("settings changed the preview for the displayed song")
 	}
-	if strings.Contains(settings["text"], "更多设置") || strings.Contains(settings["text"], "当前平台：") || strings.Contains(settings["text"], "当前场景：") {
+	if strings.Contains(settings["text"], "偏好设置") || strings.Contains(settings["text"], "当前平台：") || strings.Contains(settings["text"], "当前场景：") {
 		t.Fatalf("settings repeated song metadata: %s", settings["text"])
 	}
 
-	if got := buttonRows(settings); len(got) != 6 || got[0][0] != "通勤" || got[1][1] != "按口味" || got[2][0] != "网易云" || got[3][0] != "✓ 自动选择（网易云 / QQ）" || got[4][0] != "像曲库这首" || got[5][0] != "返回歌曲卡片" {
+	if got := buttonRows(settings); len(got) != 6 || got[0][0] != "通勤" || got[1][2] != "按口味" || got[2][0] != "网易云" || got[3][0] != "✓ 自动选择（网易云 / QQ）" || got[4][0] != "像曲库这首" || got[5][0] != "返回歌曲卡片" {
 		t.Fatalf("recommendation settings buttons = %v", got)
 	}
 	click(1, button(settings, "返回歌曲卡片"))
@@ -334,16 +339,14 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 	if previewMID(returned) != previewMID(second) {
 		t.Fatal("returning from settings changed the current song preview")
 	}
-	if got, want := buttonRows(returned), [][]string{{"入库", "换一首"}, {"不再推荐", "更多设置"}, {"上一首"}}; fmt.Sprint(got) != fmt.Sprint(want) {
+	if got, want := buttonRows(returned), [][]string{{"入库", "换一首"}, {"更多操作"}, {"上一首"}}; fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("returned recommendation buttons = %v, want %v", got, want)
 	}
-	click(1, button(returned, "更多设置"))
-	settings = next("editMessageText", "text", "猜你喜欢")
+	settings = openTasteSettings(returned)
 	click(1, button(settings, "放松"))
 	third := next("editMessageText", "text", "猜你喜欢 ·")
 	waitReady()
-	click(1, button(third, "更多设置"))
-	settings = next("editMessageText", "text", "猜你喜欢")
+	settings = openTasteSettings(third)
 	if strings.Contains(settings["text"], "当前场景：") {
 		t.Fatalf("settings repeated the updated scene: %s", settings["text"])
 	}
@@ -357,8 +360,7 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 		t.Fatalf("automatic platform selection reintroduced the explanation: %v", fourth)
 	}
 	waitReady()
-	click(1, button(fourth, "更多设置"))
-	settings = next("editMessageText", "text", "猜你喜欢")
+	settings = openTasteSettings(fourth)
 	click(1, button(settings, "QQ 音乐"))
 	fifth := next("editMessageText", "text", "猜你喜欢 · QQ 音乐")
 	if strings.Contains(fifth["text"], "放松 · 粤语 · 爵士") {

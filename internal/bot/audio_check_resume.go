@@ -25,6 +25,7 @@ type savedAudioCheck struct {
 	Trashed           []audioquality.FileVersion
 	Processed         int
 	ConfirmTrash      string
+	ActionsMore       bool `json:",omitempty"`
 	Index             int
 	Notice            string
 	StartedAt         int64
@@ -103,7 +104,7 @@ func checkpointAudioCheck(store *audioquality.Store, ctx context.Context, sessio
 	saved := savedAudioCheck{
 		Owner: session.owner, MessageID: session.message.ID, Library: session.library,
 		Index: session.index, Notice: session.notice, Processed: session.processed, ConfirmTrash: session.confirmTrash,
-		Scan: session.checkpoint,
+		ActionsMore: session.actionsMore, Scan: session.checkpoint,
 	}
 	if !session.startedAt.IsZero() {
 		saved.StartedAt = session.startedAt.UnixNano()
@@ -120,7 +121,7 @@ func checkpointAudioCheck(store *audioquality.Store, ctx context.Context, sessio
 	phase := audioquality.SessionRunning
 	if !session.running {
 		phase = audioquality.SessionResults
-		if audioCheckHasWork(session) {
+		if audioCheckHasReviewActions(session) {
 			phase = audioquality.SessionReview
 		}
 	} else if session.paused {
@@ -188,7 +189,7 @@ func decodeAudioCheckSession(record audioquality.Session) (audioCheckSession, er
 		token: record.Token, expires: record.ExpiresAt, owner: saved.Owner, library: saved.Library,
 		message: &tb.Message{ID: saved.MessageID, Chat: &tb.Chat{ID: record.ChatID, Type: tb.ChatPrivate}},
 		index:   saved.Index, running: record.Phase == audioquality.SessionRunning,
-		processed: saved.Processed, confirmTrash: saved.ConfirmTrash,
+		processed: saved.Processed, confirmTrash: saved.ConfirmTrash, actionsMore: saved.ActionsMore,
 		checkpoint:        saved.Scan,
 		skippedDuplicates: make(map[audioCheckPair]struct{}, len(saved.SkippedDuplicates)),
 		notice:            saved.Notice, skipped: make(map[audioquality.FileVersion]struct{}, len(saved.Skipped)),
@@ -245,6 +246,35 @@ func (app *BotApp) restoreAudioChecks(api tb.API) {
 			!app.audioCheckOwnerAllowed(session.owner) || session.message.ID <= 0 {
 			continue
 		}
+		if record.Phase == audioquality.SessionPaused {
+			session.running = false
+			session.notice = "已恢复停止前的体检记录。"
+			report, loadErr := cachedAudioCheckReport(ctx, store, session.library, session.owner)
+			if loadErr == nil {
+				session.report = filterAudioCheckSkipped(report, session.skipped)
+			}
+			session.report.resumeAvailable = true
+			session.expires = time.Now().Add(audioCheckTTL)
+			text, markup := formatAudioCheckCard(session)
+			if _, err := api.Edit(session.message, text, tb.ModeHTML, markup); err != nil &&
+				!telegramMessageUnchanged(err) {
+				message, sendErr := api.Send(session.message.Chat, text, tb.ModeHTML, markup)
+				if sendErr != nil {
+					utils.WarnWithFormat("无法恢复曲库体检卡片: %v", err)
+					continue
+				}
+				session.message = message
+			}
+			if _, hasFinding := currentAudioCheckFinding(session); !hasFinding {
+				_ = persistAudioCheckClose(session.message.Chat.ID, session.token)
+				continue
+			}
+			if err := persistAudioCheckSession(session); err != nil {
+				utils.WarnWithFormat("无法恢复曲库体检卡片: %v", err)
+			}
+			app.setAudioCheckSession(session)
+			continue
+		}
 		if record.Phase == audioquality.SessionResults || record.Phase == audioquality.SessionReview {
 			if !audioCheckHasWork(session) && time.Now().After(session.expires) {
 				continue
@@ -253,7 +283,7 @@ func (app *BotApp) restoreAudioChecks(api tb.API) {
 				// Older versions persisted an expiry even for an unfinished
 				// review. Renew it once during upgrade so its controls remain
 				// usable until the user finishes the saved findings.
-				if audioCheckHasWork(session) && session.expires.Before(time.Now().Add(audioCheckTTL)) {
+				if audioCheckHasReviewActions(session) && session.expires.Before(time.Now().Add(audioCheckTTL)) {
 					session.expires = time.Now().Add(audioCheckTTL)
 					if err := persistAudioCheckSession(session); err != nil {
 						utils.WarnWithFormat("无法续期曲库体检结果卡片: %v", err)

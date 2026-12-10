@@ -51,7 +51,7 @@ func TestAIPlaylistTelegramOperationMenu(t *testing.T) {
 	token := strings.Repeat("a", 32)
 	playlists := make([]aiPlaylist, 8)
 	for i := range playlists {
-		playlists[i] = aiPlaylist{ID: strconv.Itoa(i), Name: "歌单 " + strconv.Itoa(i), Description: "安静的音乐", SongCount: 20}
+		playlists[i] = aiPlaylist{ID: strconv.Itoa(i), Name: "[AI]歌单 " + strconv.Itoa(i), Description: "安静的音乐", SongCount: 20}
 	}
 	if !app.registerAIPlaylistSession(pendingAIPlaylistSession{
 		token: token, userID: 7, chatID: 7, message: message, playlists: playlists,
@@ -66,24 +66,40 @@ func TestAIPlaylistTelegramOperationMenu(t *testing.T) {
 			Data: "\fai_playlist|" + strings.Join(data, "|"),
 		}})
 	}
+	if got := aiPlaylistButtonLabels(aiPlaylistSessionMarkup(pendingAIPlaylistSession{token: token, playlists: playlists})); len(got) > 4 {
+		t.Fatalf("AI playlist target menu has %d buttons", len(got))
+	}
+	click("target_more")
+	maintWait(t, calls, "editMessageText", func(call maintCall) bool { return strings.Contains(call.markup, "歌单 1") })
+	for page := 2; page <= 6; page++ {
+		click("target_page", strconv.Itoa(page))
+		maintWait(t, calls, "editMessageText", nil)
+	}
 	click("select", "6")
-	maintWait(t, calls, "editMessageText", func(call maintCall) bool { return strings.Contains(call.markup, "歌单体检") })
+	maintWait(t, calls, "editMessageText", func(call maintCall) bool { return strings.Contains(call.markup, "歌单补充") })
 	menu, _ := app.getAIPlaylistSession(token)
 	if !aiPlaylistOperationMenu(menu) || menu.awaitingInput || menu.operation != "" {
 		t.Fatalf("selection started an operation: %+v", menu)
 	}
 	markup := aiPlaylistSessionMarkup(menu)
-	var actions []string
-	for _, row := range markup.InlineKeyboard[:4] {
-		actions = append(actions, row[0].Text)
-	}
-	if !slices.Equal(actions, []string{"歌单体检", "歌单补充", "调整顺序", "智能生成"}) {
-		t.Fatalf("operation menu = %v", actions)
+	if got := aiPlaylistButtonLabels(markup); !slices.Equal(got, []string{"歌单补充", "智能生成", "更多操作", "返回歌单列表"}) {
+		t.Fatalf("common operation menu = %v", got)
 	}
 	assertTelegramButtons(t, markup)
 	if _, ok := app.claimAIPlaylistSession(token, "stale request", nil); ok {
 		t.Fatal("operation menu allowed generation before selecting an operation")
 	}
+	click("more")
+	maintWait(t, calls, "editMessageText", func(call maintCall) bool { return strings.Contains(call.markup, "歌单体检") })
+	advanced, _ := app.getAIPlaylistSession(token)
+	if !advanced.advanced {
+		t.Fatal("more operations did not open the advanced menu")
+	}
+	if got := aiPlaylistButtonLabels(aiPlaylistSessionMarkup(advanced)); !slices.Equal(got, []string{"歌单体检", "调整顺序", "删除歌单", "返回常用操作"}) {
+		t.Fatalf("advanced operation menu = %v", got)
+	}
+	click("operation_menu")
+	maintWait(t, calls, "editMessageText", func(call maintCall) bool { return strings.Contains(call.markup, "更多操作") })
 	for _, action := range []string{"preset", "seed", "base"} {
 		if action == "preset" {
 			click(action, "focus")
@@ -96,6 +112,10 @@ func TestAIPlaylistTelegramOperationMenu(t *testing.T) {
 		}
 	}
 	for _, operation := range []playlistOperation{playlistAppend, playlistReorder, playlistReplace} {
+		if operation == playlistReorder {
+			click("more")
+			maintWait(t, calls, "editMessageText", func(call maintCall) bool { return strings.Contains(call.markup, "调整顺序") })
+		}
 		click("operation", string(operation))
 		maintWait(t, calls, "editMessageText", nil)
 		current, _ := app.getAIPlaylistSession(token)
@@ -107,7 +127,7 @@ func TestAIPlaylistTelegramOperationMenu(t *testing.T) {
 		hasThemes := false
 		for _, row := range markup.InlineKeyboard {
 			for _, button := range row {
-				hasThemes = hasThemes || button.Text == "通勤节奏"
+				hasThemes = hasThemes || button.Text == "主题模板"
 			}
 		}
 		if hasThemes != (operation == playlistReplace) {
@@ -124,9 +144,9 @@ func TestAIPlaylistTelegramOperationMenu(t *testing.T) {
 			t.Fatal("preview cannot return to the selected playlist")
 		}
 		click("operations")
-		maintWait(t, calls, "editMessageText", func(call maintCall) bool { return strings.Contains(call.markup, "歌单体检") })
+		maintWait(t, calls, "editMessageText", func(call maintCall) bool { return strings.Contains(call.markup, "歌单补充") })
 		current, _ = app.getAIPlaylistSession(token)
-		if !aiPlaylistOperationMenu(current) || current.target.ID != "6" || current.targetPage != 1 ||
+		if !aiPlaylistOperationMenu(current) || current.target.ID != "6" || current.targetPage != 6 ||
 			current.request != "" || current.requestedCount != 0 || current.draft != nil || len(current.excludedIDs) != 0 || current.awaitingInput {
 			t.Fatalf("returning to the menu leaked operation state: %+v", current)
 		}
@@ -142,12 +162,12 @@ func TestAIPlaylistTelegramOperationMenu(t *testing.T) {
 			t.Fatal("saved preview aliases the caller's copy")
 		}
 		click("operations")
-		maintWait(t, calls, "editMessageText", nil)
+		maintWait(t, calls, "editMessageText", func(call maintCall) bool { return strings.Contains(call.markup, "歌单补充") })
 	}
 	click("change")
-	maintWait(t, calls, "editMessageText", func(call maintCall) bool { return strings.Contains(call.text, "第 2 / 2 页") })
+	maintWait(t, calls, "editMessageText", func(call maintCall) bool { return strings.Contains(call.text, "第 7 / 8 页") })
 	current, _ := app.getAIPlaylistSession(token)
-	if current.managing || current.target.ID != "" || current.targetPage != 1 {
+	if current.managing || current.target.ID != "" || current.targetPage != 6 {
 		t.Fatalf("returning to the list lost the page: %+v", current)
 	}
 	click("cancel")
@@ -157,9 +177,34 @@ func TestAIPlaylistTelegramOperationMenu(t *testing.T) {
 	}
 }
 
+func TestAIPlaylistThemePresetMenuStaysWithinFourButtons(t *testing.T) {
+	for _, page := range []int{0, 1, 2} {
+		session := pendingAIPlaylistSession{
+			token: "themes", creating: true, newPlaylistName: "夜间散步", themeMenu: true, themePage: page,
+		}
+		markup := aiPlaylistSessionMarkup(session)
+		labels := aiPlaylistButtonLabels(markup)
+		if len(labels) > 4 {
+			t.Fatalf("theme page %d has %d buttons: %v", page, len(labels), labels)
+		}
+		if !slices.Contains(labels, "返回") || !slices.Contains(labels, "更多主题") && !slices.Contains(labels, "回到主题 1") {
+			t.Fatalf("theme page %d has no navigation: %v", page, labels)
+		}
+	}
+	for _, more := range []bool{false, true} {
+		session := pendingAIPlaylistSession{
+			token: "reorder", managing: true, awaitingInput: true, operation: playlistReorder,
+			target: aiPlaylist{ID: "playlist", Name: "[AI]夜间"}, moreOrder: more,
+		}
+		if labels := aiPlaylistButtonLabels(aiPlaylistSessionMarkup(session)); len(labels) > 4 {
+			t.Fatalf("reorder page more=%t has %d buttons: %v", more, len(labels), labels)
+		}
+	}
+}
+
 func TestAIPlaylistSongButtonsOpenMatchingLibrarySongs(t *testing.T) {
 	session := pendingAIPlaylistSession{
-		token: strings.Repeat("a", 32), managing: true, previewDetails: true,
+		token: strings.Repeat("a", 32), managing: true, previewDetails: true, previewPage: 0,
 		previewBaseURL: "https://webapp.example.com", target: aiPlaylist{ID: "playlist", Name: "夜间"},
 		draft: &aiPlaylistDraft{
 			Candidates: []aiPlaylistCandidate{{ID: "song-a", Title: "A", Artist: "Artist"}, {ID: "song-b", Title: "B", Artist: "Artist"}},
@@ -181,10 +226,26 @@ func TestAIPlaylistSongButtonsOpenMatchingLibrarySongs(t *testing.T) {
 			ids = append(ids, link.Query().Get("id"))
 		}
 	}
-	if !slices.Equal(ids, []string{"song-b", "song-a"}) {
+	if !slices.Equal(ids, []string{"song-b"}) {
 		t.Fatalf("preview links do not match the displayed order: %v", ids)
 	}
+	session.previewPage = 1
+	session.previewDetails = true
+	markup = aiPlaylistSessionMarkup(session)
+	ids = nil
+	for _, row := range markup.InlineKeyboard {
+		for _, button := range row {
+			if button.URL != "" {
+				link, _ := url.Parse(button.URL)
+				ids = append(ids, link.Query().Get("id"))
+			}
+		}
+	}
+	if !slices.Equal(ids, []string{"song-a"}) {
+		t.Fatalf("second preview link does not match the next track: %v", ids)
+	}
 	session.previewBaseURL = ""
+	session.previewPage = 0
 	for _, row := range aiPlaylistSessionMarkup(session).InlineKeyboard {
 		for _, button := range row {
 			if button.URL != "" {
@@ -261,7 +322,7 @@ func TestAIPlaylistTelegramSortAndContinueAfterCompletion(t *testing.T) {
 	}
 	f.mu.Unlock()
 	click("operations")
-	maintWait(t, calls, "editMessageText", func(call maintCall) bool { return strings.Contains(call.markup, "歌单体检") })
+	maintWait(t, calls, "editMessageText", func(call maintCall) bool { return strings.Contains(call.markup, "智能生成") })
 	current, _ = app.getAIPlaylistSession(token)
 	if !aiPlaylistOperationMenu(current) || current.target.ID != target.ID || current.completionText != "" || len(current.savedPreviews) != 0 {
 		t.Fatal("continue management did not reset completed operation state")
@@ -379,8 +440,13 @@ func TestAIPlaylistReorderPreviewShowsYears(t *testing.T) {
 	}
 	session.previewDetails = true
 	details := formatAIPlaylistSession(session)
-	if !strings.Contains(details, "A · 1999") || !strings.Contains(details, "B · 2005") {
+	if !strings.Contains(details, "A · 1999") || strings.Contains(details, "B · 2005") {
 		t.Fatalf("reorder details lost years: %q", details)
+	}
+	session.previewPage = 1
+	details = formatAIPlaylistSession(session)
+	if !strings.Contains(details, "B · 2005") {
+		t.Fatalf("second reorder detail page lost its year: %q", details)
 	}
 }
 

@@ -256,6 +256,9 @@ func TestPlaylistReviewTelegramPreview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := catalog.SetDesc(t.Context(), "saved", "安静"); err != nil {
+		t.Fatal(err)
+	}
 	store, err := musicrag.Open("data/gymdl.sqlite3")
 	if err != nil {
 		t.Fatal(err)
@@ -400,8 +403,24 @@ func TestPlaylistReviewTelegramPreview(t *testing.T) {
 			return strings.Contains(call.text, content) || strings.Contains(call.markup, content)
 		})
 	}
+	waitReview := func(content string) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			session, ok := app.getAIPlaylistSession(token)
+			if ok && session.review != nil && !session.processing {
+				text, markup := formatPlaylistReview(session)
+				markupJSON, _ := json.Marshal(markup)
+				if strings.Contains(text, content) || strings.Contains(string(markupJSON), content) {
+					return
+				}
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("review did not reach content %q", content)
+	}
 	click("r_open")
-	wait("傍晚")
+	waitReview("傍晚")
 	session, _ := app.getAIPlaylistSession(token)
 	if len(session.review.playlists) != 3 {
 		t.Fatalf("ordinary playlist list: %+v", session.review.playlists)
@@ -409,21 +428,53 @@ func TestPlaylistReviewTelegramPreview(t *testing.T) {
 	pick := func(id string) {
 		current, _ := app.getAIPlaylistSession(token)
 		for i, item := range current.review.playlists {
-			if item.ID == id {
-				click("r_pick", strconv.Itoa(i))
-				return
+			if item.ID != id {
+				continue
 			}
+			if i/playlistReviewListPageSize != current.review.page {
+				click("r_page", strconv.Itoa(i/playlistReviewListPageSize))
+				waitForReviewPage := func(page int) {
+					deadline := time.Now().Add(5 * time.Second)
+					for time.Now().Before(deadline) {
+						current, _ := app.getAIPlaylistSession(token)
+						if current.review != nil && current.review.stage == playlistReviewList && current.review.page == page && !current.processing {
+							return
+						}
+						time.Sleep(10 * time.Millisecond)
+					}
+					t.Fatalf("review did not reach page %d", page)
+				}
+				waitForReviewPage(i / playlistReviewListPageSize)
+			}
+			click("r_pick", strconv.Itoa(i))
+			return
 		}
 		t.Fatalf("playlist %q missing", id)
 	}
-	pick("empty")
-	wait("发送检查主题")
-	click("r_ls")
-	wait("傍晚")
 	pick("infer")
-	wait("适合傍晚听的摇滚")
+	waitReview("适合傍晚听的摇滚")
+	session, _ = app.getAIPlaylistSession(token)
+	if session.review.stage != playlistReviewTheme {
+		t.Fatalf("infer playlist theme: %+v", session.review)
+	}
 	click("r_ls")
-	wait("傍晚")
+	waitReview("傍晚")
+	waitForReviewStage := func(stage playlistReviewStage) {
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			current, _ := app.getAIPlaylistSession(token)
+			if current.review != nil && current.review.stage == stage && !current.processing {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("review did not reach stage %v", stage)
+	}
+	waitForReviewStage(playlistReviewList)
+	pick("empty")
+	waitReview("发送检查主题")
+	click("r_ls")
+	waitReview("傍晚")
 	pick("saved")
 	if card := wait("<b>歌单描述</b>\n<blockquote>安静</blockquote>"); card.parseMode != "HTML" {
 		t.Fatalf("theme card parse mode = %q", card.parseMode)

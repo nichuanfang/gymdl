@@ -32,30 +32,31 @@ const musicTagSelectionText = "已选择要编辑标签的歌曲。"
 var musicTagEndpoint = tb.InlineButton{Unique: musicTagCallback}
 
 type musicTagSession struct {
-	token      string
-	expires    time.Time
-	owner      int64
-	chatID     int64
-	message    *tb.Message
-	query      string
-	matches    []web.FileEntry
-	more       bool
-	offset     int
-	selected   int
-	file       web.FileEntry
-	snap       music.TagSnapshot
-	loaded     bool
-	rag        musicrag.Song
-	hasRAG     bool
-	musicID    string
-	lookupNote string
-	confirmed  map[string]string
-	pending    []string
-	overrides  map[string]string
-	notice     string
-	busy       bool
-	retryRAG   bool
-	cfg        *config.Config
+	token       string
+	expires     time.Time
+	owner       int64
+	chatID      int64
+	message     *tb.Message
+	query       string
+	matches     []web.FileEntry
+	more        bool
+	offset      int
+	selected    int
+	file        web.FileEntry
+	snap        music.TagSnapshot
+	loaded      bool
+	rag         musicrag.Song
+	hasRAG      bool
+	musicID     string
+	lookupNote  string
+	confirmed   map[string]string
+	pending     []string
+	overrides   map[string]string
+	notice      string
+	busy        bool
+	retryRAG    bool
+	actionsMore bool
+	cfg         *config.Config
 }
 
 func (app *BotApp) MusicTagsCommand(c tb.Context) error {
@@ -148,6 +149,17 @@ func (app *BotApp) HandleMusicTagCallback(c tb.Context) error {
 		app.musicTagMu.Unlock()
 		return c.Respond(&tb.CallbackResponse{Text: "上一项还在处理。"})
 	}
+	if action == "actions_more" || action == "actions_back" {
+		session.actionsMore = action == "actions_more"
+		session.expires = time.Now().Add(musicTagTTL)
+		app.musicTagSessions[c.Chat().ID] = session
+		app.musicTagMu.Unlock()
+		if err := c.Respond(); err != nil {
+			return err
+		}
+		app.refreshMusicTagCard(session)
+		return nil
+	}
 	switch action {
 	case "end":
 		delete(app.musicTagSessions, c.Chat().ID)
@@ -155,6 +167,7 @@ func (app *BotApp) HandleMusicTagCallback(c tb.Context) error {
 		_, _ = app.bot.Edit(c.Message(), "音乐标签已结束。", &tb.ReplyMarkup{})
 		return c.Respond()
 	case "skip":
+		session.actionsMore = false
 		session.selected = -1
 		session.loaded = false
 		session.confirmed = map[string]string{}
@@ -199,6 +212,7 @@ func (app *BotApp) HandleMusicTagCallback(c tb.Context) error {
 			return c.Respond(&tb.CallbackResponse{Text: "请重新选择歌曲。", ShowAlert: true})
 		}
 		session.selected = index
+		session.actionsMore = false
 		session.file = session.matches[index]
 		session.loaded = false
 		session.busy = true
@@ -247,6 +261,7 @@ func (app *BotApp) HandleMusicTagCallback(c tb.Context) error {
 			return c.Respond(&tb.CallbackResponse{Text: "现在不用重试 RAG。"})
 		}
 		session.busy = true
+		session.actionsMore = false
 		session.notice = "正在重建这一首的 RAG…"
 		app.musicTagSessions[c.Chat().ID] = session
 		song := session.rag
@@ -704,11 +719,23 @@ func formatMusicTagCard(session musicTagSession) (string, *tb.ReplyMarkup) {
 		b.WriteString(utils.EscapeHTML(session.lookupNote) + "\n")
 	}
 	b.WriteString("\n回复「艺人=新名字」修改一项。文件流派用「流派」，检索曲风用「曲风」。")
-	rows := []tb.Row{markup.Row(button("AI 补全", "ai"), button("写入这些建议", "write"))}
-	if session.retryRAG {
-		rows = append(rows, markup.Row(button("重试 RAG", "retry")))
+	var rows []tb.Row
+	if session.actionsMore {
+		if session.retryRAG {
+			rows = append(rows, markup.Row(button("重试 RAG", "retry")))
+		}
+		rows = append(rows,
+			markup.Row(button("跳过", "skip"), button("结束", "end")),
+			markup.Row(button("返回歌曲标签", "actions_back")),
+		)
+	} else {
+		rows = append(rows, markup.Row(button("AI 补全", "ai"), button("写入这些建议", "write")))
+		if session.retryRAG {
+			rows = append(rows, markup.Row(button("更多", "actions_more")))
+		} else {
+			rows = append(rows, markup.Row(button("跳过", "skip"), button("结束", "end")))
+		}
 	}
-	rows = append(rows, markup.Row(button("跳过", "skip"), button("结束", "end")))
 	markup.Inline(rows...)
 	return b.String(), markup
 }

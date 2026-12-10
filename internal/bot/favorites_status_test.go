@@ -157,18 +157,44 @@ func TestFavoritesAndStatusNavigationThroughTelebot(t *testing.T) {
 		t.Fatalf("failed shortcut = %s", failed.Text)
 	}
 	favorites := clickCard(status, "收藏同步")
-	if got := buttonRowTexts(markupOf(favorites)); fmt.Sprint(got) != "[[同步全部 刷新状态] [处理待确认 · 1 查看异常 · 1] [查看待上传 · 1 检查入库] [重试全部异常] [平台设置 找回遗珠]]" {
+	if got := buttonRowTexts(markupOf(favorites)); fmt.Sprint(got) != "[[同步全部 刷新状态] [处理待确认 · 1] [更多]]" {
 		t.Fatalf("favorites rows = %v", got)
 	}
 	favorites = clickCard(favorites, "刷新状态")
-	settings := clickCard(favorites, "平台设置")
-	if got := buttonRowTexts(markupOf(settings)); fmt.Sprint(got) != "[[同步网易云 暂停网易云] [重新绑定网易云] [绑定QQ 音乐] [绑定YouTube] [返回收藏同步]]" {
-		t.Fatalf("platform settings rows = %v", got)
+	more := clickCard(favorites, "更多")
+	if got := buttonRowTexts(markupOf(more)); fmt.Sprint(got) != "[[平台设置] [队列处理] [返回收藏同步]]" {
+		t.Fatalf("favorites more rows = %v", got)
+	}
+	favorites = clickCard(more, "返回收藏同步")
+	more = clickCard(favorites, "更多")
+	queue := clickCard(more, "队列处理")
+	if got := buttonRowTexts(markupOf(queue)); fmt.Sprint(got) != "[[处理待确认 · 1] [异常处理 · 1] [查看待上传 · 1] [返回收藏同步]]" {
+		t.Fatalf("favorites queue rows = %v", got)
+	}
+	failures := clickCard(queue, "异常处理 · 1")
+	if got := buttonRowTexts(markupOf(failures)); fmt.Sprint(got) != "[[查看异常] [重试全部异常] [返回队列处理]]" {
+		t.Fatalf("failure actions = %v", got)
+	}
+	queue = clickCard(failures, "返回队列处理")
+	pendingUpload := clickCard(queue, "查看待上传 · 1")
+	if !strings.Contains(pendingUpload.Text, "待上传") {
+		t.Fatalf("pending upload card = %s", pendingUpload.Text)
+	}
+	favorites = clickCard(pendingUpload, "返回收藏")
+	more = clickCard(favorites, "更多")
+	settings := clickCard(more, "平台设置")
+	if got := buttonRowTexts(markupOf(settings)); fmt.Sprint(got) != "[[网易云] [QQ 音乐 · 未绑定] [YouTube · 未绑定] [返回收藏同步]]" {
+		t.Fatalf("platform picker rows = %v", got)
+	}
+	settings = clickCard(settings, "网易云")
+	if got := buttonRowTexts(markupOf(settings)); fmt.Sprint(got) != "[[同步网易云 暂停网易云 重新绑定] [返回平台设置]]" {
+		t.Fatalf("platform actions = %v", got)
 	}
 	settings = clickCard(settings, "暂停网易云")
 	if !buttonTexts(markupOf(settings))["恢复网易云"] || buttonTexts(markupOf(settings))["同步网易云"] {
 		t.Fatal("paused platform still offers synchronization")
 	}
+	settings = clickCard(settings, "返回平台设置")
 	favorites = clickCard(settings, "返回收藏同步")
 	if buttonTexts(markupOf(favorites))["同步全部"] {
 		t.Fatal("all-paused platforms still offer sync-all")

@@ -82,10 +82,13 @@ func TestAIEntryRoutesAndModePicker(t *testing.T) {
 	if err := json.Unmarshal([]byte(entry.markup), &markup); err != nil {
 		t.Fatal(err)
 	}
+	if count := len(buttonTexts(&markup)); count > 4 {
+		t.Fatalf("AI entry has %d buttons", count)
+	}
 	assertTelegramButtons(t, &markup)
 	click("\fai_entry|mode|normal")
 	switched = maintWait(t, calls, "editMessageText", nil)
-	if !strings.Contains(switched.markup, "✓ 普通模式") || !strings.Contains(switched.markup, "推荐通勤听的歌") {
+	if !strings.Contains(switched.markup, "切换模式") || !strings.Contains(switched.markup, "推荐通勤听的歌") {
 		t.Fatal(switched.markup)
 	}
 	click("\fai_entry|ask|99")
@@ -107,4 +110,9 @@ func TestAIEntryRoutesAndModePicker(t *testing.T) {
 	}
 	click("\fstart_action|ai")
 	maintWait(t, calls, "sendMessage", func(call maintCall) bool { return strings.Contains(call.text, "AI 助手") })
+	click("\fai_entry|mode|picker")
+	modePicker := maintWait(t, calls, "editMessageText", nil)
+	if !strings.Contains(modePicker.markup, "✓ 普通模式") {
+		t.Fatalf("mode picker did not open from AI entry: %s", modePicker.markup)
+	}
 }

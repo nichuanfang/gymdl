@@ -367,6 +367,10 @@ func friendlyAIError(cause error) string {
 // order. allowBatch is false for an older card so its buttons cannot download
 // a newer answer. A short Note, when present, is the only prose on the card.
 func candidateSongCard(items []aichat.Candidate, index int, allowBatch bool) (string, *tb.ReplyMarkup) {
+	return candidateSongCardWithMore(items, index, allowBatch, false)
+}
+
+func candidateSongCardWithMore(items []aichat.Candidate, index int, allowBatch, more bool) (string, *tb.ReplyMarkup) {
 	items = visibleAICandidates(items)
 	if len(items) == 0 {
 		return "", nil
@@ -450,17 +454,24 @@ func candidateSongCard(items []aichat.Candidate, index int, allowBatch bool) (st
 		rows = append(rows, primary)
 	}
 	var secondary tb.Row
-	if batchActions && len(items) > 1 && downloadable > 1 {
-		secondary = append(secondary, markup.Data(fmt.Sprintf("下载待入库的 %d 首", downloadable), aiCandidateCallbackUnique, "batch", batchID, "0"))
-	}
-	if batchActions && !refreshOnPrimary {
-		secondary = append(secondary, markup.Data("换一批", aiCandidateCallbackUnique, "more", batchID))
-	}
-	if len(secondary) > 0 {
-		rows = append(rows, secondary)
-	}
-	if len(pager) > 0 {
-		rows = append(rows, pager)
+	if more {
+		if batchActions && len(items) > 1 && downloadable > 1 {
+			secondary = append(secondary, markup.Data(fmt.Sprintf("下载待入库的 %d 首", downloadable), aiCandidateCallbackUnique, "batch", batchID, "0"))
+		}
+		if batchActions && !refreshOnPrimary {
+			secondary = append(secondary, markup.Data("换一批", aiCandidateCallbackUnique, "more", batchID))
+		}
+		if len(secondary) > 0 {
+			rows = append(rows, secondary)
+		}
+		rows = append(rows, markup.Row(markup.Data("返回歌曲", aiCandidateCallbackUnique, "back_actions", batchID, strconv.Itoa(index))))
+	} else {
+		if len(pager) > 0 {
+			rows = append(rows, pager)
+		}
+		if !refreshOnPrimary && batchActions {
+			rows = append(rows, markup.Row(markup.Data("更多", aiCandidateCallbackUnique, "more_actions", batchID, strconv.Itoa(index))))
+		}
 	}
 	if len(rows) > 0 {
 		markup.Inline(rows...)
@@ -512,7 +523,7 @@ func (app *BotApp) HandleAICandidateCallback(c tb.Context) error {
 	}
 	action, token := args[0], args[1]
 	userID, chatID := aiScope(c)
-	if action == "page" {
+	if action == "page" || action == "more_actions" || action == "back_actions" {
 		if len(args) != 3 {
 			return app.expireCandidateMarkup(c)
 		}
@@ -534,7 +545,7 @@ func (app *BotApp) HandleAICandidateCallback(c tb.Context) error {
 		if index >= len(visible) {
 			return c.Respond(&tb.CallbackResponse{Text: "页码无效", ShowAlert: true})
 		}
-		text, markup := candidateSongCard(visible, index, latest)
+		text, markup := candidateSongCardWithMore(visible, index, latest, action == "more_actions")
 		if markup == nil {
 			return app.expireCandidateMarkup(c)
 		}

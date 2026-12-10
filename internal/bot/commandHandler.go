@@ -51,12 +51,19 @@ func startActionsMarkup() *tb.ReplyMarkup {
 		),
 		markup.Row(
 			markup.Data("收藏同步", startActionCallback, "favorites"),
-			markup.Data("服务状态", startActionCallback, "status"),
+			markup.Data("更多", startActionCallback, "more"),
 		),
-		markup.Row(
-			markup.Data("AI 对话", startActionCallback, "ai"),
-			markup.Data("更多功能", startActionCallback, "help"),
-		),
+	)
+	return markup
+}
+
+func startMoreMarkup() *tb.ReplyMarkup {
+	markup := &tb.ReplyMarkup{}
+	markup.Inline(
+		markup.Row(markup.Data("服务状态", startActionCallback, "status")),
+		markup.Row(markup.Data("AI 对话", startActionCallback, "ai")),
+		markup.Row(markup.Data("使用帮助", startActionCallback, "help")),
+		markup.Row(markup.Data("返回常用功能", startActionCallback, "home")),
 	)
 	return markup
 }
@@ -67,6 +74,16 @@ func (app *BotApp) HandleStartActionCallback(c tb.Context) error {
 		return c.Respond(&tb.CallbackResponse{Text: "入口无效，请重新发送 /start。", ShowAlert: true})
 	}
 	switch args[0] {
+	case "more":
+		if err := c.Respond(); err != nil {
+			return err
+		}
+		return c.Edit("其他常用入口：", startMoreMarkup())
+	case "home":
+		if err := c.Respond(); err != nil {
+			return err
+		}
+		return c.Edit("常用功能：", startActionsMarkup())
 	case "recommend":
 		// Answering the callback stops the spinner while the search runs in
 		// the background. The command path has no callback to answer.

@@ -141,10 +141,7 @@ func (app *BotApp) aiEntryCard(c tb.Context) (string, *tb.ReplyMarkup) {
 	if len(row) > 0 {
 		rows = append(rows, row)
 	}
-	rows = append(rows, markup.Row(
-		button(discoverySelectedLabel("AI 模式", enabled), "mode", "ai"),
-		button(discoverySelectedLabel("普通模式", !enabled), "mode", "normal"),
-	))
+	rows = append(rows, markup.Row(button("切换模式", "mode", "picker")))
 	markup.Inline(rows...)
 	var text strings.Builder
 	text.WriteString("🤖 <b>AI 助手</b>\n")
@@ -163,6 +160,13 @@ func (app *BotApp) HandleAIEntryCallback(c tb.Context) error {
 	}
 	switch args[0] {
 	case "mode":
+		if args[1] == "picker" {
+			if err := c.Respond(); err != nil {
+				return err
+			}
+			text, markup := app.aiModePicker(c)
+			return editDiscoveryText(c.Bot(), c.Message(), text, markup, true, "")
+		}
 		var enable bool
 		switch args[1] {
 		case "ai":

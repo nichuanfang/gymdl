@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nichuanfang/gymdl/config"
+	"github.com/nichuanfang/gymdl/internal/musicrag"
 	"github.com/nichuanfang/gymdl/internal/playlistcatalog"
 	tb "gopkg.in/telebot.v4"
 )
@@ -56,6 +57,14 @@ func TestNaturalPlaylistReviewSharesCommandNavigationAndTheme(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer catalog.Close()
+	store, err := musicrag.Open("data/gymdl.sqlite3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	previous := openMusicRAG
+	openMusicRAG = func() (*musicrag.Store, error) { return store, nil }
+	t.Cleanup(func() { openMusicRAG = previous })
 	app.playlistCatalog = catalog
 	if err := syncManagementCatalog(t.Context(), catalog, []aiPlaylist{{ID: "playlist", Name: "夜间", Description: "旧备注"}}); err != nil {
 		t.Fatal(err)

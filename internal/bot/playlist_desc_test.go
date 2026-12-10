@@ -50,7 +50,7 @@ func TestPlaylistDescButtonsFitTelegram(t *testing.T) {
 	if !strings.Contains(text, "🎵 <b>歌单描述</b>\n──────────────────\n") || !strings.Contains(text, "未填写描述：1 张") || strings.Contains(text, "点下面的名称") || strings.Contains(text, "未写") {
 		t.Fatalf("list copy = %q", text)
 	}
-	if !buttonTexts(markup)["中文"] || !buttonTexts(markup)["英文"] || !buttonTexts(markup)["↻ 同步歌单"] || !buttonTexts(markup)["完成编辑"] {
+	if !buttonTexts(markup)["中文"] || buttonTexts(markup)["英文"] || !buttonTexts(markup)["↻ 同步"] || !buttonTexts(markup)["下一页 ▶"] || !buttonTexts(markup)["完成编辑"] {
 		t.Fatalf("labels = %#v", buttonTexts(markup))
 	}
 	if buttonTexts(markup)["中文 · 未写"] || buttonTexts(markup)["同步歌单"] || buttonTexts(markup)["取消"] {
@@ -92,10 +92,13 @@ func TestPlaylistDescActionsStayOffThePlaylistRows(t *testing.T) {
 		t.Fatalf("list copy = %q", text)
 	}
 	texts := buttonTexts(markup)
-	for _, label := range []string{"◀ 上一页", "下一页 ▶", "↻ 同步歌单", "完成编辑", "歌08"} {
+	for _, label := range []string{"◀ 上一页", "下一页 ▶", "完成编辑", "歌01"} {
 		if !texts[label] {
 			t.Fatalf("missing %s in %#v", label, texts)
 		}
+	}
+	if !texts["↻ 同步"] && !texts["↻ 同步歌单"] {
+		t.Fatalf("missing sync action in %#v", texts)
 	}
 	if texts["歌08 · 未写"] {
 		t.Fatalf("empty description is still stuck on the name: %#v", texts)
