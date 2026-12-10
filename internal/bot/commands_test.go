@@ -57,6 +57,33 @@ func TestStartActionsExposeDailyPaths(t *testing.T) {
 	}
 }
 
+func TestStartMoreActionsRouteThroughTelegram(t *testing.T) {
+	api, calls := maintTestBot(t)
+	app := maintTestApp(t, api)
+	api.Handle(&startActionEndpoint, app.HandleStartActionCallback)
+	message := &tb.Message{ID: 42, Chat: &tb.Chat{ID: 7, Type: tb.ChatPrivate}}
+	click := func(data string) {
+		api.ProcessUpdate(tb.Update{Callback: &tb.Callback{
+			ID: "callback", Sender: &tb.User{ID: 7}, Message: message,
+			Data: "\fstart_action|" + data,
+		}})
+	}
+	click("more")
+	more := maintWait(t, calls, "editMessageText", func(call maintCall) bool {
+		return strings.Contains(call.markup, "返回常用功能")
+	})
+	if !strings.Contains(more.text, "其他常用入口") {
+		t.Fatalf("more card = %+v", more)
+	}
+	click("home")
+	home := maintWait(t, calls, "editMessageText", func(call maintCall) bool {
+		return strings.Contains(call.markup, "猜你喜欢")
+	})
+	if !strings.Contains(home.text, "常用功能") {
+		t.Fatalf("home card = %+v", home)
+	}
+}
+
 func TestBotCommandsFitPhoneMenu(t *testing.T) {
 	commands := botCommands()
 	if len(commands) == 0 {
