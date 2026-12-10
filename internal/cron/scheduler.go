@@ -38,7 +38,8 @@ func registerTasks(c *config.Config, scheduler gocron.Scheduler, emptyTrash func
 	newTask("updateDependency", "每 6 小时", scheduler, gocron.DurationJob(time.Hour*6), gocron.NewTask(updateDependency, c, client))
 
 	if c.PlaylistOrganizer != nil && strings.TrimSpace(c.PlaylistOrganizer.NavidromeURL) != "" && strings.TrimSpace(c.PlaylistOrganizer.NavidromeUsername) != "" && c.PlaylistOrganizer.NavidromePassword != "" {
-		newTask("syncPlaylists", "每天 04:10", scheduler, gocron.DailyJob(1, gocron.NewAtTimes(gocron.NewAtTime(4, 10, 0))), gocron.NewTask(syncPlaylists, c))
+		newTask("syncPlaylists", "启动时及每 30 分钟", scheduler, gocron.DurationJob(30*time.Minute), gocron.NewTask(syncPlaylists, c),
+			gocron.WithStartAt(gocron.WithStartImmediately()), gocron.WithSingletonMode(gocron.LimitModeReschedule))
 	}
 	if emptyTrash != nil {
 		newTask(emptyTrashJobName, "每 30 分钟", scheduler, gocron.DurationJob(30*time.Minute),

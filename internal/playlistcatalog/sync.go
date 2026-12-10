@@ -3,41 +3,68 @@ package playlistcatalog
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nichuanfang/gymdl/config"
 )
 
-// Sync reads Navidrome and updates the shared SQLite catalog.
+// catalogMu orders remote snapshots and writes across Store handles in this process.
+var catalogMu sync.Mutex
+
+// Sync reads current Navidrome names and descriptions into the shared catalog.
 func Sync(ctx context.Context, organizer *config.PlaylistOrganizerConfig, dbPath string, seeds []config.PlaylistInfo) (Result, error) {
-	return syncCatalog(ctx, organizer, dbPath, seeds, false)
-}
-
-// SyncWithDescriptions also imports current Navidrome comments on explicit sync.
-func SyncWithDescriptions(ctx context.Context, organizer *config.PlaylistOrganizerConfig, dbPath string) (Result, error) {
-	return syncCatalog(ctx, organizer, dbPath, nil, true)
-}
-
-func syncCatalog(ctx context.Context, organizer *config.PlaylistOrganizerConfig, dbPath string, seeds []config.PlaylistInfo, refreshDescriptions bool) (Result, error) {
 	store, err := Open(dbPath)
 	if err != nil {
 		return Result{}, err
 	}
 	defer store.Close()
+	return store.RefreshWithSeeds(ctx, organizer, seeds)
+}
+
+func SyncWithDescriptions(ctx context.Context, organizer *config.PlaylistOrganizerConfig, dbPath string) (Result, error) {
+	return Sync(ctx, organizer, dbPath, nil)
+}
+
+// Refresh serializes fetching and applying, so a stale snapshot cannot undo a write.
+func (s *Store) Refresh(ctx context.Context, organizer *config.PlaylistOrganizerConfig) (Result, error) {
+	return s.RefreshWithSeeds(ctx, organizer, nil)
+}
+
+// RefreshWithSeeds keeps legacy YAML descriptions available during the first
+// catalog bootstrap, then migrates them with the same one-time conflict rule.
+func (s *Store) RefreshWithSeeds(ctx context.Context, organizer *config.PlaylistOrganizerConfig, seeds []config.PlaylistInfo) (Result, error) {
+	catalogMu.Lock()
+	defer catalogMu.Unlock()
 	remotes, err := Fetch(ctx, organizer)
 	if err != nil {
 		return Result{}, err
 	}
-	if refreshDescriptions {
-		return store.ApplyWithDescriptions(ctx, remotes, time.Now())
+	var done int
+	stateErr := s.db.QueryRowContext(ctx, `SELECT description_migration_done FROM playlist_catalog_state WHERE id=1`).Scan(&done)
+	if errors.Is(stateErr, sql.ErrNoRows) {
+		done = 0
+	} else if stateErr != nil {
+		return Result{}, stateErr
 	}
-	return store.Apply(ctx, remotes, seeds, time.Now())
+	if done == 0 && len(seeds) > 0 {
+		if _, err = s.apply(ctx, remotes, seeds, time.Now(), false); err != nil {
+			return Result{}, err
+		}
+	}
+	remotes, err = s.migrateLocalDescriptions(ctx, organizer, remotes)
+	if err != nil {
+		return Result{}, err
+	}
+	return s.apply(ctx, remotes, nil, time.Now(), true)
 }
 
 // Fetch lists playlists from Navidrome. It does not write the database.
@@ -147,7 +174,10 @@ func doJSON(ctx context.Context, method, endpoint string, body []byte, token str
 	client := &http.Client{Timeout: 30 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("Navidrome 网络请求失败")
 	}
 	defer resp.Body.Close()
 	payload, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))

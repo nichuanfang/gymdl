@@ -30,7 +30,7 @@ func compactCardKeyboard(t *testing.T, call checkCall) *tb.ReplyMarkup {
 			}
 		}
 	}
-	if count > 4 {
+	if count > 6 {
 		t.Fatalf("compact menu has %d buttons: %v", count, buttonRowTexts(&markup))
 	}
 	return &markup
@@ -72,8 +72,8 @@ func TestTastePreferenceMenusThroughTelebot(t *testing.T) {
 	}
 	current := checkWait(t, calls, "editMessageText", nil)
 	for _, label := range []string{
-		"听歌场景", "更多场景", "更多场景", "回到场景 1", "返回偏好设置",
-		"音乐平台", "返回偏好设置", "更多偏好", "返回偏好设置", "返回歌曲卡片",
+		"听歌场景", "返回偏好设置",
+		"音乐平台", "返回偏好设置", "返回歌曲卡片",
 	} {
 		markup := compactCardKeyboard(t, current)
 		api.ProcessUpdate(tb.Update{Callback: &tb.Callback{ID: "cb", Data: cardNavigationButton(t, markup, label), Sender: &tb.User{ID: 7},
@@ -140,10 +140,9 @@ func TestRecommendationRecoveryMenusThroughTelebot(t *testing.T) {
 					checkWait(t, calls, "answerCallbackQuery", nil)
 					current = checkWait(t, calls, "editMessageText", nil)
 				}
-				click("更多操作")
 				markup := compactCardKeyboard(t, current)
-				if buttonTexts(markup)["更多操作"] || buttonTexts(markup)["重试"] {
-					t.Fatal("secondary menu repeated the main keyboard")
+				if buttonTexts(markup)["更多操作"] {
+					t.Fatal("six or fewer recovery actions should be visible")
 				}
 				if state == discovery.NeedsConfirmation {
 					click("查看详情")
@@ -157,8 +156,6 @@ func TestRecommendationRecoveryMenusThroughTelebot(t *testing.T) {
 					click("不再处理")
 				} else {
 					cardNavigationButton(t, markup, "换平台")
-					click("返回歌曲卡片")
-					click("更多操作")
 					click("不再处理")
 				}
 				job, err = store.Job(t.Context(), jobID)
@@ -223,7 +220,6 @@ func TestFavoriteBatchRecoveryThroughTelebot(t *testing.T) {
 				checkWait(t, calls, "answerCallbackQuery", nil)
 				current = checkWait(t, calls, "editMessageText", nil)
 			}
-			click("更多操作")
 			if !strings.Contains(current.text, "Song") {
 				t.Fatal("more actions lost the favorite being reviewed")
 			}
@@ -254,7 +250,7 @@ func TestFavoriteBatchRecoveryThroughTelebot(t *testing.T) {
 	}
 }
 
-func TestPlaylistAssignmentOverflowThroughTelebot(t *testing.T) {
+func TestPlaylistAssignmentDirectActionsThroughTelebot(t *testing.T) {
 	api, calls := checkTestBot(t)
 	app := checkTestApp(t, api)
 	api.Handle(&playlistAssignmentCallbackEndpoint, app.HandlePlaylistAssignmentCallback)
@@ -271,39 +267,16 @@ func TestPlaylistAssignmentOverflowThroughTelebot(t *testing.T) {
 		t.Fatal(err)
 	}
 	current := checkWait(t, calls, "editMessageText", nil)
-	for _, label := range []string{"更多操作", "返回整理", "更多操作", "返回整理"} {
-		markup := compactCardKeyboard(t, current)
-		api.ProcessUpdate(tb.Update{Callback: &tb.Callback{ID: "cb", Data: cardNavigationButton(t, markup, label), Sender: &tb.User{ID: 7}, Message: message}})
-		checkWait(t, calls, "answerCallbackQuery", nil)
-		current = checkWait(t, calls, "editMessageText", nil)
-		if !strings.Contains(current.text, "Song") || current.messageID != "42" {
-			t.Fatalf("overflow navigation lost the assignment: %+v", current)
-		}
+	markup := compactCardKeyboard(t, current)
+	for _, label := range []string{"✅ 确认加入", "重新选择", "跳过本首", "结束整理", "⚡ 自动整理"} {
+		cardNavigationButton(t, markup, label)
+	}
+	if buttonTexts(markup)["更多操作"] {
+		t.Fatal("five actions were unnecessarily folded")
 	}
 	stored, ok := app.getPlaylistAssignment(assignment.token)
 	if !ok || stored.actionsMore || fmt.Sprint(stored.selectedPlaylists) != "[华语]" || !stored.selectionComplete {
 		t.Fatalf("overflow navigation changed the selection: %+v", stored)
-	}
-	more := cardNavigationButton(t, compactCardKeyboard(t, current), "更多操作")
-	for _, callback := range []*tb.Callback{
-		{ID: "other-user", Data: more, Sender: &tb.User{ID: 8}, Message: message},
-		{ID: "old-message", Data: more, Sender: &tb.User{ID: 7}, Message: &tb.Message{ID: 41, Chat: message.Chat}},
-	} {
-		api.ProcessUpdate(tb.Update{Callback: callback})
-		checkWait(t, calls, "answerCallbackQuery", nil)
-		stored, _ = app.getPlaylistAssignment(assignment.token)
-		if stored.actionsMore {
-			t.Fatal("an unrelated callback opened the menu")
-		}
-	}
-	if _, ok := app.beginPlaylistAssignment(assignment.token); !ok {
-		t.Fatal("begin processing")
-	}
-	api.ProcessUpdate(tb.Update{Callback: &tb.Callback{ID: "busy", Data: more, Sender: &tb.User{ID: 7}, Message: message}})
-	checkWait(t, calls, "answerCallbackQuery", nil)
-	stored, _ = app.getPlaylistAssignment(assignment.token)
-	if stored.actionsMore || !stored.processing {
-		t.Fatal("a busy callback changed the assignment")
 	}
 	assignment.playlistAssist = false
 	if buttonTexts(playlistAssignmentMarkup(assignment))["更多操作"] {

@@ -129,15 +129,11 @@ func formatAudioCheckDuplicate(session audioCheckSession, finding audioCheckFind
 	if session.confirmTrash != "" {
 		fmt.Fprintf(&text, "\n\n将 <b>%s</b> 加入 Navidrome 回收站歌单？", utils.EscapeHTML(session.confirmTrash))
 		markup.Inline(markup.Row(button("确认加入回收站", "confirm"), button("返回", "back")))
-	} else if session.actionsMore {
-		markup.Inline(
-			markup.Row(button("B 加入回收站", "trash_b"), button("两版都保留", "keep")),
-			markup.Row(button("跳过并继续", "skip"), button("返回体检", "more_back")),
-		)
 	} else {
 		markup.Inline(
 			markup.Row(button("试听 A", "play"), button("试听 B", "play_other")),
-			markup.Row(button("A 加入回收站", "trash_a"), button("更多", "more")),
+			markup.Row(button("A 加入回收站", "trash_a"), button("B 加入回收站", "trash_b")),
+			markup.Row(button("两版都保留", "keep"), button("跳过并继续", "skip")),
 		)
 	}
 	if session.notice != "" {

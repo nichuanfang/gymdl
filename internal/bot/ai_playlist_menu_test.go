@@ -177,7 +177,7 @@ func TestAIPlaylistTelegramOperationMenu(t *testing.T) {
 		t.Fatalf("selection started an operation: %+v", menu)
 	}
 	markup := aiPlaylistSessionMarkup(menu)
-	if got := aiPlaylistButtonLabels(markup); !slices.Equal(got, []string{"歌单补充", "智能生成", "更多操作", "返回歌单列表"}) {
+	if got := aiPlaylistButtonLabels(markup); !slices.Equal(got, []string{"歌单补充", "重新生成", "歌单体检", "调整顺序", "删除歌单", "返回歌单列表"}) {
 		t.Fatalf("common operation menu = %v", got)
 	}
 	assertTelegramButtons(t, markup)
@@ -190,11 +190,11 @@ func TestAIPlaylistTelegramOperationMenu(t *testing.T) {
 	if !advanced.advanced {
 		t.Fatal("more operations did not open the advanced menu")
 	}
-	if got := aiPlaylistButtonLabels(aiPlaylistSessionMarkup(advanced)); !slices.Equal(got, []string{"歌单体检", "调整顺序", "删除歌单", "返回常用操作"}) {
+	if got := aiPlaylistButtonLabels(aiPlaylistSessionMarkup(advanced)); !slices.Equal(got, []string{"歌单补充", "重新生成", "歌单体检", "调整顺序", "删除歌单", "返回歌单列表"}) {
 		t.Fatalf("advanced operation menu = %v", got)
 	}
 	click("operation_menu")
-	maintWait(t, calls, "editMessageText", func(call maintCall) bool { return strings.Contains(call.markup, "更多操作") })
+	maintWait(t, calls, "editMessageText", func(call maintCall) bool { return strings.Contains(call.markup, "重新生成") })
 	for _, action := range []string{"preset", "seed", "base"} {
 		if action == "preset" {
 			click(action, "focus")
@@ -272,14 +272,14 @@ func TestAIPlaylistTelegramOperationMenu(t *testing.T) {
 	}
 }
 
-func TestAIPlaylistThemePresetMenuStaysWithinFourButtons(t *testing.T) {
+func TestAIPlaylistThemePresetMenuStaysWithinSixButtons(t *testing.T) {
 	for _, page := range []int{0, 1, 2} {
 		session := pendingAIPlaylistSession{
 			token: "themes", creating: true, newPlaylistName: "夜间散步", themeMenu: true, themePage: page,
 		}
 		markup := aiPlaylistSessionMarkup(session)
 		labels := aiPlaylistButtonLabels(markup)
-		if len(labels) > 4 {
+		if len(labels) > 6 {
 			t.Fatalf("theme page %d has %d buttons: %v", page, len(labels), labels)
 		}
 		if !slices.Contains(labels, "返回") || !slices.Contains(labels, "更多主题") && !slices.Contains(labels, "回到主题 1") {
@@ -291,8 +291,8 @@ func TestAIPlaylistThemePresetMenuStaysWithinFourButtons(t *testing.T) {
 			token: "reorder", managing: true, awaitingInput: true, operation: playlistReorder,
 			target: aiPlaylist{ID: "playlist", Name: "[AI]夜间"}, moreOrder: more,
 		}
-		if labels := aiPlaylistButtonLabels(aiPlaylistSessionMarkup(session)); len(labels) > 4 {
-			t.Fatalf("reorder page more=%t has %d buttons: %v", more, len(labels), labels)
+		if labels := aiPlaylistButtonLabels(aiPlaylistSessionMarkup(session)); len(labels) > 6 || !slices.Contains(labels, "返回歌单菜单") || !slices.Contains(labels, aiPlaylistOrderPresets[0].Label) || !slices.Contains(labels, aiPlaylistOrderPresets[2].Label) {
+			t.Fatalf("reorder controls more=%t: %v", more, labels)
 		}
 	}
 }
@@ -417,7 +417,7 @@ func TestAIPlaylistTelegramSortAndContinueAfterCompletion(t *testing.T) {
 	}
 	f.mu.Unlock()
 	click("operations")
-	maintWait(t, calls, "editMessageText", func(call maintCall) bool { return strings.Contains(call.markup, "智能生成") })
+	maintWait(t, calls, "editMessageText", func(call maintCall) bool { return strings.Contains(call.markup, "重新生成") })
 	current, _ = app.getAIPlaylistSession(token)
 	if !aiPlaylistOperationMenu(current) || current.target.ID != target.ID || current.completionText != "" || len(current.savedPreviews) != 0 {
 		t.Fatal("continue management did not reset completed operation state")
@@ -475,7 +475,7 @@ func TestAIPlaylistTelegramReviewUsesSelectedLivePlaylist(t *testing.T) {
 	}
 	revision := strconv.FormatUint(current.reviewRevision, 36)
 	click("r_home", revision)
-	maintWait(t, calls, "editMessageText", func(call maintCall) bool { return strings.Contains(call.markup, "智能生成") })
+	maintWait(t, calls, "editMessageText", func(call maintCall) bool { return strings.Contains(call.markup, "重新生成") })
 	current, _ = app.getAIPlaylistSession(token)
 	if !aiPlaylistOperationMenu(current) || current.target.ID != target.ID || current.review != nil {
 		t.Fatalf("review return lost the selected playlist: %+v", current)

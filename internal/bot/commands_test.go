@@ -38,21 +38,21 @@ func TestHelpNamesEmptyTrashEffects(t *testing.T) {
 
 func TestStartActionsExposeDailyPaths(t *testing.T) {
 	markup := startActionsMarkup()
-	want := [][]string{{"猜你喜欢", "找回遗珠"}, {"收藏同步", "更多"}}
+	want := [][]string{{"猜你喜欢", "找回遗珠"}, {"收藏同步", "服务状态"}, {"AI 对话", "使用帮助"}}
 	if got := buttonRowTexts(markup); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("start actions = %v, want %v", got, want)
 	}
-	if got := len(buttonTexts(markup)); got > 4 {
+	if got := len(buttonTexts(markup)); got > 6 {
 		t.Fatalf("start screen has %d buttons", got)
 	}
 	labels := buttonTexts(markup)
-	for _, label := range []string{"猜你喜欢", "找回遗珠", "收藏同步", "更多"} {
+	for _, label := range []string{"猜你喜欢", "找回遗珠", "收藏同步", "服务状态", "AI 对话", "使用帮助"} {
 		if !labels[label] {
 			t.Fatalf("missing start action %s", label)
 		}
 	}
 	more := startMoreMarkup()
-	if got := len(buttonTexts(more)); got > 4 || fmt.Sprint(buttonRowTexts(more)) != "[[服务状态] [AI 对话] [使用帮助] [返回常用功能]]" {
+	if got := len(buttonTexts(more)); got > 6 || fmt.Sprint(buttonRowTexts(more)) != "[[服务状态] [AI 对话] [使用帮助] [返回常用功能]]" {
 		t.Fatalf("start more actions = %v", buttonRowTexts(more))
 	}
 }

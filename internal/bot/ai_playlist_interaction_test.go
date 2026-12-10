@@ -247,7 +247,7 @@ func TestAIPlaylistNewFlowAsksNameBeforeThemeAndKeepsPreviewNonMutating(t *testi
 	if !strings.Contains(messageText, "确认后创建歌单") || strings.Contains(messageText, "替换当前") {
 		t.Fatalf("new playlist preview should describe create-on-confirm accurately: %q", messageText)
 	}
-	if labels := aiPlaylistButtonLabels(aiPlaylistSessionMarkup(preview)); !slices.Contains(labels, "创建歌单") || !slices.Contains(labels, "更多操作") {
+	if labels := aiPlaylistButtonLabels(aiPlaylistSessionMarkup(preview)); !slices.Contains(labels, "创建歌单") || !slices.Contains(labels, "查看推荐理由") {
 		t.Fatalf("new playlist preview controls = %v", labels)
 	}
 }
@@ -519,13 +519,13 @@ func TestAIPlaylistPreviewShowsTenTracksAndFullListInPages(t *testing.T) {
 		t.Fatalf("compact track line should stay on one short line: %q", longLine)
 	}
 	markup := aiPlaylistSessionMarkup(session)
-	if labels := aiPlaylistButtonLabels(markup); len(labels) > 4 || !slices.Contains(labels, "更多操作") || !slices.Contains(labels, "确认替换") {
+	if labels := aiPlaylistButtonLabels(markup); len(labels) > 6 || !slices.Contains(labels, "查看推荐理由") || !slices.Contains(labels, "确认替换") {
 		t.Fatalf("preview controls = %v", labels)
 	}
 	assertTelegramButtons(t, markup)
 	session.previewMore = true
 	markup = aiPlaylistSessionMarkup(session)
-	if labels := aiPlaylistButtonLabels(markup); len(labels) > 4 || !slices.Contains(labels, "查看推荐理由") || !slices.Contains(labels, "调整要求") || !slices.Contains(labels, "换一批") || !slices.Contains(labels, "取消") {
+	if labels := aiPlaylistButtonLabels(markup); len(labels) > 6 || !slices.Contains(labels, "查看推荐理由") || !slices.Contains(labels, "调整要求") || !slices.Contains(labels, "换一批") || !slices.Contains(labels, "取消") {
 		t.Fatalf("preview more controls = %v", labels)
 	}
 
@@ -551,7 +551,7 @@ func TestAIPlaylistPreviewShowsTenTracksAndFullListInPages(t *testing.T) {
 		pageMarkup := aiPlaylistSessionMarkup(details)
 		assertTelegramButtons(t, pageMarkup)
 		labels := aiPlaylistButtonLabels(pageMarkup)
-		if (page > 0) != slices.Contains(labels, "◀ 上一页") || (page < 11) != slices.Contains(labels, "下一页 ▶") || !slices.Contains(labels, "精简列表") || len(labels) > 4 {
+		if (page > 0) != slices.Contains(labels, "◀ 上一页") || (page < 11) != slices.Contains(labels, "下一页 ▶") || !slices.Contains(labels, "精简列表") || len(labels) > 6 {
 			t.Errorf("page %d navigation = %v", page, labels)
 		}
 		if len(message) > 4096 {
@@ -665,7 +665,7 @@ func TestAIPlaylistCanSelectPopulatedTargetAndClearlyConfirmReplacement(t *testi
 	if message := formatAIPlaylistSession(selected); !strings.Contains(message, "当前 2 首") || !strings.Contains(message, "确认后替换当前 2 首") {
 		t.Fatalf("preview should state the exact replacement impact: %q", message)
 	}
-	if labels := aiPlaylistButtonLabels(aiPlaylistSessionMarkup(selected)); !slices.Contains(labels, "确认替换") || !slices.Contains(labels, "更多操作") {
+	if labels := aiPlaylistButtonLabels(aiPlaylistSessionMarkup(selected)); !slices.Contains(labels, "确认替换") || !slices.Contains(labels, "查看推荐理由") {
 		t.Fatalf("preview controls = %v", labels)
 	}
 }

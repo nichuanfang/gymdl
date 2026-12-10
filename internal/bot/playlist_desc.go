@@ -196,7 +196,7 @@ func (app *BotApp) HandlePlaylistDescCallback(c tb.Context) error {
 			return c.Respond(&tb.CallbackResponse{Text: "页码无效", ShowAlert: true})
 		}
 		page, err := strconv.Atoi(args[2])
-		if err != nil || page < 0 {
+		if err != nil || page < 0 || page >= playlistDescPages(len(session.playlists)) {
 			return c.Respond(&tb.CallbackResponse{Text: "页码无效", ShowAlert: true})
 		}
 		session.page = page
@@ -249,9 +249,16 @@ func (app *BotApp) HandlePlaylistDescCallback(c tb.Context) error {
 		if len(args) != 3 {
 			return c.Respond(&tb.CallbackResponse{Text: "请使用当前卡片上的按钮", ShowAlert: true})
 		}
+		if err := c.Respond(); err != nil {
+			return err
+		}
+		if args[0] != "c_back" {
+			_ = c.Edit("⌛ 正在保存到 Navidrome…", &tb.ReplyMarkup{})
+		}
 		session, err := app.applyPlaylistDescChange(session.token, args[0], args[2], c.Message())
 		if err != nil {
-			return c.Respond(&tb.CallbackResponse{Text: discoveryPublicError(err), ShowAlert: true})
+			text, markup := formatPlaylistDesc(session, "❌ "+discoveryPublicError(err))
+			return c.Edit(text, tb.ModeHTML, markup)
 		}
 		var notice string
 		switch args[0] {
@@ -267,9 +274,6 @@ func (app *BotApp) HandlePlaylistDescCallback(c tb.Context) error {
 				return editPlaylistDescCard(c, "描述已更新，列表刷新失败。重新发送 /playlist_desc 查看最新状态。", nil, false)
 			}
 			app.savePlaylistDesc(session)
-		}
-		if err := c.Respond(); err != nil {
-			return err
 		}
 		text, markup := formatPlaylistDesc(session, notice)
 		return c.Edit(text, tb.ModeHTML, markup)
@@ -300,9 +304,9 @@ func (app *BotApp) applyPlaylistDescChange(token, action, revision string, messa
 		if action == "c_undo" {
 			previous, next = next, previous
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), playlistDescSyncTimeout)
 		defer cancel()
-		if err := app.playlistCatalog.ReplaceDesc(ctx, change.id, previous, next); err != nil {
+		if err := app.playlistCatalog.WriteDescription(ctx, app.playlistDescOrganizer(), change.id, previous, next); err != nil {
 			return session, err
 		}
 	}
@@ -344,7 +348,12 @@ func (app *BotApp) handlePlaylistDescText(c tb.Context, downloadLink bool) (bool
 	if session.lastClear != nil && session.lastClear.id == savedID {
 		session.lastClear = nil
 	}
-	if err := app.playlistCatalog.SetDesc(context.Background(), savedID, c.Text()); err != nil {
+	if err := app.updatePlaylistDescCard(c, session, "⌛ 正在保存到 Navidrome…", false); err != nil {
+		return true, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), playlistDescSyncTimeout)
+	defer cancel()
+	if err := app.playlistCatalog.WriteDescription(ctx, app.playlistDescOrganizer(), savedID, playlistByID(session.playlists, savedID).Desc, c.Text()); err != nil {
 		utils.WarnWithFormat("[Playlist] 保存歌单描述失败 id=%s: %v", savedID, err)
 		return true, app.updatePlaylistDescCard(c, session, "❌ 保存失败："+discoveryPublicError(err)+"。请修正后重新发送。", false)
 	}
@@ -355,7 +364,7 @@ func (app *BotApp) handlePlaylistDescText(c tb.Context, downloadLink bool) (bool
 		app.deletePlaylistDesc(session.token)
 		return true, app.updatePlaylistDescCard(c, session, "✅ 描述已保存，但列表刷新失败。重新发送 /playlist_desc 查看最新状态。", true)
 	}
-	return true, app.updatePlaylistDescCard(c, session, "✅ 描述已保存。", false)
+	return true, app.updatePlaylistDescCard(c, session, "✅ 描述已保存到 Navidrome。", false)
 }
 
 func (app *BotApp) updatePlaylistDescCard(c tb.Context, session pendingPlaylistDesc, notice string, closed bool) error {
@@ -442,20 +451,13 @@ func (app *BotApp) syncPlaylistDesc(c tb.Context, session pendingPlaylistDesc) e
 		defer app.setPlaylistDescSyncing(session.token, false)
 		ctx, cancel := context.WithTimeout(context.Background(), playlistDescSyncTimeout)
 		defer cancel()
-		remotes, err := playlistcatalog.Fetch(ctx, organizer)
+		result, err := app.playlistCatalog.Refresh(ctx, organizer)
 		if err != nil {
 			utils.WarnWithFormat("[Playlist] 同步歌单列表失败: %v", err)
 			app.finishPlaylistDescSync(c, session, "❌ 同步失败："+discoveryPublicError(err)+"\n可稍后重试。", false)
 			return
 		}
-		result, err := app.playlistCatalog.ApplyWithDescriptions(ctx, remotes, time.Now())
-		if err != nil {
-			utils.WarnWithFormat("[Playlist] 写入歌单列表失败: %v", err)
-			app.finishPlaylistDescSync(c, session, "❌ 同步失败："+discoveryPublicError(err)+"\n可稍后重试。", false)
-			return
-		}
 		session.editingID = ""
-		session.page = 0
 		if err = app.reloadPlaylistDesc(&session); err != nil {
 			utils.WarnWithFormat("[Playlist] 歌单列表已同步，但重新读取失败: %v", err)
 			app.deletePlaylistDesc(session.token)
@@ -554,7 +556,7 @@ func formatPlaylistDesc(session pendingPlaylistDesc, notice string) (string, *tb
 		} else {
 			fmt.Fprintf(&text, "\n\n%s", utils.EscapeHTML(utils.TruncateString(current.Desc, 180)))
 		}
-		fmt.Fprintf(&text, "\n\n%d / 200 字\n发送新描述即可保存", len([]rune(current.Desc)))
+		fmt.Fprintf(&text, "\n\n当前 %d 字 · 新描述最多 200 字\n发送后保存到 Navidrome", len([]rune(current.Desc)))
 		editRow := tb.Row{markup.Data("↩ 返回列表", playlistDescCallbackUnique, "back", session.token)}
 		if strings.TrimSpace(current.Desc) != "" {
 			editRow = append(editRow, markup.Data("⌫ 清空描述", playlistDescCallbackUnique, "clear", session.token))
@@ -603,9 +605,7 @@ func formatPlaylistDescClearConfirm(session pendingPlaylistDesc, current playlis
 	return text, markup
 }
 
-// playlistDescActionRows 把翻页、同步、取消放在名称列表下面。
-// 只有一个翻页键时和操作挤在同一行，否则它会拉满整行，看起来像另一张歌单。
-// 三个按键挤在一行时，「同步歌单」会从中间被截断，所以改成「同步」。
+// playlistDescActionRows separates navigation from actions to keep labels readable.
 func playlistDescActionRows(markup *tb.ReplyMarkup, session pendingPlaylistDesc, hasNext bool) []tb.Row {
 	token := session.token
 	cancel := markup.Data("完成编辑", playlistDescCallbackUnique, "cancel", token)
@@ -616,17 +616,11 @@ func playlistDescActionRows(markup *tb.ReplyMarkup, session pendingPlaylistDesc,
 	if hasNext {
 		nav = append(nav, markup.Data("下一页 ▶", playlistDescCallbackUnique, "page", token, strconv.Itoa(session.page+1)))
 	}
-	switch len(nav) {
-	case 0:
-		return []tb.Row{markup.Row(markup.Data("↻ 同步歌单", playlistDescCallbackUnique, "sync", token), cancel)}
-	case 1:
-		return []tb.Row{markup.Row(nav[0], markup.Data("↻ 同步", playlistDescCallbackUnique, "sync", token), cancel)}
-	default:
-		return []tb.Row{
-			nav,
-			markup.Row(markup.Data("↻ 同步歌单", playlistDescCallbackUnique, "sync", token), cancel),
-		}
+	rows := []tb.Row{}
+	if len(nav) > 0 {
+		rows = append(rows, nav)
 	}
+	return append(rows, markup.Row(markup.Data("↻ 同步歌单", playlistDescCallbackUnique, "sync", token), cancel))
 }
 
 func playlistDescMissingCount(rows []playlistcatalog.Playlist) int {
@@ -817,4 +811,11 @@ func (app *BotApp) ensurePlaylistDescLocked(now time.Time) {
 			}
 		}
 	}
+}
+
+func (app *BotApp) playlistDescOrganizer() *config.PlaylistOrganizerConfig {
+	if app.cfg == nil {
+		return nil
+	}
+	return app.cfg.PlaylistOrganizer
 }

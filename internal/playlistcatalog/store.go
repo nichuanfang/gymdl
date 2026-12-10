@@ -1,6 +1,5 @@
 // Package playlistcatalog keeps the tidy-playlist list in SQLite.
-// Names come from Navidrome. Automatic sync preserves local descriptions;
-// explicit sync can refresh them from Navidrome comments.
+// Names and descriptions are refreshed from Navidrome comments.
 package playlistcatalog
 
 import (
@@ -60,8 +59,37 @@ updated_at INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS playlist_catalog_state (
 id INTEGER PRIMARY KEY CHECK (id = 1),
-synced_at INTEGER NOT NULL
+synced_at INTEGER NOT NULL,
+description_migration_done INTEGER NOT NULL DEFAULT 0
 );`)
+	if err == nil {
+		rows, queryErr := db.Query(`PRAGMA table_info(playlist_catalog_state)`)
+		if queryErr != nil {
+			err = queryErr
+		} else {
+			hasMigration := false
+			for rows.Next() {
+				var cid int
+				var name, kind string
+				var notNull, primary int
+				var defaultValue any
+				if scanErr := rows.Scan(&cid, &name, &kind, &notNull, &defaultValue, &primary); scanErr != nil {
+					err = scanErr
+					break
+				}
+				if name == "description_migration_done" {
+					hasMigration = true
+				}
+			}
+			if rowsErr := rows.Err(); rowsErr != nil && err == nil {
+				err = rowsErr
+			}
+			_ = rows.Close()
+			if err == nil && !hasMigration {
+				_, err = db.Exec(`ALTER TABLE playlist_catalog_state ADD COLUMN description_migration_done INTEGER NOT NULL DEFAULT 0`)
+			}
+		}
+	}
 	if err != nil {
 		_ = db.Close()
 		return nil, err
@@ -191,12 +219,16 @@ func (s *Store) setDesc(ctx context.Context, id, desc string, previous *string) 
 // A brand-new playlist can take its first description from the old yaml seed
 // or from a human Navidrome comment.
 func (s *Store) Apply(ctx context.Context, remotes []Remote, seeds []config.PlaylistInfo, now time.Time) (Result, error) {
+	catalogMu.Lock()
+	defer catalogMu.Unlock()
 	return s.apply(ctx, remotes, seeds, now, false)
 }
 
 // ApplyWithDescriptions refreshes descriptions from a manually requested snapshot.
 // Internal gymdl markers are metadata and never replace a human description.
 func (s *Store) ApplyWithDescriptions(ctx context.Context, remotes []Remote, now time.Time) (Result, error) {
+	catalogMu.Lock()
+	defer catalogMu.Unlock()
 	return s.apply(ctx, remotes, nil, now, true)
 }
 
@@ -241,11 +273,10 @@ func (s *Store) apply(ctx context.Context, remotes []Remote, seeds []config.Play
 		seen[remote.ID] = struct{}{}
 		var refreshedDesc *string
 		if refreshDescriptions && !strings.HasPrefix(remote.Comment, "gymdl-") {
-			desc, err := cleanDesc(remote.Comment)
-			if err != nil {
-				return Result{}, fmt.Errorf("同步 Navidrome 歌单描述失败: %w", err)
+			desc := normalizeDesc(remote.Comment)
+			if len([]rune(desc)) <= maxDescRunes {
+				refreshedDesc = &desc
 			}
-			refreshedDesc = &desc
 		}
 		var existing string
 		err = tx.QueryRowContext(ctx, `SELECT description FROM playlist_catalog WHERE id=?`, remote.ID).Scan(&existing)
@@ -319,16 +350,20 @@ func seedDesc(name, comment string, seeds map[string]string) string {
 }
 
 func cleanDesc(desc string) (string, error) {
-	desc = strings.TrimSpace(strings.Map(func(r rune) rune {
+	desc = normalizeDesc(desc)
+	if len([]rune(desc)) > maxDescRunes {
+		return "", fmt.Errorf("描述最多 %d 字", maxDescRunes)
+	}
+	return desc, nil
+}
+
+func normalizeDesc(desc string) string {
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) && r != '\n' {
 			return ' '
 		}
 		return r
 	}, desc))
-	if len([]rune(desc)) > maxDescRunes {
-		return "", fmt.Errorf("描述最多 %d 字", maxDescRunes)
-	}
-	return desc, nil
 }
 
 // TidyName reports whether a playlist is offered for descriptions and assignment.

@@ -1417,7 +1417,7 @@ func (app *BotApp) handleAIPlaylistText(c tb.Context) (bool, error) {
 	if !session.awaitingInput {
 		hint := "先在上面的消息里点一张歌单，或点「＋ 新建歌单」。"
 		if session.managing && session.target.ID != "" {
-			hint = "请点「歌单补充」或「智能生成」；其他操作在「更多操作」里。"
+			hint = "请选择卡片上的操作：补充歌曲、重新生成、歌单体检或调整顺序。"
 		}
 		if session.draft != nil {
 			hint = "请用上面的按钮确认、换一版，或改名。"
@@ -1629,7 +1629,7 @@ func (app *BotApp) setAIPlaylistThemeMenu(token string, show bool, page int) (pe
 	defer app.aiPlaylistSessionMu.Unlock()
 	app.purgeAIPlaylistSessionsLocked(time.Now())
 	session, ok := app.aiPlaylistSessions[token]
-	pageCount := (len(aiPlaylistPresets) + 1) / 2
+	pageCount := (len(aiPlaylistPresets) + 3) / 4
 	if !ok || session.processing || session.pendingWrite || session.draft != nil || session.awaitingSeed ||
 		(!show && !session.themeMenu) || (show && (page < 0 || page >= pageCount)) {
 		return pendingAIPlaylistSession{}, false
@@ -2557,7 +2557,7 @@ func formatAIPlaylistSession(session pendingAIPlaylistSession) string {
 		return text.String()
 	}
 	if session.managing {
-		text.WriteString("智能生成")
+		text.WriteString("重新生成")
 	} else {
 		text.WriteString("生成歌单")
 	}
@@ -2798,46 +2798,25 @@ func aiPlaylistSessionMarkup(session pendingAIPlaylistSession) *tb.ReplyMarkup {
 		return markup
 	}
 	if aiPlaylistOperationMenu(session) {
-		if session.advanced {
-			rows = append(rows,
-				markup.Row(markup.Data("歌单体检", aiPlaylistCallbackUnique, "r_open", session.token)),
-				markup.Row(markup.Data("调整顺序", aiPlaylistCallbackUnique, "operation", session.token, string(playlistReorder))),
-			)
-			if aiPlaylistCanDelete(session) {
-				rows = append(rows, markup.Row(markup.Data("删除歌单", aiPlaylistCallbackUnique, "delete", session.token)))
-			}
-			rows = append(rows, markup.Row(markup.Data("返回常用操作", aiPlaylistCallbackUnique, "operation_menu", session.token)))
-			markup.Inline(rows...)
-			return markup
-		} else {
-			rows = append(rows, markup.Row(
-				markup.Data("歌单补充", aiPlaylistCallbackUnique, "operation", session.token, string(playlistAppend)),
-				markup.Data("智能生成", aiPlaylistCallbackUnique, "operation", session.token, string(playlistReplace)),
-			))
-			rows = append(rows, markup.Row(markup.Data("更多操作", aiPlaylistCallbackUnique, "more", session.token)))
-			rows = append(rows, markup.Row(markup.Data("返回歌单列表", aiPlaylistCallbackUnique, "change", session.token)))
+		rows = append(rows,
+			markup.Row(markup.Data("歌单补充", aiPlaylistCallbackUnique, "operation", session.token, string(playlistAppend)), markup.Data("重新生成", aiPlaylistCallbackUnique, "operation", session.token, string(playlistReplace))),
+			markup.Row(markup.Data("歌单体检", aiPlaylistCallbackUnique, "r_open", session.token), markup.Data("调整顺序", aiPlaylistCallbackUnique, "operation", session.token, string(playlistReorder))),
+		)
+		last := tb.Row{}
+		if aiPlaylistCanDelete(session) {
+			last = append(last, markup.Data("删除歌单", aiPlaylistCallbackUnique, "delete", session.token))
 		}
+		last = append(last, markup.Data("返回歌单列表", aiPlaylistCallbackUnique, "change", session.token))
+		rows = append(rows, last)
 		markup.Inline(rows...)
 		return markup
 	}
 	if session.managing && (session.operation == playlistAppend || session.operation == playlistReorder) {
 		if session.operation == playlistReorder {
-			if session.moreOrder {
-				preset := aiPlaylistOrderPresets[len(aiPlaylistOrderPresets)-1]
+			for _, preset := range aiPlaylistOrderPresets {
 				rows = append(rows, markup.Row(markup.Data(preset.Label, aiPlaylistCallbackUnique, "order", session.token, preset.ID)))
-				rows = append(rows, markup.Row(
-					markup.Data("返回排序", aiPlaylistCallbackUnique, "order_back", session.token),
-					markup.Data("返回歌单菜单", aiPlaylistCallbackUnique, "operations", session.token),
-				))
-			} else {
-				for _, preset := range aiPlaylistOrderPresets[:2] {
-					rows = append(rows, markup.Row(markup.Data(preset.Label, aiPlaylistCallbackUnique, "order", session.token, preset.ID)))
-				}
-				rows = append(rows, markup.Row(
-					markup.Data("更多排序", aiPlaylistCallbackUnique, "order_more", session.token),
-					markup.Data("返回歌单菜单", aiPlaylistCallbackUnique, "operations", session.token),
-				))
 			}
+			rows = append(rows, markup.Row(markup.Data("返回歌单菜单", aiPlaylistCallbackUnique, "operations", session.token)))
 		}
 		if session.operation == playlistAppend && playlistTheme(session.target) != "" {
 			rows = append(rows, markup.Row(markup.Data("按歌单主题补充", aiPlaylistCallbackUnique, "base", session.token)))
@@ -2887,9 +2866,9 @@ func appendAIPlaylistThemeRows(markup *tb.ReplyMarkup, rows []tb.Row, session pe
 	}
 	if !session.awaitingSeed {
 		if session.themeMenu {
-			pageCount := (len(aiPlaylistPresets) + 1) / 2
+			pageCount := (len(aiPlaylistPresets) + 3) / 4
 			page := min(max(0, session.themePage), pageCount-1)
-			start, end := page*2, min(page*2+2, len(aiPlaylistPresets))
+			start, end := page*4, min(page*4+4, len(aiPlaylistPresets))
 			for index := start; index < end; index++ {
 				preset := aiPlaylistPresets[index]
 				rows = append(rows, markup.Row(markup.Data(preset.Label, aiPlaylistCallbackUnique, "preset", session.token, preset.ID)))

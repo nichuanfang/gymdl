@@ -2,6 +2,7 @@ package playlistcatalog
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -85,7 +86,7 @@ func TestSetDescRejectsLongTextAndInactiveRows(t *testing.T) {
 	}
 }
 
-func TestManualSyncRefreshesDescriptionsAndAutomaticSyncPreservesEdits(t *testing.T) {
+func TestSnapshotsPreserveDescriptionsUnlessRefreshIsRequested(t *testing.T) {
 	store := testStore(t)
 	ctx := t.Context()
 	initial := []Remote{{ID: "updated", Name: "Updated", Comment: "Old"}, {ID: "cleared", Name: "Cleared", Comment: "Old"}, {ID: "marker", Name: "Managed", Comment: "Human note"}}
@@ -112,26 +113,36 @@ func TestManualSyncRefreshesDescriptionsAndAutomaticSyncPreservesEdits(t *testin
 	}
 	remote[0].Comment = "Should roll back"
 	remote[1].Comment = strings.Repeat("x", 201)
-	if _, err := store.ApplyWithDescriptions(ctx, remote, time.Unix(400, 0)); err == nil {
-		t.Fatal("oversized description accepted")
+	if _, err := store.ApplyWithDescriptions(ctx, remote, time.Unix(400, 0)); err != nil {
+		t.Fatal(err)
 	}
-	if got, err := store.Description(ctx, "updated"); err != nil || got != "New Navidrome description" {
-		t.Fatalf("failed sync changed description: %q, %v", got, err)
+	if got, err := store.Description(ctx, "cleared"); err != nil || got != "" {
+		t.Fatalf("long remote description should not corrupt the editable description: %q %v", got, err)
+	}
+	if got, err := store.Description(ctx, "updated"); err != nil || got != "Should roll back" {
+		t.Fatalf("other playlist was not refreshed: %q %v", got, err)
 	}
 }
 
-func TestSyncReadsNavidromeWithoutReplacingASavedDescription(t *testing.T) {
+func TestScheduledSyncReadsNavidromeDescriptions(t *testing.T) {
+	remoteComment := "线上备注"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/auth/login":
-			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"token":"nd-token"}`))
 		case "/api/playlist":
 			if r.Header.Get("X-Nd-Authorization") != "Bearer nd-token" {
 				http.Error(w, "no token", http.StatusUnauthorized)
 				return
 			}
-			_, _ = w.Write([]byte(`[{"id":"zh","name":"中文","comment":"线上备注"},{"id":"ai","name":"[AI] 夜色","comment":"gymdl-ai"}]`))
+			_, _ = w.Write([]byte(`[{"id":"zh","name":"中文","comment":"` + remoteComment + `"},{"id":"ai","name":"[AI] 夜色","comment":"gymdl-ai"}]`))
+		case "/api/playlist/zh":
+			if r.Method == http.MethodPut {
+				var body map[string]string
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				remoteComment = body["comment"]
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{"id": "zh", "name": "中文", "comment": remoteComment})
 		default:
 			http.NotFound(w, r)
 		}
@@ -147,6 +158,7 @@ func TestSyncReadsNavidromeWithoutReplacingASavedDescription(t *testing.T) {
 	if err := store.SetDesc(ctx, "zh", "手写描述"); err != nil {
 		t.Fatal(err)
 	}
+	remoteComment = "Navidrome 后续修改"
 	if _, err := Sync(ctx, organizer, path, []config.PlaylistInfo{{Name: "中文", Desc: "yaml 描述"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -155,8 +167,8 @@ func TestSyncReadsNavidromeWithoutReplacingASavedDescription(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 1 || rows[0].Desc != "手写描述" || rows[0].Name != "中文" {
-		t.Fatalf("sync replaced the edited description: %#v", rows)
+	if len(rows) != 1 || rows[0].Desc != "Navidrome 后续修改" || rows[0].Name != "中文" {
+		t.Fatalf("sync did not import Navidrome description: %#v", rows)
 	}
 }
 

@@ -56,17 +56,7 @@ func appendTasteActions(markup *tb.ReplyMarkup, card discovery.Card, page int) {
 	if len(card.Tracks) == 0 {
 		next = "再找一次"
 	}
-	nextButton := button(next, "next")
-	moreButton := button("更多操作", "actions")
-	if page >= 0 && page < len(card.Tracks) && card.Tracks[page].CardAction == "" {
-		download := markup.Data("入库", discoveryCallbackUnique, "download", card.Token, strconv.Itoa(page))
-		if card.Managed {
-			download = songCardButton(markup, card, "入库", "download", page)
-		}
-		appendDiscoveryRows(markup, markup.Row(download, nextButton), markup.Row(moreButton))
-	} else {
-		appendDiscoveryRows(markup, markup.Row(nextButton, moreButton))
-	}
+	appendRecommendationActions(markup, card, page, button(next, "next"), button("偏好设置", "settings"))
 }
 
 func tasteActionsMarkup(card discovery.Card, page int) *tb.ReplyMarkup {
@@ -148,23 +138,23 @@ func tasteSettingsMarkup(card discovery.Card) *tb.ReplyMarkup {
 			appendDiscoveryRows(markup, markup.Row(button("按我的口味", "clear_seed")))
 		}
 		appendDiscoveryRows(markup, markup.Row(back))
-	case "settings_scenes_0", "settings_scenes_1", "settings_scenes_2":
-		page, _ := strconv.Atoi(strings.TrimPrefix(card.View, "settings_scenes_"))
+	case "settings_scenes_0":
 		scenes := [][2]string{{"通勤", "commute"}, {"放松", "relax"}, {"运动", "workout"}, {"睡前", "sleep"}, {"按口味", "taste"}}
 		var choices tb.Row
-		for _, scene := range scenes[page*2 : min(page*2+2, len(scenes))] {
+		for _, scene := range scenes {
 			choices = append(choices, button(scene[0], "scene", scene[1]))
 		}
-		nextLabel := "更多场景"
-		if page == 2 {
-			nextLabel = "回到场景 1"
-		}
-		appendDiscoveryRows(markup, choices, markup.Row(button(nextLabel, "scenes", strconv.Itoa((page+1)%3)), back))
+		appendDiscoveryActionRows(markup, choices)
+		appendDiscoveryRows(markup, markup.Row(back))
 	default:
 		appendDiscoveryRows(markup,
 			markup.Row(button("听歌场景", "scenes", "0"), button("音乐平台", "platforms")),
-			markup.Row(button("更多偏好", "preferences"), button("返回歌曲卡片", "back")),
+			markup.Row(markup.QueryChat("像曲库这首", recommendLibraryPrefix)),
 		)
+		if strings.TrimSpace(request.SeedArtist) != "" {
+			appendDiscoveryRows(markup, markup.Row(button("按我的口味", "clear_seed")))
+		}
+		appendDiscoveryRows(markup, markup.Row(button("返回歌曲卡片", "back")))
 	}
 	return markup
 }

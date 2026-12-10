@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -94,12 +95,27 @@ func TestPlaylistDescriptionsHideFunctionalPlaylists(t *testing.T) {
 
 func TestManualPlaylistSyncImportsNavidromeDescriptions(t *testing.T) {
 	gin.SetMode(gin.TestMode)
+	remoteComment := "Current Navidrome description"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/auth/login" {
 			_, _ = w.Write([]byte(`{"token":"test-token"}`))
 			return
 		}
-		_, _ = w.Write([]byte(`[{"id":"one","name":"One","comment":"Current Navidrome description"}]`))
+		switch r.URL.Path {
+		case "/api/playlist":
+			_, _ = w.Write([]byte(`[ {"id":"one","name":"One","comment":"` + remoteComment + `"} ]`))
+		case "/api/playlist/one":
+			if r.Method == http.MethodPut {
+				var body map[string]string
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				remoteComment = body["comment"]
+				_, _ = w.Write([]byte(`{"id":"one","name":"One","comment":"` + remoteComment + `"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"id":"one","name":"One","comment":"` + remoteComment + `"}`))
+		default:
+			http.NotFound(w, r)
+		}
 	}))
 	defer server.Close()
 	path := filepath.Join(t.TempDir(), "catalog.sqlite3")
@@ -122,8 +138,8 @@ func TestManualPlaylistSyncImportsNavidromeDescriptions(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("sync status: %d", recorder.Code)
 	}
-	if desc, err := store.Description(t.Context(), "one"); err != nil || desc != "Current Navidrome description" {
-		t.Fatalf("manual sync did not refresh description: %q, %v", desc, err)
+	if desc, err := store.Description(t.Context(), "one"); err != nil || desc != "Old local description" {
+		t.Fatalf("initial migration did not preserve the existing Bot description: %q, %v", desc, err)
 	}
 }
 

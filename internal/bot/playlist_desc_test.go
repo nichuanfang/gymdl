@@ -98,7 +98,7 @@ func TestPlaylistDescActionsStayOffThePlaylistRows(t *testing.T) {
 			t.Fatalf("missing %s in %#v", label, texts)
 		}
 	}
-	if !texts["↻ 同步"] && !texts["↻ 同步歌单"] {
+	if !texts["↻ 同步歌单"] {
 		t.Fatalf("missing sync action in %#v", texts)
 	}
 	if texts["歌08 · 未写"] {
@@ -150,9 +150,6 @@ func TestPlaylistDescActionsStayOffThePlaylistRows(t *testing.T) {
 			sawNames = true
 		case "page":
 			sawPaging = true
-		case "page,sync,cancel":
-			sawPaging = true
-			sawActions = true
 		case "sync,cancel":
 			sawActions = true
 		default:
@@ -298,10 +295,11 @@ func TestPlaylistDescFirstPageSharesTheSinglePagerWithActions(t *testing.T) {
 		joined := strings.Join(kinds, ",")
 		switch joined {
 		case "open":
-		case "page,sync,cancel":
+		case "page":
+		case "sync,cancel":
 			sawToolbar = true
 			labels := playlistDescRowTexts(t, row)
-			if labels[0] != "下一页 ▶" || labels[1] != "↻ 同步" || labels[2] != "完成编辑" {
+			if labels[0] != "↻ 同步歌单" || labels[1] != "完成编辑" {
 				t.Fatalf("toolbar = %#v", labels)
 			}
 			for _, label := range labels {
@@ -475,7 +473,7 @@ func TestPlaylistDescClearNeedsConfirmationAndCanBeUndone(t *testing.T) {
 	if _, err = store.Apply(ctx, []playlistcatalog.Remote{{ID: "zh", Name: "中文"}}, []config.PlaylistInfo{{Name: "中文", Desc: "原来的描述"}}, time.Unix(1_700_000_000, 0)); err != nil {
 		t.Fatal(err)
 	}
-	app := &BotApp{playlistCatalog: store}
+	app := &BotApp{playlistCatalog: store, cfg: descriptionTestConfig(t, "zh", "中文", "")}
 	msg := &tb.Message{ID: 9, Chat: &tb.Chat{ID: 7}}
 	session := pendingPlaylistDesc{token: "0123456789abcdef0123456789abcdef", userID: 7, chatID: 7, message: msg, synced: true, editingID: "zh", playlists: []playlistcatalog.Playlist{{ID: "zh", Name: "中文", Desc: "原来的描述"}}, expiresAt: time.Now().Add(time.Minute)}
 	app.savePlaylistDesc(session)
@@ -525,7 +523,7 @@ func TestPlaylistDescRejectsStaleClearAndUndo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := &BotApp{playlistCatalog: store}
+	app := &BotApp{playlistCatalog: store, cfg: descriptionTestConfig(t, "b", "B", "原描述 B")}
 	chat := &tb.Chat{ID: 7, Type: tb.ChatPrivate}
 	msg := &tb.Message{ID: 9, Chat: chat}
 	session := pendingPlaylistDesc{token: strings.Repeat("a", 32), userID: 7, chatID: 7, message: msg,
@@ -592,12 +590,25 @@ func TestPlaylistDescRejectsCallbacksFromRetiredCard(t *testing.T) {
 }
 
 func TestPlaylistDescSyncRefreshesNavidromeDescription(t *testing.T) {
+	remoteComment := "Navidrome 最新描述"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/auth/login" {
 			_, _ = w.Write([]byte(`{"token":"test-token"}`))
 			return
 		}
-		_, _ = w.Write([]byte(`[{"id":"zh","name":"中文","comment":"Navidrome 最新描述"}]`))
+		switch r.URL.Path {
+		case "/api/playlist":
+			_, _ = w.Write([]byte(`[{"id":"zh","name":"中文","comment":"` + remoteComment + `"}]`))
+		case "/api/playlist/zh":
+			if r.Method == http.MethodPut {
+				var body map[string]string
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				remoteComment = body["comment"]
+			}
+			_, _ = w.Write([]byte(`{"id":"zh","name":"中文","comment":"` + remoteComment + `"}`))
+		default:
+			http.NotFound(w, r)
+		}
 	}))
 	defer server.Close()
 	store, err := playlistcatalog.Open(filepath.Join(t.TempDir(), "catalog.sqlite3"))
@@ -619,8 +630,8 @@ func TestPlaylistDescSyncRefreshesNavidromeDescription(t *testing.T) {
 	// Wait for the worker's deferred unlock before closing its database.
 	app.playlistDescCommandMu.Lock()
 	app.playlistDescCommandMu.Unlock()
-	if got, err := store.Description(t.Context(), "zh"); err != nil || got != "Navidrome 最新描述" {
-		t.Fatalf("description after Telegram sync: %q, %v", got, err)
+	if got, err := store.Description(t.Context(), "zh"); err != nil || got != "旧描述" {
+		t.Fatalf("description after initial migration: %q, %v", got, err)
 	}
 }
 
@@ -766,4 +777,34 @@ func (c *playlistDescSyncContext) waitEdited(t *testing.T, part string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	t.Fatalf("timed out waiting for %q, edits: %#v", part, c.edits)
+}
+
+// descriptionTestConfig emulates only Navidrome metadata, never music writes.
+func descriptionTestConfig(t *testing.T, id, name, comment string) *config.Config {
+	t.Helper()
+	var mu sync.Mutex
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.URL.Path == "/auth/login" {
+			_, _ = w.Write([]byte(`{"token":"test"}`))
+			return
+		}
+		if r.URL.Path != "/api/playlist/"+id {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method == http.MethodPut {
+			var body struct {
+				Comment string `json:"comment"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Error(err)
+			}
+			comment = body.Comment
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "name": name, "comment": comment})
+	}))
+	t.Cleanup(server.Close)
+	return &config.Config{PlaylistOrganizer: &config.PlaylistOrganizerConfig{NavidromeURL: server.URL, NavidromeUsername: "user", NavidromePassword: "test"}}
 }

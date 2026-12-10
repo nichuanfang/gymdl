@@ -37,7 +37,7 @@ func TestRecommendationSettingsSelectedOptions(t *testing.T) {
 			card := discovery.Card{Token: "card", Taste: &discovery.TasteCard{Request: tt.request}}
 			card.Taste.Request.SeedArtist = "Artist"
 			var selected []string
-			for _, view := range []string{"settings_scenes_0", "settings_scenes_1", "settings_scenes_2", "settings_platforms"} {
+			for _, view := range []string{"settings_scenes_0", "settings_platforms"} {
 				card.View = view
 				markup := tasteSettingsMarkup(card)
 				for _, row := range buttonRowTexts(markup) {
@@ -239,9 +239,7 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 	}
 	openTasteSettings := func(data map[string]string) map[string]string {
 		t.Helper()
-		click(1, button(data, "更多操作"))
-		actions := next("editMessageText", "text", "猜你喜欢")
-		click(1, button(actions, "偏好设置"))
+		click(1, button(data, "偏好设置"))
 		return next("editMessageText", "text", "猜你喜欢")
 	}
 	bot.ProcessUpdate(tb.Update{Message: &tb.Message{ID: 7, Chat: chat, Sender: &tb.User{ID: 1}, Text: "/recommend 粤语爵士"}})
@@ -289,7 +287,7 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 	if jobs, err := store.Jobs(ctx, 1, false); err != nil || len(jobs) != 0 {
 		t.Fatalf("showing a recommendation created a job: %v, %v", jobs, err)
 	}
-	if got, want := buttonRows(first), [][]string{{"入库", "换一首"}, {"更多操作"}}; fmt.Sprint(got) != fmt.Sprint(want) {
+	if got, want := buttonRows(first), [][]string{{"入库", "换一首"}, {"不再推荐", "偏好设置"}}; fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("recommendation card buttons = %v, want %v", got, want)
 	}
 	oldNext := button(first, "换一首")
@@ -339,7 +337,7 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 		t.Fatalf("settings repeated song metadata: %s", settings["text"])
 	}
 
-	if got, want := buttonRows(settings), [][]string{{"听歌场景", "音乐平台"}, {"更多偏好", "返回歌曲卡片"}}; fmt.Sprint(got) != fmt.Sprint(want) {
+	if got, want := buttonRows(settings), [][]string{{"听歌场景", "音乐平台"}, {"像曲库这首"}, {"返回歌曲卡片"}}; fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("recommendation settings buttons = %v", got)
 	}
 	click(1, button(settings, "返回歌曲卡片"))
@@ -347,7 +345,7 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 	if previewMID(returned) != previewMID(second) {
 		t.Fatal("returning from settings changed the current song preview")
 	}
-	if got, want := buttonRows(returned), [][]string{{"入库", "换一首"}, {"更多操作"}, {"上一首"}}; fmt.Sprint(got) != fmt.Sprint(want) {
+	if got, want := buttonRows(returned), [][]string{{"入库", "换一首"}, {"不再推荐", "偏好设置"}, {"上一首"}}; fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("returned recommendation buttons = %v, want %v", got, want)
 	}
 	settings = openTasteSettings(returned)
@@ -409,8 +407,7 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 	if strings.Contains(confirm["text"], "同版时长存疑") {
 		t.Fatal("confirmation details should be collapsed")
 	}
-	click(1, button(confirm, "更多操作"))
-	confirm = next("editMessageText", "text", "待确认")
+
 	click(1, button(confirm, "查看详情"))
 	confirm = next("editMessageText", "text", "同版时长存疑")
 	click(1, button(confirm, "确认入库"))

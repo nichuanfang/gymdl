@@ -808,35 +808,33 @@ func playlistPreviewMarkup(session pendingAIPlaylistSession) *tb.ReplyMarkup {
 	if session.operation == playlistSuggest {
 		action = "save"
 	}
-	if session.previewMore {
-		rows = []tb.Row{}
-		viewLabel := "查看推荐理由"
-		if session.managing && session.previewBaseURL != "" {
-			viewLabel = "查看理由与试听"
+	viewLabel := "查看推荐理由"
+	if session.managing && session.previewBaseURL != "" {
+		viewLabel = "查看理由与试听"
+	}
+	back := markup.Data("取消", aiPlaylistCallbackUnique, "cancel", session.token)
+	if session.managing && !session.creating {
+		back = markup.Data("返回歌单菜单", aiPlaylistCallbackUnique, "operations", session.token)
+	}
+	actions := tb.Row{markup.Data(viewLabel, aiPlaylistCallbackUnique, "details", session.token)}
+	if session.operation != playlistReorder {
+		actions = append(actions, markup.Data("换一批", aiPlaylistCallbackUnique, "reroll", session.token), markup.Data("调整要求", aiPlaylistCallbackUnique, "refine", session.token))
+	}
+	// Navigation is part of the same six-control budget. Small previews need no submenu.
+	if len(navigation)+len(actions)+2 <= 6 {
+		rows = append(rows, markup.Row(markup.Data(label, aiPlaylistCallbackUnique, action, session.token), actions[0]))
+		for i := 1; i < len(actions); i += 2 {
+			rows = append(rows, actions[i:min(i+2, len(actions))])
 		}
-		rows = append(rows, markup.Row(markup.Data(viewLabel, aiPlaylistCallbackUnique, "details", session.token)))
-		var adjust tb.Row
-		if session.operation != playlistReorder {
-			adjust = append(adjust, markup.Data("换一批", aiPlaylistCallbackUnique, "reroll", session.token))
+		rows = append(rows, markup.Row(back))
+	} else if session.previewMore {
+		rows = nil
+		for i := 0; i < len(actions); i += 2 {
+			rows = append(rows, actions[i:min(i+2, len(actions))])
 		}
-		if len(adjust) > 0 {
-			adjust = append(adjust, markup.Data("调整要求", aiPlaylistCallbackUnique, "refine", session.token))
-			rows = append(rows, adjust)
-		}
-		if session.managing {
-			rows = append(rows, markup.Row(markup.Data("返回歌单菜单", aiPlaylistCallbackUnique, "operations", session.token)))
-		} else {
-			rows = append(rows, markup.Row(markup.Data("取消", aiPlaylistCallbackUnique, "cancel", session.token)))
-		}
+		rows = append(rows, markup.Row(markup.Data("返回预览", aiPlaylistCallbackUnique, "preview_back", session.token), back))
 	} else {
-		rows = append(rows, markup.Row(markup.Data(label, aiPlaylistCallbackUnique, action, session.token)))
-		more := tb.Row{markup.Data("更多操作", aiPlaylistCallbackUnique, "preview_more", session.token)}
-		if session.managing {
-			more = append(more, markup.Data("返回歌单菜单", aiPlaylistCallbackUnique, "operations", session.token))
-		} else {
-			more = append(more, markup.Data("取消", aiPlaylistCallbackUnique, "cancel", session.token))
-		}
-		rows = append(rows, more)
+		rows = append(rows, markup.Row(markup.Data(label, aiPlaylistCallbackUnique, action, session.token)), markup.Row(markup.Data("更多操作", aiPlaylistCallbackUnique, "preview_more", session.token), back))
 	}
 	markup.Inline(rows...)
 	return markup

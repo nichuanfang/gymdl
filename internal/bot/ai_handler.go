@@ -453,25 +453,18 @@ func candidateSongCardWithMore(items []aichat.Candidate, index int, allowBatch, 
 	if len(primary) > 0 {
 		rows = append(rows, primary)
 	}
+	if len(pager) > 0 {
+		rows = append(rows, pager)
+	}
 	var secondary tb.Row
-	if more {
-		if batchActions && len(items) > 1 && downloadable > 1 {
-			secondary = append(secondary, markup.Data(fmt.Sprintf("下载待入库的 %d 首", downloadable), aiCandidateCallbackUnique, "batch", batchID, "0"))
-		}
-		if batchActions && !refreshOnPrimary {
-			secondary = append(secondary, markup.Data("换一批", aiCandidateCallbackUnique, "more", batchID))
-		}
-		if len(secondary) > 0 {
-			rows = append(rows, secondary)
-		}
-		rows = append(rows, markup.Row(markup.Data("返回歌曲", aiCandidateCallbackUnique, "back_actions", batchID, strconv.Itoa(index))))
-	} else {
-		if len(pager) > 0 {
-			rows = append(rows, pager)
-		}
-		if !refreshOnPrimary && batchActions {
-			rows = append(rows, markup.Row(markup.Data("更多", aiCandidateCallbackUnique, "more_actions", batchID, strconv.Itoa(index))))
-		}
+	if batchActions && len(items) > 1 && downloadable > 1 {
+		secondary = append(secondary, markup.Data(fmt.Sprintf("下载待入库的 %d 首", downloadable), aiCandidateCallbackUnique, "batch", batchID, "0"))
+	}
+	if batchActions && !refreshOnPrimary {
+		secondary = append(secondary, markup.Data("换一批", aiCandidateCallbackUnique, "more", batchID))
+	}
+	if len(secondary) > 0 {
+		rows = append(rows, secondary)
 	}
 	if len(rows) > 0 {
 		markup.Inline(rows...)

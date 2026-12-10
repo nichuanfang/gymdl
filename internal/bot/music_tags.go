@@ -637,9 +637,9 @@ func (app *BotApp) refreshMusicTagCard(session musicTagSession) {
 
 func formatMusicTagCard(session musicTagSession) (string, *tb.ReplyMarkup) {
 	var b strings.Builder
-	b.WriteString("<b>音乐标签</b>\n")
+	b.WriteString("<b>音乐标签</b>\n\n")
 	if session.notice != "" {
-		b.WriteString(utils.EscapeHTML(session.notice) + "\n")
+		b.WriteString(utils.EscapeHTML(session.notice) + "\n\n")
 	}
 	markup := &tb.ReplyMarkup{}
 	button := func(text, action string, extra ...string) tb.Btn {
@@ -689,6 +689,7 @@ func formatMusicTagCard(session musicTagSession) (string, *tb.ReplyMarkup) {
 	b.WriteString("流派：" + utils.EscapeHTML(blankMusicTag(session.snap.Genre)) + "\n")
 	b.WriteString(fmt.Sprintf("歌词：%d 字\n", utf8.RuneCountInString(session.snap.Lyrics)))
 	if session.hasRAG {
+		b.WriteString("\n<b>听感与介绍</b>\n")
 		b.WriteString("曲风：" + utils.EscapeHTML(blankMusicTag(session.rag.Genre)) + "\n")
 		b.WriteString("听感：" + utils.EscapeHTML(blankMusicTag(session.rag.Mood)) + "\n")
 		b.WriteString("语言：" + utils.EscapeHTML(blankMusicTag(session.rag.Language)) + "\n")
@@ -720,22 +721,11 @@ func formatMusicTagCard(session musicTagSession) (string, *tb.ReplyMarkup) {
 	}
 	b.WriteString("\n回复「艺人=新名字」修改一项。文件流派用「流派」，检索曲风用「曲风」。")
 	var rows []tb.Row
-	if session.actionsMore {
-		if session.retryRAG {
-			rows = append(rows, markup.Row(button("重试 RAG", "retry")))
-		}
-		rows = append(rows,
-			markup.Row(button("跳过", "skip"), button("结束", "end")),
-			markup.Row(button("返回歌曲标签", "actions_back")),
-		)
-	} else {
-		rows = append(rows, markup.Row(button("AI 补全", "ai"), button("写入这些建议", "write")))
-		if session.retryRAG {
-			rows = append(rows, markup.Row(button("更多", "actions_more")))
-		} else {
-			rows = append(rows, markup.Row(button("跳过", "skip"), button("结束", "end")))
-		}
+	rows = append(rows, markup.Row(button("AI 补全", "ai"), button("写入这些建议", "write")))
+	if session.retryRAG {
+		rows = append(rows, markup.Row(button("重试 RAG", "retry")))
 	}
+	rows = append(rows, markup.Row(button("跳过", "skip"), button("结束", "end")))
 	markup.Inline(rows...)
 	return b.String(), markup
 }

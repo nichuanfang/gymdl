@@ -150,10 +150,7 @@ func TestAudioCheckTelegramCommandAndReview(t *testing.T) {
 	button(first, "▶️ 试听")
 	button(first, "其他音源")
 	button(first, "🗑 加入回收站")
-	more := button(first, "更多")
-	click(more, user, 42)
-	firstMore := next("editMessageText")
-	normal := button(firstMore, "标记正常")
+	normal := button(first, "标记正常")
 	click(normal, &tb.User{ID: 8}, 42)
 	if got := next("answerCallbackQuery"); !strings.Contains(got.text, "已过期") {
 		t.Fatalf("wrong user callback accepted: %q", got.text)
@@ -178,9 +175,7 @@ func TestAudioCheckTelegramCommandAndReview(t *testing.T) {
 	session.expires = time.Now().Add(-time.Second)
 	app.audioCheckSessions[chat.ID] = session
 	app.audioCheckMu.Unlock()
-	click(button(second, "更多"), user, 42)
-	secondMore := next("editMessageText")
-	click(button(secondMore, "标记正常"), user, 42)
+	click(button(second, "标记正常"), user, 42)
 	if got := next("answerCallbackQuery"); !strings.Contains(got.text, "已过期") {
 		t.Fatalf("expired callback accepted: %q", got.text)
 	}
@@ -349,7 +344,7 @@ func TestAudioCheckTrashMissingWebDAVFileUpdatesOriginalCard(t *testing.T) {
 				t.Fatalf("got %s, want %s", call.method, method)
 			}
 			if method == "editMessageText" && (call.messageID != "42" || !strings.Contains(call.text, "已找不到原文件") ||
-				!strings.Contains(call.markup, "更多") || strings.Contains(call.markup, "确认加入回收站")) {
+				!strings.Contains(call.markup, "跳过并继续") || strings.Contains(call.markup, "确认加入回收站")) {
 				t.Fatalf("unexpected recovery card: %+v", call)
 			}
 		default:

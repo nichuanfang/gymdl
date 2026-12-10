@@ -46,7 +46,7 @@ func TestDiscoveryCompletionSendsTheStandardLibraryButtons(t *testing.T) {
 		t.Fatal(err)
 	}
 	var labels []string
-	for _, button := range markup.InlineKeyboard[0] {
+	for _, button := range append(markup.InlineKeyboard[0], markup.InlineKeyboard[1]...) {
 		labels = append(labels, button.Text)
 		parts := strings.Split(button.Data, "|")
 		if len(parts) != 3 || parts[0] != "\f"+musicActionCallbackUnique {
@@ -57,7 +57,7 @@ func TestDiscoveryCompletionSendsTheStandardLibraryButtons(t *testing.T) {
 			t.Fatalf("button not bound to queue owner and stored file: %#v", action)
 		}
 	}
-	if !reflect.DeepEqual(labels, []string{"▶️ 播放", "🗑 删除", "整理", "其他音源"}) || !strings.Contains(sent["text"], "900 kbps") {
+	if !reflect.DeepEqual(labels, []string{"▶️ 播放", "其他音源", "整理", "🗑 删除"}) || !strings.Contains(sent["text"], "900 kbps") {
 		t.Fatalf("completion card buttons = %v, text = %q", labels, sent["text"])
 	}
 }
@@ -125,10 +125,10 @@ func TestIngestedMusicButtonsThroughTelebot(t *testing.T) {
 			Message: &tb.Message{ID: int(messageID), Chat: chat},
 		}})
 	}
-	click(markup.InlineKeyboard[0][2], 20, 42)
-	click(markup.InlineKeyboard[0][2], 10, 41)
-	click(markup.InlineKeyboard[0][2], 10, 42)
-	click(markup.InlineKeyboard[0][3], 10, 42)
+	click(markup.InlineKeyboard[1][0], 20, 42)
+	click(markup.InlineKeyboard[1][0], 10, 41)
+	click(markup.InlineKeyboard[1][0], 10, 42)
+	click(markup.InlineKeyboard[0][1], 10, 42)
 	close(requests)
 	var texts []string
 	for text := range requests {
@@ -185,11 +185,11 @@ func TestMusicActionMarkupRegistersLibraryActions(t *testing.T) {
 	if token == "" || markup == nil {
 		t.Fatal("expected an action token and inline keyboard")
 	}
-	if len(markup.InlineKeyboard) != 1 || len(markup.InlineKeyboard[0]) != 4 {
+	if len(markup.InlineKeyboard) != 2 || len(markup.InlineKeyboard[0]) != 2 || len(markup.InlineKeyboard[1]) != 2 {
 		t.Fatalf("expected all four library actions, got %#v", markup.InlineKeyboard)
 	}
-	for i, button := range markup.InlineKeyboard[0] {
-		want := []string{"▶️ 播放", "🗑 删除", "整理", "其他音源"}[i]
+	for i, button := range append(markup.InlineKeyboard[0], markup.InlineKeyboard[1]...) {
+		want := []string{"▶️ 播放", "其他音源", "整理", "🗑 删除"}[i]
 		if button.Text != want {
 			t.Errorf("button %d = %q, want %q", i, button.Text, want)
 		}

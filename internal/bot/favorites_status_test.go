@@ -157,17 +157,11 @@ func TestFavoritesAndStatusNavigationThroughTelebot(t *testing.T) {
 		t.Fatalf("failed shortcut = %s", failed.Text)
 	}
 	favorites := clickCard(status, "收藏同步")
-	if got := buttonRowTexts(markupOf(favorites)); fmt.Sprint(got) != "[[同步全部 刷新状态] [处理待确认 · 1] [更多]]" {
+	if got := buttonRowTexts(markupOf(favorites)); fmt.Sprint(got) != "[[同步全部 刷新状态] [处理待确认 · 1 查看异常 · 1] [平台设置 入库队列]]" {
 		t.Fatalf("favorites rows = %v", got)
 	}
 	favorites = clickCard(favorites, "刷新状态")
-	more := clickCard(favorites, "更多")
-	if got := buttonRowTexts(markupOf(more)); fmt.Sprint(got) != "[[平台设置] [队列处理] [返回收藏同步]]" {
-		t.Fatalf("favorites more rows = %v", got)
-	}
-	favorites = clickCard(more, "返回收藏同步")
-	more = clickCard(favorites, "更多")
-	queue := clickCard(more, "队列处理")
+	queue := clickCard(favorites, "入库队列")
 	if got := buttonRowTexts(markupOf(queue)); fmt.Sprint(got) != "[[处理待确认 · 1] [异常处理 · 1] [查看待上传 · 1] [返回收藏同步]]" {
 		t.Fatalf("favorites queue rows = %v", got)
 	}
@@ -181,8 +175,7 @@ func TestFavoritesAndStatusNavigationThroughTelebot(t *testing.T) {
 		t.Fatalf("pending upload card = %s", pendingUpload.Text)
 	}
 	favorites = clickCard(pendingUpload, "返回收藏")
-	more = clickCard(favorites, "更多")
-	settings := clickCard(more, "平台设置")
+	settings := clickCard(favorites, "平台设置")
 	if got := buttonRowTexts(markupOf(settings)); fmt.Sprint(got) != "[[网易云] [QQ 音乐 · 未绑定] [YouTube · 未绑定] [返回收藏同步]]" {
 		t.Fatalf("platform picker rows = %v", got)
 	}

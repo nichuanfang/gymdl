@@ -102,7 +102,7 @@ func (app *BotApp) musicActionMarkupWithLabel(song *music.SongInfo, sourceURL st
 	}
 	tidy := markup.Data(tidyLabel, musicActionCallbackUnique, "tidy", token)
 	sources := markup.Data("其他音源", musicActionCallbackUnique, "sources", token)
-	markup.Inline(markup.Row(play, remove, tidy, sources))
+	markup.Inline(markup.Row(play, sources), markup.Row(tidy, remove))
 	return token, markup
 }
 

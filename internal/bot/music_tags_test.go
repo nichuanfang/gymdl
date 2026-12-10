@@ -263,14 +263,14 @@ func TestMusicTagLoadedCardKeepsMoreAndSearchPaginationSeparate(t *testing.T) {
 	}
 	_, main := formatMusicTagCard(session)
 	mainLabels := buttonTexts(main)
-	if len(mainLabels) > 4 || !mainLabels["AI 补全"] || !mainLabels["写入这些建议"] || !mainLabels["更多"] || mainLabels["跳过"] || mainLabels["结束"] {
+	if len(mainLabels) > 6 || !mainLabels["AI 补全"] || !mainLabels["写入这些建议"] || mainLabels["更多"] || !mainLabels["跳过"] || !mainLabels["结束"] || !mainLabels["重试 RAG"] {
 		t.Fatalf("loaded tag actions = %#v", buttonRowTexts(main))
 	}
 
 	session.actionsMore = true
 	_, more := formatMusicTagCard(session)
 	moreLabels := buttonTexts(more)
-	if len(moreLabels) > 4 || !moreLabels["重试 RAG"] || !moreLabels["跳过"] || !moreLabels["结束"] || !moreLabels["返回歌曲标签"] {
+	if len(moreLabels) > 6 || !moreLabels["重试 RAG"] || !moreLabels["跳过"] || !moreLabels["结束"] || moreLabels["返回歌曲标签"] {
 		t.Fatalf("tag more actions = %#v", buttonRowTexts(more))
 	}
 

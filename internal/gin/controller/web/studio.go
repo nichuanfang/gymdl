@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
+	"github.com/nichuanfang/gymdl/config"
 	"github.com/nichuanfang/gymdl/internal/gin/response"
 	"github.com/nichuanfang/gymdl/internal/playlistcatalog"
 	"github.com/nichuanfang/gymdl/internal/storage"
@@ -223,7 +224,18 @@ func HandleUpdatePlaylistDescription(c *gin.Context) {
 		return
 	}
 	defer store.Close()
-	if err = store.SetDesc(c.Request.Context(), c.Param("id"), body.Desc); err != nil {
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 45*time.Second)
+	defer cancel()
+	previous, err := store.Description(ctx, c.Param("id"))
+	if err != nil {
+		response.Fail(c, http.StatusBadRequest, "请刷新歌单列表")
+		return
+	}
+	var organizer *config.PlaylistOrganizerConfig
+	if cfg := GetWebConfig(); cfg != nil {
+		organizer = cfg.PlaylistOrganizer
+	}
+	if err = store.WriteDescription(ctx, organizer, c.Param("id"), previous, body.Desc); err != nil {
 		response.Fail(c, http.StatusBadRequest, err.Error())
 		return
 	}

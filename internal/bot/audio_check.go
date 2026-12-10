@@ -790,15 +790,11 @@ func formatAudioCheckCard(session audioCheckSession) (string, *tb.ReplyMarkup) {
 		if session.confirmTrash == "source" {
 			text.WriteString("\n\n将这首歌加入 Navidrome 回收站歌单？")
 			rows = append(rows, markup.Row(button("确认加入回收站", "confirm"), button("返回", "back")))
-		} else if session.actionsMore {
-			rows = append(rows,
-				markup.Row(button("跳过并继续", "skip"), button("标记正常", "normal")),
-				markup.Row(button("返回体检", "more_back")),
-			)
 		} else {
 			rows = append(rows,
 				markup.Row(button("▶️ 试听", "play"), button("其他音源", "sources")),
-				markup.Row(button("🗑 加入回收站", "trash"), button("更多", "more")),
+				markup.Row(button("🗑 加入回收站", "trash"), button("跳过并继续", "skip")),
+				markup.Row(button("标记正常", "normal")),
 			)
 		}
 	}

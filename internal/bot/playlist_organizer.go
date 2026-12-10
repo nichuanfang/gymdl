@@ -2424,7 +2424,7 @@ func playlistAssignmentMarkup(assignment pendingPlaylistAssignment) *tb.ReplyMar
 	for _, row := range rows {
 		buttons = append(buttons, row...)
 	}
-	if len(buttons) > 4 {
+	if len(buttons) > 6 {
 		if assignment.actionsMore {
 			rows = []tb.Row{
 				buttons[2 : len(buttons)-1],

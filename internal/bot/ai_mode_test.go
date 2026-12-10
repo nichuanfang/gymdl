@@ -82,7 +82,7 @@ func TestAIEntryRoutesAndModePicker(t *testing.T) {
 	if err := json.Unmarshal([]byte(entry.markup), &markup); err != nil {
 		t.Fatal(err)
 	}
-	if count := len(buttonTexts(&markup)); count > 4 {
+	if count := len(buttonTexts(&markup)); count > 6 {
 		t.Fatalf("AI entry has %d buttons", count)
 	}
 	assertTelegramButtons(t, &markup)

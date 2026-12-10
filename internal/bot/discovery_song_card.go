@@ -70,26 +70,7 @@ func songCardButtons(markup *tb.ReplyMarkup, card discovery.Card, page int) {
 		appendDiscoveryRows(markup, nav, markup.Row(button("返回歌曲卡片", "batch_back")))
 		return
 	}
-	if card.Kind == discovery.FavoriteBatchKind &&
-		((track.CardAction == discovery.Failed && track.IngestID != "") ||
-			(track.CardAction == discovery.NeedsConfirmation && track.IngestNote != "")) {
-		more := button("更多操作", "batch_more")
-		if card.View == "detail" {
-			more = button("收起详情", "detail")
-		}
-		if track.CardAction == discovery.Failed {
-			appendDiscoveryRows(markup,
-				markup.Row(button("重试", "retry"), button("换平台", "switch")),
-				markup.Row(button("不再处理", "dismiss"), more),
-			)
-		} else {
-			appendDiscoveryRows(markup,
-				markup.Row(button("确认入库", "yes"), button("不再处理", "no")),
-				markup.Row(more),
-			)
-		}
-		return
-	}
+
 	switch track.CardAction {
 	case "":
 		if card.Kind == discovery.FavoriteBatchKind {
@@ -107,14 +88,10 @@ func songCardButtons(markup *tb.ReplyMarkup, card discovery.Card, page int) {
 		if track.IngestID == "" {
 			appendDiscoveryRows(markup, markup.Row(button("重试", "download")))
 		} else {
-			appendDiscoveryRows(markup, markup.Row(button("重试", "retry")))
+			appendDiscoveryRows(markup, markup.Row(button("重试", "retry"), button("换平台", "switch")), markup.Row(button("不再处理", "dismiss")))
 		}
 	}
-	if track.CardAction == discovery.NeedsConfirmation && card.View == "detail" {
-		appendDiscoveryRows(markup, markup.Row(button("收起详情", "detail")))
-		return
-	}
-	if track.CardAction == discovery.Completed || (track.IngestNote != "" && track.CardAction != discovery.NeedsConfirmation) {
+	if track.CardAction == discovery.Completed || track.IngestNote != "" {
 		label := "查看详情"
 		if card.View == "detail" {
 			label = "收起详情"
@@ -135,13 +112,9 @@ func songCardButtons(markup *tb.ReplyMarkup, card discovery.Card, page int) {
 	if page+1 < len(card.Tracks) {
 		nav = append(nav, button("下一首", "next"))
 	}
-	if len(nav) > 0 {
-		if card.Managed && card.Kind == "recommend" {
-			appendDiscoveryRows(markup, markup.Row(button("浏览历史", "history")))
-		} else {
-			appendDiscoveryRows(markup, nav)
-		}
-	}
+	appendDiscoveryRows(markup, nav)
+	compactRecommendationActions(markup, card)
+
 }
 
 func appendRediscoverActions(markup *tb.ReplyMarkup, card discovery.Card, page int) {
@@ -156,15 +129,37 @@ func appendRediscoverActions(markup *tb.ReplyMarkup, card discovery.Card, page i
 	if card.AutoPlatform {
 		next = markup.Data(label, discoveryCallbackUnique, "find_auto", limit, card.Token)
 	}
-	more := markup.Data("更多操作", discoveryCallbackUnique, "rediscover_actions", card.Token)
-	if page >= 0 && page < len(card.Tracks) && card.Tracks[page].CardAction == "" {
-		download := markup.Data("入库", discoveryCallbackUnique, "download", card.Token, strconv.Itoa(page))
-		if card.Managed {
-			download = songCardButton(markup, card, "入库", "download", page)
+	appendRecommendationActions(markup, card, page, next, markup.Data("平台设置", discoveryCallbackUnique, "rediscover_settings", card.Token))
+}
+
+// compactRecommendationActions keeps ordinary cards direct and moves recovery
+// actions to their existing menu only when the complete card exceeds six buttons.
+func compactRecommendationActions(markup *tb.ReplyMarkup, card discovery.Card) {
+	count := 0
+	for _, row := range markup.InlineKeyboard {
+		count += len(row)
+	}
+	if count <= 6 || card.Kind == discovery.FavoriteBatchKind {
+		return
+	}
+	var kept []tb.InlineButton
+	for _, row := range markup.InlineKeyboard {
+		for _, button := range row {
+			switch button.Text {
+			case "换平台", "不再处理", "偏好设置", "平台设置", "查看详情":
+			default:
+				kept = append(kept, button)
+			}
 		}
-		appendDiscoveryRows(markup, markup.Row(download, next), markup.Row(more))
-	} else {
-		appendDiscoveryRows(markup, markup.Row(next, more))
+	}
+	more := markup.Data("更多操作", discoveryCallbackUnique, "rediscover_actions", card.Token)
+	if card.Taste != nil {
+		more = markup.Data("更多操作", discoveryCallbackUnique, "taste", card.Token, "actions")
+	}
+	kept = append(kept, *more.Inline())
+	markup.InlineKeyboard = nil
+	for i := 0; i < len(kept); i += 2 {
+		markup.InlineKeyboard = append(markup.InlineKeyboard, kept[i:min(i+2, len(kept))])
 	}
 }
 
@@ -186,7 +181,7 @@ func rediscoverActionsMarkup(card discovery.Card, page int) *tb.ReplyMarkup {
 		if track.CardAction == discovery.Failed && track.IngestID != "" {
 			actions = append(actions, songCardButton(markup, card, "换平台", "switch", page), songCardButton(markup, card, "不再处理", "dismiss", page))
 		}
-		if track.CardAction == discovery.NeedsConfirmation && track.IngestNote != "" {
+		if track.IngestNote != "" {
 			actions = append(actions, songCardButton(markup, card, "查看详情", "detail", page))
 		}
 	}

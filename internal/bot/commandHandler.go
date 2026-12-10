@@ -51,8 +51,9 @@ func startActionsMarkup() *tb.ReplyMarkup {
 		),
 		markup.Row(
 			markup.Data("收藏同步", startActionCallback, "favorites"),
-			markup.Data("更多", startActionCallback, "more"),
+			markup.Data("服务状态", startActionCallback, "status"),
 		),
+		markup.Row(markup.Data("AI 对话", startActionCallback, "ai"), markup.Data("使用帮助", startActionCallback, "help")),
 	)
 	return markup
 }

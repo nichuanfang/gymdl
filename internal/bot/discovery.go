@@ -255,7 +255,8 @@ func discoveryPlatformMenu() (string, *tb.ReplyMarkup) {
 	appendDiscoveryRows(markup,
 		markup.Row(markup.Data("网易云", discoveryCallbackUnique, "source", "netease"), markup.Data("QQ 音乐", discoveryCallbackUnique, "source", "qq")),
 		markup.Row(markup.Data(discoveryAutoPlatformLabel, discoveryCallbackUnique, "find_auto", "1")),
-		markup.Row(markup.Data("更多", discoveryCallbackUnique, "rediscover_menu_more", "menu")),
+		markup.Row(markup.Data("YouTube", discoveryCallbackUnique, "source", "youtube"), markup.Data("收藏同步", discoveryCallbackUnique, "favorites", "menu")),
+		markup.Row(markup.Data("取消", discoveryCallbackUnique, "cancel", "menu")),
 	)
 	return "🎵 找回遗珠\n\n从听歌记录和收藏里，找一首曲库还没有的歌。\n选一个平台开始：", markup
 }
@@ -519,9 +520,9 @@ func discoveryRecommendationCard(card discovery.Card, page int) (string, *tb.Rep
 	if card.Managed && card.Kind == "recommend" && track.CardAction == "" {
 		switch {
 		case track.Favorite:
-			text.WriteString("💡 来自你的收藏，曲库还没有\n")
+			text.WriteString("\n💡 来自你的收藏，曲库还没有\n")
 		case track.Plays > 0:
-			text.WriteString("💡 来自你的收听记录，曲库还没有\n")
+			text.WriteString("\n💡 来自你的收听记录，曲库还没有\n")
 		}
 	}
 	statusTrack := track
@@ -676,8 +677,9 @@ func rediscoverSettingsMarkup(card discovery.Card) *tb.ReplyMarkup {
 			button("网易云", "netease"),
 			button("QQ 音乐", "qq"),
 		),
-		markup.Row(markup.Data("更多平台", discoveryCallbackUnique, "rediscover_platform", card.Token, "more"),
-			markup.Data("返回歌曲卡片", discoveryCallbackUnique, "rediscover_back", card.Token)),
+		markup.Row(button("YouTube", "youtube")),
+		markup.Row(markup.Data(discoverySelectedLabel(discoveryAutoPlatformLabel, card.AutoPlatform), discoveryCallbackUnique, "find_auto", "1", card.Token)),
+		markup.Row(markup.Data("返回歌曲卡片", discoveryCallbackUnique, "rediscover_back", card.Token)),
 	)
 	return markup
 }
@@ -1400,13 +1402,14 @@ func (app *BotApp) renderFavoriteCard(ctx context.Context, user int64, platformS
 	var attention tb.Row
 	if counts[discovery.NeedsConfirmation] > 0 {
 		attention = append(attention, markup.Data(fmt.Sprintf("处理待确认 · %d", counts[discovery.NeedsConfirmation]), discoveryCallbackUnique, "pending", "0"))
-	} else if counts[discovery.Failed] > 0 {
+	}
+	if counts[discovery.Failed] > 0 {
 		attention = append(attention, markup.Data(fmt.Sprintf("查看异常 · %d", counts[discovery.Failed]), discoveryCallbackUnique, "failed", "0"))
 	}
 	if len(attention) > 0 {
 		appendDiscoveryRows(markup, attention)
 	}
-	appendDiscoveryRows(markup, markup.Row(markup.Data("更多", discoveryCallbackUnique, "favorites_more", "menu")))
+	appendDiscoveryRows(markup, markup.Row(markup.Data("平台设置", discoveryCallbackUnique, "platform_settings", "menu"), markup.Data("入库队列", discoveryCallbackUnique, "favorites_queue", "menu")))
 	return text.String(), markup, nil
 }
 

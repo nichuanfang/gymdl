@@ -3,6 +3,7 @@ package bot
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -37,13 +38,13 @@ func TestCandidateSongCardShowsOneTrack(t *testing.T) {
 			t.Fatalf("old button still present: %s", unwanted)
 		}
 	}
-	if !labels["下载"] || !labels["下一首 →"] || !labels["更多"] || labels["下载待入库的 2 首"] || labels["换一批"] {
+	if !labels["下载"] || !labels["下一首 →"] || !labels["下载待入库的 2 首"] || !labels["换一批"] || labels["更多"] {
 		t.Fatalf("missing song actions: %#v", labels)
 	}
-	if got := buttonRowTexts(markup); len(got) != 3 || len(got[0]) != 1 || got[0][0] != "下载" || len(got[1]) != 1 || got[1][0] != "下一首 →" || got[2][0] != "更多" || len(buttonTexts(markup)) > 4 {
+	if got := buttonRowTexts(markup); len(got) != 3 || got[0][0] != "下载" || got[1][0] != "下一首 →" || !slices.Contains(got[2], "下载待入库的 2 首") || !slices.Contains(got[2], "换一批") || len(buttonTexts(markup)) > 6 {
 		t.Fatalf("button rows = %#v", got)
 	}
-	if markup.InlineKeyboard[0][0].Data != "download|a" || markup.InlineKeyboard[2][0].Data != "more_actions|"+batch+"|0" {
+	if markup.InlineKeyboard[0][0].Data != "download|a" || markup.InlineKeyboard[2][1].Data != "more|"+batch {
 		t.Fatalf("callbacks = %s / %s", markup.InlineKeyboard[0][0].Data, markup.InlineKeyboard[2][0].Data)
 	}
 	for _, row := range markup.InlineKeyboard {
@@ -57,18 +58,18 @@ func TestCandidateSongCardShowsOneTrack(t *testing.T) {
 	if !strings.Contains(second, `<b><a href="https://music.youtube.com/watch?v=1&amp;list=1">A &amp; B</a></b>`) || !strings.Contains(second, "X &lt;Y&gt;") || strings.Contains(second, "第一首") || strings.Contains(second, "专辑:") {
 		t.Fatalf("second song lost its link: %s", second)
 	}
-	if got := buttonRowTexts(secondMarkup); len(got) != 3 || len(got[0]) != 1 || got[0][0] != "下载" || len(got[1]) != 2 || got[1][0] != "← 上一首" || got[1][1] != "下一首 →" || got[2][0] != "更多" || len(buttonTexts(secondMarkup)) > 4 {
+	if got := buttonRowTexts(secondMarkup); len(got) != 3 || got[0][0] != "下载" || got[1][0] != "← 上一首" || got[1][1] != "下一首 →" || !slices.Contains(got[2], "下载待入库的 2 首") || !slices.Contains(got[2], "换一批") || len(buttonTexts(secondMarkup)) > 6 {
 		t.Fatalf("middle pager = %#v", got)
 	}
 	owned, ownedMarkup := candidateSongCard(items, 2, true)
 	if !strings.Contains(owned, "已入库") || buttonTexts(ownedMarkup)["下载"] || !buttonTexts(ownedMarkup)["← 上一首"] {
 		t.Fatalf("owned song kept a download button: %s %#v", owned, buttonTexts(ownedMarkup))
 	}
-	if got := buttonRowTexts(ownedMarkup); len(got) != 2 || got[0][0] != "← 上一首" || got[1][0] != "更多" || len(buttonTexts(ownedMarkup)) > 4 {
+	if got := buttonRowTexts(ownedMarkup); len(got) != 2 || got[0][0] != "← 上一首" || !slices.Contains(got[1], "下载待入库的 2 首") || !slices.Contains(got[1], "换一批") || len(buttonTexts(ownedMarkup)) > 6 {
 		t.Fatalf("owned song rows = %#v", got)
 	}
 	moreText, moreMarkup := candidateSongCardWithMore(items, 0, true, true)
-	if moreText == "" || len(buttonTexts(moreMarkup)) > 4 || !buttonTexts(moreMarkup)["下载待入库的 2 首"] || !buttonTexts(moreMarkup)["返回歌曲"] {
+	if moreText == "" || len(buttonTexts(moreMarkup)) > 6 || !buttonTexts(moreMarkup)["下载待入库的 2 首"] || !buttonTexts(moreMarkup)["换一批"] || buttonTexts(moreMarkup)["返回歌曲"] {
 		t.Fatalf("candidate more controls = %v", buttonRowTexts(moreMarkup))
 	}
 	stored := candidateModelOrder([]aichat.Candidate{items[2], items[1], items[0]})

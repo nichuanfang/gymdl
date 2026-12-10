@@ -499,20 +499,20 @@ func TestDiscoveryCardShowsOneSongAtATime(t *testing.T) {
 			t.Fatalf("old button still present: %s", unwanted)
 		}
 	}
-	if !labels["入库"] || labels["不再推荐"] || !labels["换一首"] || !labels["更多操作"] || labels["取消"] {
+	if !labels["入库"] || !labels["不再推荐"] || !labels["换一首"] || !labels["平台设置"] || labels["取消"] {
 		t.Fatalf("missing song actions: %#v", labels)
 	}
-	if got := buttonRowTexts(markup); len(got) != 2 || got[0][0] != "入库" || got[0][1] != "换一首" || got[1][0] != "更多操作" {
+	if got := buttonRowTexts(markup); len(got) != 2 || got[0][0] != "入库" || got[0][1] != "换一首" || got[1][0] != "不再推荐" {
 		t.Fatalf("button rows = %#v", got)
 	}
-	if markup.InlineKeyboard[0][0].Data != "download|card|0" || markup.InlineKeyboard[0][1].Data != "find|netease|1|card" || markup.InlineKeyboard[1][0].Data != "rediscover_actions|card" {
+	if markup.InlineKeyboard[0][0].Data != "download|card|0" || markup.InlineKeyboard[0][1].Data != "find|netease|1|card" || markup.InlineKeyboard[1][0].Data != "ignore|card|0" {
 		t.Fatalf("unexpected callbacks: %#v", markup.InlineKeyboard)
 	}
 	second, secondMarkup := discoveryRecommendationCard(discovery.Card{Token: "card", Tracks: tracks}, 1)
 	if strings.Contains(second, "第一首") || !strings.Contains(second, "第二首") || strings.Contains(second, "本批") {
 		t.Fatalf("second song did not stay on the saved card: %s", second)
 	}
-	if got := buttonRowTexts(secondMarkup); len(got) != 2 || got[0][0] != "入库" || got[0][1] != "换一首" || got[1][0] != "更多操作" {
+	if got := buttonRowTexts(secondMarkup); len(got) != 2 || got[0][0] != "入库" || got[0][1] != "换一首" || got[1][0] != "不再推荐" {
 		t.Fatalf("middle action rows = %#v", got)
 	}
 	last, lastMarkup := discoveryRecommendationCard(discovery.Card{Token: "card", Tracks: tracks}, 3)
@@ -579,7 +579,7 @@ func TestTasteCardKeepsSongFactsButOmitsRecommendationExplanation(t *testing.T) 
 			t.Fatalf("taste card still shows %q: %s", unwanted, text)
 		}
 	}
-	if labels := buttonTexts(markup); !labels["入库"] || labels["不再推荐"] || !labels["换一首"] || !labels["更多操作"] {
+	if labels := buttonTexts(markup); !labels["入库"] || !labels["不再推荐"] || !labels["换一首"] || !labels["偏好设置"] {
 		t.Fatalf("taste actions changed: %#v", labels)
 	}
 }
@@ -595,7 +595,7 @@ func TestRediscoverCardKeepsTheOriginalFrameAndAddsCompactFacts(t *testing.T) {
 	if text != want {
 		t.Fatalf("card = %q, want %q", text, want)
 	}
-	if got := buttonRowTexts(markup); len(got) != 1 || len(got[0]) != 2 || got[0][0] != "换一首" || got[0][1] != "更多操作" {
+	if got := buttonRowTexts(markup); len(got) != 1 || len(got[0]) != 2 || got[0][0] != "换一首" || got[0][1] != "平台设置" {
 		t.Fatalf("button rows = %#v", got)
 	}
 }
@@ -840,7 +840,7 @@ func TestRediscoverPagerMovesAcrossTheSavedCard(t *testing.T) {
 	if !strings.Contains(text, "第二首") || strings.Contains(text, "本批") || strings.Contains(text, "第 2 首") {
 		t.Fatalf("middle card = %s", text)
 	}
-	if got := buttonRowTexts(markup); len(got) != 2 || got[0][0] != "入库" || got[0][1] != "换一首" || got[1][0] != "更多操作" {
+	if got := buttonRowTexts(markup); len(got) != 2 || got[0][0] != "入库" || got[0][1] != "换一首" || got[1][0] != "不再推荐" {
 		t.Fatalf("middle action rows = %#v", got)
 	}
 }
@@ -953,7 +953,7 @@ func TestFavoritesCardSeparatesSourceAndIngestFailures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(text, "2 异常") || !buttonTexts(markup)["查看异常 · 2"] || !buttonTexts(markup)["更多"] {
+	if !strings.Contains(text, "2 异常") || !buttonTexts(markup)["查看异常 · 2"] || !buttonTexts(markup)["入库队列"] {
 		t.Fatalf("ingest failures = %s %#v", text, buttonTexts(markup))
 	}
 	if strings.Contains(text, "同步异常") {
@@ -984,7 +984,7 @@ func TestFavoritesCardOpensPendingUploadsAndShowsRecoveryHint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(text, "1 待上传") || !buttonTexts(markup)["更多"] {
+	if !strings.Contains(text, "1 待上传") || !buttonTexts(markup)["入库队列"] {
 		t.Fatalf("favorites pending entry = %s %#v", text, buttonTexts(markup))
 	}
 	jobs, err := store.PendingJobs(ctx, 7)
@@ -1020,7 +1020,7 @@ func TestFavoritesCardKeepsPlatformRowsCompact(t *testing.T) {
 	if strings.Contains(text, "\n\n\n") {
 		t.Fatalf("favorites card has extra blank spacing: %s", text)
 	}
-	if got := buttonRowTexts(markup); len(got) != 2 || !slices.Equal(got[0], []string{"同步全部", "刷新状态"}) || !slices.Equal(got[1], []string{"更多"}) {
+	if got := buttonRowTexts(markup); len(got) != 2 || !slices.Equal(got[0], []string{"同步全部", "刷新状态"}) || !slices.Equal(got[1], []string{"平台设置", "入库队列"}) {
 		t.Fatalf("favorites buttons = %#v", got)
 	}
 }
@@ -1266,7 +1266,7 @@ func TestFavoritesCardShowsNamedSyncState(t *testing.T) {
 		t.Fatal(text)
 	}
 	labels := buttonTexts(markup)
-	if !labels["更多"] || !labels["刷新状态"] || labels["平台设置"] || labels["找回遗珠"] || labels["重绑"] || labels["暂停"] || labels["绑定QQ音乐"] {
+	if !labels["入库队列"] || !labels["刷新状态"] || !labels["平台设置"] || labels["找回遗珠"] || labels["重绑"] || labels["暂停"] || labels["绑定QQ音乐"] {
 		t.Fatalf("buttons = %#v", labels)
 	}
 }
@@ -1302,7 +1302,7 @@ func TestFavoritesCardOmitsActionsThatHaveNothingToDo(t *testing.T) {
 	if labels["同步全部"] || labels["重试全部异常"] || labels["处理待确认 · 1"] {
 		t.Fatalf("idle favorites card offered empty actions: %#v\n%s", labels, text)
 	}
-	if !labels["更多"] || !labels["刷新状态"] || labels["平台设置"] || labels["找回遗珠"] {
+	if !labels["入库队列"] || !labels["刷新状态"] || !labels["平台设置"] || labels["找回遗珠"] {
 		t.Fatalf("useful actions missing: %#v", labels)
 	}
 	if _, err = store.Enqueue(context.Background(), 7, 7, discovery.Track{Platform: "netease", ID: "9", Title: "失败的歌", Artist: "甲", URL: "https://music.163.com/song?id=9", Verified: true}); err != nil {
@@ -1319,7 +1319,7 @@ func TestFavoritesCardOmitsActionsThatHaveNothingToDo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !buttonTexts(markup)["查看异常 · 1"] || !buttonTexts(markup)["更多"] {
+	if !buttonTexts(markup)["查看异常 · 1"] || !buttonTexts(markup)["入库队列"] {
 		t.Fatal("failed job did not offer retry and inspection")
 	}
 }
@@ -1365,12 +1365,12 @@ func TestRediscoverMenuAsksOnlyForPlatform(t *testing.T) {
 		t.Fatalf("platform menu = %q", text)
 	}
 	labels := buttonTexts(markup)
-	for _, required := range []string{"自动选择（网易云 / QQ）", "网易云", "QQ 音乐", "更多"} {
+	for _, required := range []string{"自动选择（网易云 / QQ）", "网易云", "QQ 音乐", "YouTube", "收藏同步", "取消"} {
 		if !labels[required] {
 			t.Fatalf("missing platform option %q: %#v", required, labels)
 		}
 	}
-	if len(labels) > 4 {
+	if len(labels) > 6 {
 		t.Fatalf("rediscover platform menu has %d buttons", len(labels))
 	}
 	moreText, moreMarkup := rediscoverMenuMore()
@@ -1589,7 +1589,7 @@ func TestRediscoverProgressFollowsTheDownload(t *testing.T) {
 func TestCompletedRecommendationOffersTheIngestedCard(t *testing.T) {
 	track := discovery.Track{Platform: "netease", ID: "1", Title: "执迷不悔", Artist: "谭咏麟", IngestID: "job123456789abc", CardAction: discovery.Completed}
 	_, markup := discoveryRecommendationCard(discovery.Card{Token: "card", Tracks: []discovery.Track{track}, Requested: 1}, 0)
-	if got := buttonRowTexts(markup); len(got) != 2 || len(got[0]) != 1 || got[0][0] != "查看歌曲" || got[1][0] != "换一首" || got[1][1] != "更多操作" {
+	if got := buttonRowTexts(markup); len(got) != 2 || len(got[0]) != 1 || got[0][0] != "查看歌曲" || got[1][0] != "换一首" || got[1][1] != "平台设置" {
 		t.Fatalf("completed rediscover rows = %#v", got)
 	}
 	if markup.InlineKeyboard[0][0].Data != "view|job123456789abc" {
@@ -1598,7 +1598,7 @@ func TestCompletedRecommendationOffersTheIngestedCard(t *testing.T) {
 	tasteTrack := track
 	tasteTrack.CardAction = discovery.Completed
 	_, tasteMarkup := discoveryRecommendationCard(discovery.Card{Token: "card", Kind: discovery.TasteCardKind, Taste: &discovery.TasteCard{}, Tracks: []discovery.Track{tasteTrack}}, 0)
-	if got := buttonRowTexts(tasteMarkup); len(got) != 2 || got[0][0] != "查看歌曲" || got[1][0] != "换一首" || got[1][1] != "更多操作" {
+	if got := buttonRowTexts(tasteMarkup); len(got) != 2 || got[0][0] != "查看歌曲" || got[1][0] != "换一首" || got[1][1] != "偏好设置" {
 		t.Fatalf("completed taste rows = %#v", got)
 	}
 	running := track
@@ -1722,7 +1722,7 @@ func TestViewIngestedSongSendsTheActionCard(t *testing.T) {
 	if err := json.Unmarshal([]byte(sent["reply_markup"]), &markup); err != nil {
 		t.Fatal(err)
 	}
-	if got := buttonRowTexts(&markup); len(got) != 1 || len(got[0]) != 4 || got[0][0] != "▶️ 播放" {
+	if got := buttonRowTexts(&markup); len(got) != 2 || len(got[0]) != 2 || got[0][0] != "▶️ 播放" {
 		t.Fatalf("ingested card rows = %#v", got)
 	}
 }
@@ -1872,16 +1872,14 @@ func TestRediscoverFallbackAndEmptyCardRecoveryThroughTelebot(t *testing.T) {
 	if !strings.Contains(unchanged.Text, track.Title) || strings.Contains(unchanged.Markup, "上一首") {
 		t.Fatalf("empty fallback duplicated or removed the displayed song: %+v", unchanged)
 	}
-	click(unchanged, "更多操作")
-	actions := readEdit(track.Title)
-	click(actions, "平台设置")
+	click(unchanged, "平台设置")
 	settings := readEdit(track.Title)
 	click(settings, "网易云")
 	pinned := readEdit("网易云这边暂时")
-	click(pinned, "更多操作")
+	click(pinned, "平台设置")
 	platformActions := readEdit(track.Title)
-	if !strings.Contains(platformActions.Markup, "试试 QQ 音乐") {
-		t.Fatalf("pinned result lacks platform switching: %s", platformActions.Markup)
+	if !strings.Contains(platformActions.Markup, "QQ 音乐") {
+		t.Fatal("platform settings lost the alternate platform")
 	}
 }
 
@@ -1898,12 +1896,12 @@ func TestDiscoveryCardsExplainSceneAndRediscoverOrigin(t *testing.T) {
 	track := discovery.Track{Platform: "qq", Title: "Song", Favorite: true, Plays: 12}
 	card := discovery.Card{Managed: true, Kind: "recommend", Tracks: []discovery.Track{track}}
 	text, _ := discoveryRecommendationCard(card, 0)
-	if !strings.Contains(text, "来自你的收藏，曲库还没有") {
+	if !strings.Contains(text, "\n\n💡 来自你的收藏，曲库还没有") {
 		t.Fatal(text)
 	}
 	card.Tracks[0].Favorite = false
 	text, _ = discoveryRecommendationCard(card, 0)
-	if !strings.Contains(text, "来自你的收听记录，曲库还没有") {
+	if !strings.Contains(text, "\n\n💡 来自你的收听记录，曲库还没有") {
 		t.Fatal(text)
 	}
 	card.Kind = discovery.TasteCardKind
