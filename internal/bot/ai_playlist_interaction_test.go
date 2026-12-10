@@ -82,30 +82,38 @@ func TestAIPlaylistTargetMenuPaginatesWithoutChangingTargets(t *testing.T) {
 		t.Fatalf("first visible target = %q", got)
 	}
 	firstBrowse, ok := app.setAIPlaylistTargetBrowse("token", true)
-	if !ok || firstBrowse.targetPage != 1 {
+	if !ok || firstBrowse.targetPage != 0 {
 		t.Fatalf("browse page = %d, updated=%t", firstBrowse.targetPage, ok)
 	}
 	markup = aiPlaylistSessionMarkup(firstBrowse)
-	if got := aiPlaylistButtonLabels(markup); len(got) > 4 || !slices.Contains(got, "下一页 ▶") || !slices.Contains(got, "返回常用歌单") {
+	if got := aiPlaylistButtonLabels(markup); !slices.Equal(got, []string{"Playlist 0 · 0 首", "Playlist 1 · 0 首", "Playlist 2 · 0 首", "Playlist 3 · 0 首", "下一页 ▶", "返回常用歌单"}) {
 		t.Fatalf("browse page buttons = %v", got)
 	}
-	updated, ok := app.setAIPlaylistTargetPage("token", 2)
-	if !ok || updated.targetPage != 2 {
+	for i := 0; i < aiPlaylistTargetPageSize; i++ {
+		if !aiPlaylistTargetVisible(firstBrowse, i, "select") {
+			t.Fatalf("playlist %d missing from first browse page", i)
+		}
+	}
+	updated, ok := app.setAIPlaylistTargetPage("token", 1)
+	if !ok || updated.targetPage != 1 {
 		t.Fatalf("target page = %d, updated=%t", updated.targetPage, ok)
 	}
 	markup = aiPlaylistSessionMarkup(updated)
-	if got := markup.InlineKeyboard[0][0].Text; got != "Playlist 2 · 0 首" {
+	if got := markup.InlineKeyboard[0][0].Text; got != "Playlist 4 · 0 首" {
 		t.Fatalf("second page first target = %q", got)
 	}
-	lastPage, ok := app.setAIPlaylistTargetPage("token", 12)
-	if !ok || lastPage.targetPage != 12 {
+	lastPage, ok := app.setAIPlaylistTargetPage("token", 3)
+	if !ok || lastPage.targetPage != 3 {
 		t.Fatalf("last target page = %d, updated=%t", lastPage.targetPage, ok)
 	}
-	if _, ok := app.setAIPlaylistTargetPage("token", 13); ok {
+	if _, ok := app.setAIPlaylistTargetPage("token", 4); ok {
 		t.Fatal("accepted an out-of-range target page")
 	}
 	if _, ok := app.selectAIPlaylistTarget("token", playlists[12]); !ok {
 		t.Fatal("page navigation changed the selectable target list")
+	}
+	if aiPlaylistTargetVisible(firstBrowse, 3, "select") == aiPlaylistTargetVisible(firstBrowse, 4, "select") {
+		t.Fatal("first browse page includes an overlapping playlist")
 	}
 	assertTelegramButtons(t, aiPlaylistSessionMarkup(lastPage))
 }

@@ -55,7 +55,7 @@ func TestAIPlaylistTelegramOperationMenu(t *testing.T) {
 	}
 	if !app.registerAIPlaylistSession(pendingAIPlaylistSession{
 		token: token, userID: 7, chatID: 7, message: message, playlists: playlists,
-		targetPage: 1, expiresAt: time.Now().Add(time.Minute),
+		expiresAt: time.Now().Add(time.Minute),
 	}) {
 		t.Fatal("register menu")
 	}
@@ -70,8 +70,8 @@ func TestAIPlaylistTelegramOperationMenu(t *testing.T) {
 		t.Fatalf("AI playlist target menu has %d buttons", len(got))
 	}
 	click("target_more")
-	maintWait(t, calls, "editMessageText", func(call maintCall) bool { return strings.Contains(call.markup, "歌单 1") })
-	for page := 2; page <= 6; page++ {
+	maintWait(t, calls, "editMessageText", func(call maintCall) bool { return strings.Contains(call.markup, "歌单 0") })
+	for page := 1; page <= 1; page++ {
 		click("target_page", strconv.Itoa(page))
 		maintWait(t, calls, "editMessageText", nil)
 	}
@@ -146,7 +146,7 @@ func TestAIPlaylistTelegramOperationMenu(t *testing.T) {
 		click("operations")
 		maintWait(t, calls, "editMessageText", func(call maintCall) bool { return strings.Contains(call.markup, "歌单补充") })
 		current, _ = app.getAIPlaylistSession(token)
-		if !aiPlaylistOperationMenu(current) || current.target.ID != "6" || current.targetPage != 6 ||
+		if !aiPlaylistOperationMenu(current) || current.target.ID != "6" || current.targetPage != 1 ||
 			current.request != "" || current.requestedCount != 0 || current.draft != nil || len(current.excludedIDs) != 0 || current.awaitingInput {
 			t.Fatalf("returning to the menu leaked operation state: %+v", current)
 		}
@@ -165,9 +165,9 @@ func TestAIPlaylistTelegramOperationMenu(t *testing.T) {
 		maintWait(t, calls, "editMessageText", func(call maintCall) bool { return strings.Contains(call.markup, "歌单补充") })
 	}
 	click("change")
-	maintWait(t, calls, "editMessageText", func(call maintCall) bool { return strings.Contains(call.text, "第 7 / 8 页") })
+	maintWait(t, calls, "editMessageText", func(call maintCall) bool { return strings.Contains(call.text, "第 2 / 2 页") })
 	current, _ := app.getAIPlaylistSession(token)
-	if current.managing || current.target.ID != "" || current.targetPage != 6 {
+	if current.managing || current.target.ID != "" || current.targetPage != 1 {
 		t.Fatalf("returning to the list lost the page: %+v", current)
 	}
 	click("cancel")

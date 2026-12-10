@@ -19,7 +19,8 @@ const (
 	aiPlaylistSessionTTL     = 20 * time.Minute
 	aiPlaylistPreviewLimit   = 10
 	aiPlaylistDetailPageSize = 1
-	aiPlaylistTargetPageSize = 1
+	aiPlaylistTargetPageSize = 4
+	aiPlaylistInitialTargets = 1
 	aiPlaylistSeedPageSize   = 4
 	aiPlaylistTrackLineRunes = 60
 	// Reorder lines add the release year, so they get a little more room.
@@ -2083,20 +2084,13 @@ func (app *BotApp) setAIPlaylistTargetBrowse(token string, browse bool) (pending
 		return pendingAIPlaylistSession{}, false
 	}
 	session.browsePlaylists = browse
-	if browse {
-		session.targetPage = 1
-	} else {
-		session.targetPage = 0
-	}
+	session.targetPage = 0
 	session.expiresAt = time.Now().Add(aiPlaylistSessionTTL)
 	app.aiPlaylistSessions[token] = session
 	return cloneAIPlaylistSession(session), true
 }
 
 func aiPlaylistTargetVisible(session pendingAIPlaylistSession, index int, kind string) bool {
-	if !session.browsePlaylists && session.targetPage != 0 {
-		return false
-	}
 	combined := index
 	switch kind {
 	case "resume":
@@ -2104,7 +2098,11 @@ func aiPlaylistTargetVisible(session pendingAIPlaylistSession, index int, kind s
 	case "resume_create":
 		combined += len(session.playlists) + len(session.resumePlaylists)
 	}
-	return combined == session.targetPage
+	if session.browsePlaylists {
+		start := session.targetPage * aiPlaylistTargetPageSize
+		return combined >= start && combined < start+aiPlaylistTargetPageSize
+	}
+	return combined < aiPlaylistInitialTargets
 }
 
 func (app *BotApp) cancelAIPlaylistSession(token string) bool {
@@ -2520,7 +2518,7 @@ func formatAIPlaylistSession(session pendingAIPlaylistSession) string {
 		}
 		lines := []string{"点下面选择歌单。"}
 		if session.browsePlaylists {
-			lines = []string{"更多歌单可逐张翻页。"}
+			lines = []string{"点下面选择歌单。"}
 		}
 		if len(session.playlists) == 0 {
 			lines = []string{"暂无歌单。"}
@@ -2539,7 +2537,7 @@ func formatAIPlaylistSession(session pendingAIPlaylistSession) string {
 		}
 		if pages := (aiPlaylistMenuItemCount(session) + aiPlaylistTargetPageSize - 1) / aiPlaylistTargetPageSize; pages > 1 {
 			page := min(session.targetPage, pages-1)
-			fmt.Fprintf(&text, "\n\n第 %d / %d 页 · 共 %d 张", page+1, pages, aiPlaylistMenuItemCount(session))
+			fmt.Fprintf(&text, "\n\n第 %d / %d 页 · 共 %d 张歌单", page+1, pages, aiPlaylistMenuItemCount(session))
 		}
 		return text.String()
 	}
@@ -2790,14 +2788,14 @@ func aiPlaylistSessionMarkup(session pendingAIPlaylistSession) *tb.ReplyMarkup {
 		if !session.browsePlaylists {
 			rows = append(rows, markup.Row(markup.Data("＋ 新建歌单", aiPlaylistCallbackUnique, "new", session.token)))
 			if pageCount > 0 {
-				rows = appendAIPlaylistTargetRows(markup, rows, session, 0, min(aiPlaylistTargetPageSize, aiPlaylistMenuItemCount(session)))
+				rows = appendAIPlaylistTargetRows(markup, rows, session, 0, min(aiPlaylistInitialTargets, aiPlaylistMenuItemCount(session)))
 			}
 			if pageCount > 1 {
 				rows = append(rows, markup.Row(markup.Data("更多歌单", aiPlaylistCallbackUnique, "target_more", session.token)))
 			}
 			rows = append(rows, markup.Row(markup.Data("取消", aiPlaylistCallbackUnique, "cancel", session.token)))
 		} else {
-			page := min(max(1, session.targetPage), pageCount-1)
+			page := min(max(0, session.targetPage), pageCount-1)
 			start, end := page*aiPlaylistTargetPageSize, min((page+1)*aiPlaylistTargetPageSize, aiPlaylistMenuItemCount(session))
 			rows = appendAIPlaylistTargetRows(markup, rows, session, start, end)
 			var navigation tb.Row
