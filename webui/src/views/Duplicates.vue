@@ -39,7 +39,12 @@
       </ul>
     </n-card>
 
-    <article v-for="(group, index) in report.groups" :key="`${group.kind}-${index}`" class="group-card">
+    <div v-if="report.groups.length" class="list-toolbar">
+      <n-input v-model:value="query" clearable placeholder="查找歌曲名称或文件路径" aria-label="筛选重复歌曲" />
+      <n-select v-model:value="kindFilter" :options="kindOptions" aria-label="重复类型" />
+      <span class="list-summary">匹配 {{ total }} 组</span>
+    </div>
+    <article v-for="{ group, index } in visibleItems" :key="`${group.kind}-${index}`" class="group-card">
       <header>
         <n-tag :bordered="false" :type="group.kind === 'same' ? 'success' : 'warning'">
           {{ group.kind === 'same' ? '重复' : '相似' }}
@@ -69,14 +74,18 @@
       </n-button>
     </article>
 
+    <ListPagination v-model:page="groupPage" v-model:page-size="pageSize" :total="total" unit="组" />
+    <n-empty v-if="report.groups.length && !total" description="没有匹配的结果，试试调整筛选条件" />
     <n-empty v-if="!running && report.status === 'done' && !report.groups.length" description="这次没有发现重复或相似的歌曲" />
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import { h } from 'vue'
-import { NAlert, NButton, NCard, NEmpty, NTag, useDialog, useMessage } from 'naive-ui'
+import { NAlert, NButton, NCard, NEmpty, NInput, NSelect, NTag, useDialog, useMessage } from 'naive-ui'
+import ListPagination from '../components/ListPagination.vue'
+import { usePagination } from '../composables/usePagination'
 import PageHeading from '../components/PageHeading.vue'
 import { getFileStreamUrl, getLibraryDuplicates, keepLibraryDuplicate, startLibraryDuplicateScan, type LibraryDuplicateGroup, type LibraryDuplicateReport } from '../api'
 
@@ -95,6 +104,17 @@ let disposed = false
 let pageActive = true
 let skipActivate = true
 
+const query = ref('')
+const kindFilter = ref('all')
+const kindOptions = [{ label: '全部类型', value: 'all' }, { label: '仅重复录音', value: 'same' }, { label: '仅相似录音', value: 'similar' }]
+const filteredGroups = computed(() => {
+  const q = query.value.trim().toLocaleLowerCase()
+  return report.value.groups.map((group, index) => ({ group, index })).filter(({ group }) =>
+    (kindFilter.value === 'all' || group.kind === kindFilter.value) &&
+    (!q || group.tracks.some((track) => `${track.name} ${track.path}`.toLocaleLowerCase().includes(q))))
+})
+const { page: groupPage, pageSize, total, visibleItems } = usePagination(filteredGroups, 6)
+watch([query, kindFilter], () => { groupPage.value = 1 })
 const running = computed(() => report.value.status === 'running')
 const sameGroups = computed(() => (report.value.groups || []).filter((group) => group.kind === 'same'))
 const similarGroups = computed(() => (report.value.groups || []).filter((group) => group.kind === 'similar'))
@@ -264,25 +284,24 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.studio-page { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+.studio-page { max-width: 1160px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
 .studio-card, .group-card {
-  background: rgba(16, 22, 26, .42); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
-}
-.group-card { padding: 14px 16px; border: 1px solid rgba(125, 150, 141, .16); border-radius: 16px; }
+  background: var(--surface); }
+.group-card { padding: 14px 16px; border: 1px solid var(--line); border-radius: 16px; }
 .group-card header, .count-row, .group-card li { display: flex; justify-content: space-between; gap: 12px; align-items: center; }
-.group-card header span, .studio-help, .group-card p { color: #7d8c86; font-size: 12px; }
+.group-card header span, .studio-help, .group-card p { color: var(--text-muted); font-size: 12px; }
 .status-line { margin: 0; font-size: 16px; font-weight: 600; }
 .studio-help { margin: 6px 0 0; }
-.count-row { margin-top: 10px; color: #b7c7c0; }
+.count-row { margin-top: 10px; color: var(--text-secondary); }
 .group-card ul { margin: 10px 0 0; padding: 0; list-style: none; }
-.group-card li { padding: 8px 0; border-top: 1px solid rgba(125, 150, 141, .14); }
+.group-card li { padding: 8px 0; border-top: 1px solid var(--line); }
 .group-card strong { display: block; }
 .group-card p { margin: 3px 0 0; overflow-wrap: anywhere; }
-.group-card a { color: #63e2b7; text-decoration: none; flex-shrink: 0; }
+.group-card a { color: var(--accent); text-decoration: none; flex-shrink: 0; }
 .group-card .n-button { margin-top: 12px; }
-.choice { display: flex; align-items: center; gap: 6px; color: #d5e4de; font-size: 13px; flex-shrink: 0; }
+.choice { display: flex; align-items: center; gap: 6px; color: var(--text-primary); font-size: 13px; flex-shrink: 0; }
 .conflict-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.conflict-head span { color: #7d8c86; font-size: 12px; }
+.conflict-head span { color: var(--text-muted); font-size: 12px; }
 @media (max-width: 700px) {
   .group-card li { align-items: flex-start; }
 }

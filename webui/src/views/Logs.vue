@@ -164,10 +164,10 @@ function levelTag(level: string): 'default' | 'info' | 'warning' | 'error' {
 
 function levelColor(level: string): string {
   switch (level) {
-    case 'ERROR': case 'FATAL': return '#e88080'
-    case 'WARN': return '#f2c97d'
-    case 'DEBUG': return '#7f8c8d'
-    default: return '#c2c8ce'
+    case 'ERROR': case 'FATAL': return 'var(--danger)'
+    case 'WARN': return 'var(--warning)'
+    case 'DEBUG': return 'var(--text-muted)'
+    default: return 'var(--text-secondary)'
   }
 }
 

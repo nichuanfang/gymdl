@@ -20,12 +20,20 @@
             type="button"
             class="platform-chip"
             :class="{ active: selectedPlatforms.includes(platform) }"
+            :aria-pressed="selectedPlatforms.includes(platform)"
             :disabled="searching || (platform === 'qq' && !qqEnabled)"
             @click="togglePlatform(platform)"
           >{{ platformLabel(platform) }}</button>
         </div>
       </div>
 
+      <div v-if="!searched && !searching" class="search-intro">
+        <div class="search-intro-mark" aria-hidden="true">♪</div>
+        <p class="search-intro-kicker">FIND YOUR NEXT FAVORITE</p>
+        <h2>有些音乐，一听就想收藏。</h2>
+        <p>输入歌名、歌手，或记忆里的一段关键词。<br />选中平台，一次找到多个来源。</p>
+        <div class="search-capabilities"><span>多平台搜索</span><i /><span>试听后再收藏</span><i /><span>自动检查重复</span></div>
+      </div>
       <div v-if="searchHistory.length" class="history-strip">
         <span class="history-label">最近</span>
         <div class="history-items">
@@ -479,27 +487,27 @@ onUnmounted(() => {
 .search-stack { display: flex; flex-direction: column; gap: 12px; }
 .search-toolbar {
   display: flex; align-items: center; gap: 14px; min-height: 64px; box-sizing: border-box;
-  padding: 8px 10px; border: 1px solid rgba(186,206,198,.16); border-radius: 18px;
-  background: rgba(16, 22, 26, .5); box-shadow: inset 0 1px 0 rgba(255,255,255,.05);
+  padding: 8px 10px; border: 1px solid var(--line); border-radius: 18px;
+  background: var(--surface); box-shadow: inset 0 1px 0 rgba(var(--neutral-rgb), .05);
 }
-.search-toolbar:focus-within { border-color: rgba(99,226,183,.4); box-shadow: 0 0 0 3px rgba(99,226,183,.1), inset 0 1px 0 rgba(255,255,255,.05); }
+.search-toolbar:focus-within { border-color: rgba(var(--accent-rgb), .4); box-shadow: 0 0 0 3px rgba(var(--accent-rgb), .1), inset 0 1px 0 rgba(var(--neutral-rgb), .05); }
 .keyword-group { width: min(100%, 520px); flex: 1 1 360px; }
 .platform-row { display: flex; flex-wrap: wrap; gap: 6px; }
 .platform-chip, .history-tag {
-  min-height: 30px; padding: 4px 12px; border: 1px solid rgba(171,190,184,.18); border-radius: 999px;
-  color: #c5d0cb; background: transparent; font: inherit; font-size: 12px; cursor: pointer;
+  min-height: 30px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px;
+  color: var(--text-secondary); background: transparent; font: inherit; font-size: 12px; cursor: pointer;
 }
-.platform-chip.active { color: #06140f; border-color: #63e2b7; background: #63e2b7; }
+.platform-chip.active { color: var(--on-accent); border-color: var(--accent); background: var(--accent); }
 .platform-chip:disabled, .history-tag:disabled { opacity: .45; cursor: not-allowed; }
 .history-strip { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.history-label { flex: 0 0 auto; color: #7f8c86; font-size: 12px; }
+.history-label { flex: 0 0 auto; color: var(--text-muted); font-size: 12px; }
 .history-items { display: flex; gap: 6px; min-width: 0; overflow-x: auto; }
-.history-tag { flex: 0 0 auto; background: rgba(16,22,26,.35); }
-.history-tag:hover:not(:disabled) { border-color: rgba(99,226,183,.48); color: #8de8c8; }
+.history-tag { flex: 0 0 auto; background: var(--surface); }
+.history-tag:hover:not(:disabled) { border-color: rgba(var(--accent-rgb), .48); color: var(--accent); }
 .search-progress { display: flex; flex-wrap: wrap; gap: 6px; }
-.progress-chip { padding: 3px 8px; border-radius: 999px; color: #9aaba4; background: rgba(255,255,255,.04); font-size: 12px; }
-.progress-chip[data-status="complete"] { color: #8de8c8; }
-.progress-chip[data-status="error"] { color: #e7b3a2; }
+.progress-chip { padding: 3px 8px; border-radius: 999px; color: var(--text-secondary); background: rgba(var(--neutral-rgb), .04); font-size: 12px; }
+.progress-chip[data-status="complete"] { color: var(--accent); }
+.progress-chip[data-status="error"] { color: var(--warning); }
 .result-toolbar { display: flex; gap: 8px; align-items: center; }
 .filter-query { width: min(100%, 280px); }
 .filter-platform { width: 132px; }
@@ -508,30 +516,43 @@ onUnmounted(() => {
 .result-list.dimmed { opacity: .62; }
 .result-row {
   display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; align-items: center;
-  padding: 12px 14px; border: 1px solid rgba(125,150,141,.16); border-radius: 16px;
-  background: rgba(16, 22, 26, .42);
+  padding: 12px 14px; border: 1px solid var(--line); border-radius: 16px;
+  background: var(--surface);
 }
-.result-title { display: flex; align-items: center; gap: 8px; color: #edf7f3; font-weight: 620; }
-.result-title em { padding: 1px 6px; border-radius: 999px; color: #3a2a12; background: #e3c07a; font-size: 10px; font-style: normal; font-weight: 700; }
-.result-copy p { margin: 4px 0 0; color: #8ea39b; font-size: 13px; }
-.source-pill { color: #9aaba4; font-size: 12px; white-space: nowrap; }
+.result-title { display: flex; align-items: center; gap: 8px; color: var(--text-primary); font-weight: 620; }
+.result-title em { padding: 1px 6px; border-radius: 999px; color: var(--warning); background: var(--accent-soft); font-size: 10px; font-style: normal; font-weight: 700; }
+.result-copy p { margin: 4px 0 0; color: var(--text-muted); font-size: 13px; }
+.source-pill { color: var(--text-secondary); font-size: 12px; white-space: nowrap; }
 .result-actions { display: flex; gap: 6px; }
 .skeleton { display: block; }
-.skel { display: block; height: 12px; border-radius: 999px; background: rgba(255,255,255,.06); }
+.skel { display: block; height: 12px; border-radius: 999px; background: rgba(var(--neutral-rgb), .06); }
 .skel-title { width: 42%; margin-bottom: 8px; }
 .skel-meta { width: 68%; }
-.empty-well { padding: 28px 16px; border: 1px dashed rgba(125,150,141,.24); border-radius: 16px; color: #8ea39b; text-align: center; }
+.empty-well { padding: 28px 16px; border: 1px dashed var(--line); border-radius: 16px; color: var(--text-muted); text-align: center; }
 .pagination-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.pagination-summary { color: #8ea39b; font-size: 12px; font-variant-numeric: tabular-nums; }
+.pagination-summary { color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .pagination-controls { display: flex; align-items: center; gap: 8px; }
 .batch-select { width: 124px; }
 @media (max-width: 800px) {
   .search-toolbar, .result-row, .result-toolbar, .pagination-bar { align-items: stretch; flex-direction: column; }
   .search-toolbar { display: flex; }
   .result-row { grid-template-columns: 1fr; }
+  .keyword-group { flex: 0 0 auto; min-width: 0; }
+  .pagination-controls { flex-wrap: wrap; }
   .filter-query, .filter-platform, .filter-vip, .keyword-group { width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) {
   .result-list.dimmed { opacity: 1; }
 }
+.search-intro { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 64px 24px; border: 1px solid var(--line); border-radius: 20px; background: radial-gradient(ellipse at 50% 20%, var(--accent-soft), var(--surface) 70%); text-align: center; }
+.search-intro-mark { display: grid; place-items: center; width: 64px; height: 64px; margin-bottom: 22px; background: var(--surface); border: 1px solid var(--line); border-radius: 19px; color: var(--accent); font-size: 30px; box-shadow: var(--shadow); transform: rotate(-7deg); }
+.search-intro-kicker { color: var(--accent) !important; font-size: 8px !important; letter-spacing: .14em; }
+.search-intro h2 { font-size: clamp(20px, 2.4vw, 26px); font-weight: 500; margin: 12px 0; color: var(--text-primary); letter-spacing: -.04em; }
+.search-intro p { margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.9; }
+.search-capabilities { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; margin-top: 32px; color: var(--text-muted); font-size: 10px; }
+.search-capabilities > i { height: 3px; width: 3px; border-radius: 50%; background: var(--line-strong); }
+.result-row { padding: 18px; box-shadow: var(--shadow); transition: border-color .2s, transform .2s var(--ease); }
+.result-row:hover { border-color: var(--line-strong); transform: translateY(-1px); }
+.result-copy { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 640px) { .search-intro { padding: 40px 18px; } }
 </style>

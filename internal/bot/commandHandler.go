@@ -434,24 +434,23 @@ func qqCredentialValue(raw json.RawMessage) string {
 
 /* ------------------------ 初始化指令集 ------------------------ */
 
-// botCommands is the single source for Telegram's command menu, grouped by
-// daily discovery, playlist work, and library maintenance.
-// /start 由 Start 按钮进入；/new 是 /clear 别名。/qq_login 可手动调用，不放进菜单。/status 放在帮助前面。
+// botCommands is the single source for the user's preferred Telegram menu order.
+// /start has its own entry; /new aliases /clear; /qq_login remains callable.
 func botCommands() []tb.Command {
 	return []tb.Command{
+		{Text: "clear", Description: "清空对话"},
 		{Text: "ai", Description: "对话找歌"},
 		{Text: "mode", Description: "切换模式"},
-		{Text: "clear", Description: "清空对话"},
-		{Text: "recommend", Description: "猜你喜欢"},
-		{Text: "rediscover", Description: "找回遗珠"},
-		{Text: "favorites", Description: "收藏同步"},
-		{Text: "status", Description: "服务状态"},
 		{Text: "assign_playlist", Description: "整理歌单"},
 		{Text: "playlist_desc", Description: "歌单描述"},
 		{Text: "ai_playlist", Description: "AI 歌单"},
+		{Text: "rediscover", Description: "找回遗珠"},
+		{Text: "recommend", Description: "猜你喜欢"},
+		{Text: "favorites", Description: "收藏同步"},
 		{Text: "audio_check", Description: "曲库体检"},
 		{Text: "music_tags", Description: "音乐标签"},
 		{Text: "accompaniment", Description: "提取伴奏"},
+		{Text: "status", Description: "服务状态"},
 		{Text: "empty_trash", Description: "清空回收站"},
 		{Text: "help", Description: "使用帮助"},
 	}

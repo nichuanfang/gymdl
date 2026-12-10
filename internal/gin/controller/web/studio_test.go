@@ -126,3 +126,15 @@ func TestManualPlaylistSyncImportsNavidromeDescriptions(t *testing.T) {
 		t.Fatalf("manual sync did not refresh description: %q, %v", desc, err)
 	}
 }
+
+func TestFavoriteReviewRejectsInvalidFiltersBeforeCallingService(t *testing.T) {
+	for _, query := range []string{"state=completed", "platform=unknown", "offset=-1", "offset=abc", "limit=0", "limit=101", "limit=abc"} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodGet, "/discovery/favorites/jobs?"+query, nil)
+		HandleFavoriteReview(c)
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("%s: status=%d, want 400", query, w.Code)
+		}
+	}
+}

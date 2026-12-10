@@ -369,3 +369,38 @@ func openWebStudioDiscovery(t *testing.T) (*discovery.Store, string) {
 	t.Cleanup(func() { _ = store.Close() })
 	return store, path
 }
+
+func TestFavoriteReviewExposesPagesBeyondCardPreview(t *testing.T) {
+	store, _ := openWebStudioDiscovery(t)
+	app := &BotApp{cfg: &config.Config{Telegram: &config.TelegramConfig{AllowedUsers: []string{"42"}}}, discovery: &discovery.Service{Store: store}}
+	ctx := context.Background()
+	for i := 0; i < 32; i++ {
+		if _, err := store.Enqueue(ctx, 42, 42, discovery.Track{Platform: "netease", ID: strconv.Itoa(i), Title: fmt.Sprintf("Song %02d", i), Artist: "Artist", Verified: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	jobs, err := store.Jobs(ctx, 42, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, job := range jobs {
+		if err := store.Finish(ctx, job, discovery.Failed, "测试失败", "", 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	studio := webStudio{app: app}
+	page, err := studio.FavoriteReview(ctx, discovery.Failed, "netease", "Song", 24, 12)
+	if err != nil || page.Total != 32 || len(page.Items) != 8 {
+		t.Fatalf("review total=%d items=%d err=%v", page.Total, len(page.Items), err)
+	}
+	for _, item := range page.Items {
+		if item.State != discovery.Failed || item.Platform != "netease" || item.Error != "测试失败" || item.ID == "" {
+			t.Fatalf("incomplete review item: %+v", item)
+		}
+	}
+	app.cfg.Telegram.AllowedUsers = []string{"99"}
+	page, err = studio.FavoriteReview(ctx, discovery.Failed, "", "", 0, 12)
+	if err != nil || page.Total != 0 || len(page.Items) != 0 {
+		t.Fatalf("review leaked another owner's queue: %+v %v", page, err)
+	}
+}

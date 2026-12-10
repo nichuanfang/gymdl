@@ -189,11 +189,11 @@ function updateArray(key: string, value: string) {
 </script>
 
 <style scoped>
-.nested-config { background: rgba(255,255,255,.018); border: 1px solid rgba(255,255,255,.055); }
-.nested-config :deep(.n-card-header) { padding: 12px 14px 8px; color: #85a399; font-size: 11px; }
+.nested-config { background: rgba(var(--neutral-rgb), .018); border: 1px solid rgba(var(--neutral-rgb), .055); }
+.nested-config :deep(.n-card-header) { padding: 12px 14px 8px; color: var(--text-muted); font-size: 11px; }
 .nested-config :deep(.n-card__content) { padding: 0 14px 14px; }
 .config-field { max-width: 700px; margin-bottom: 6px; }
-.config-field :deep(.n-form-item-label) { color: #b2beb8; font-size: 11px; }
+.config-field :deep(.n-form-item-label) { color: var(--text-secondary); font-size: 11px; }
 .config-field :deep(.n-input), .config-field :deep(.n-input-number) { width: min(100%, 480px); }
 .secret-row { width: min(100%, 550px); }
 .secret-row :deep(.n-input) { flex: 1; }
