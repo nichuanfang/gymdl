@@ -867,8 +867,7 @@ func audioCheckMoreMarkup(session audioCheckSession, finding audioCheckFinding) 
 func formatAudioCheckProgressCard(session audioCheckSession) (string, *tb.ReplyMarkup) {
 	text := "🎧 <b>曲库体检</b>\n──────────────\n正在检查曲库…"
 	if session.report.total > 0 {
-		percent := min(100, max(0, int(100*float64(session.report.checked)/float64(session.report.total))))
-		text = fmt.Sprintf("🎧 <b>曲库体检</b>\n──────────────\n正在检查 · 已检查 %d/%d 首（%d%%）", session.report.checked, session.report.total, percent)
+		text = fmt.Sprintf("🎧 <b>曲库体检</b>\n──────────────\n正在检查 · 已检查 %d/%d 首", session.report.checked, session.report.total)
 	}
 	if session.notice != "" {
 		text += "\n" + utils.EscapeHTML(session.notice)

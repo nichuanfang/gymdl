@@ -926,6 +926,21 @@ func TestPlaylistAssignmentProgressKeepsTheInitialTotal(t *testing.T) {
 	}
 }
 
+func TestPlaylistAssignmentLoadingCopyNamesWhatItIsDoing(t *testing.T) {
+	if playlistAssignmentInitialLoading != "⌛ 正在查找待整理歌曲…" ||
+		playlistAssignmentNextLoading != "⌛ 正在查找下一首待整理歌曲…" {
+		t.Fatalf("unexpected loading copy: initial=%q next=%q", playlistAssignmentInitialLoading, playlistAssignmentNextLoading)
+	}
+	for _, text := range []string{
+		formatPlaylistAssignment(pendingPlaylistAssignment{}),
+		formatAutoPlaylistAssignment(pendingPlaylistAssignment{}),
+	} {
+		if !strings.Contains(text, "查找下一首待整理歌曲") || strings.Contains(text, "读取第一首") || strings.Contains(text, "待归档") {
+			t.Fatalf("unexpected loading card copy: %q", text)
+		}
+	}
+}
+
 func TestExpiredPlaylistAssignmentIsPurgedBeforeTheNextSession(t *testing.T) {
 	app := &BotApp{}
 	if !app.registerPlaylistAssignment(pendingPlaylistAssignment{

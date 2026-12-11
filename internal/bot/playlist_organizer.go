@@ -32,6 +32,8 @@ import (
 
 const (
 	playlistAssignmentCallbackUnique = "playlist_assign"
+	playlistAssignmentInitialLoading = "⌛ 正在查找待整理歌曲…"
+	playlistAssignmentNextLoading    = "⌛ 正在查找下一首待整理歌曲…"
 	playlistAssignmentTTL            = 20 * time.Minute
 	playlistAssignmentTimeout        = 90 * time.Second
 	oliveTinDownCooldown             = 10 * time.Minute
@@ -1535,7 +1537,7 @@ func (app *BotApp) startPlaylistAssignmentForSong(c tb.Context, target *pendingM
 		}
 		return app.presentMaintenanceHold(c, hold, "a", nil)
 	}
-	loading := "⌛ 正在读取第一首待归档歌曲…"
+	loading := playlistAssignmentInitialLoading
 	if target != nil {
 		loading = "⌛ 正在曲库中查找《" + displaySongValue(target.title) + "》…"
 	}
@@ -1872,7 +1874,7 @@ func (app *BotApp) HandlePlaylistAssignmentCallback(c tb.Context) error {
 			return c.Respond(&tb.CallbackResponse{Text: "当前歌曲无法跳过，请稍后重试", ShowAlert: true})
 		}
 		_ = c.Respond(&tb.CallbackResponse{Text: "已跳过当前歌曲"})
-		if err := app.editPlaylistAssignmentCallback(c, "⌛ 正在读取下一首待归档歌曲…", &tb.ReplyMarkup{}); err != nil {
+		if err := app.editPlaylistAssignmentCallback(c, playlistAssignmentNextLoading, &tb.ReplyMarkup{}); err != nil {
 			logger.Warn("[Telegram] 跳过后更新整理消息失败，继续查找下一首", zap.Error(err))
 		}
 		go app.preparePlaylistAssignment(updated.token)
@@ -1884,7 +1886,7 @@ func (app *BotApp) HandlePlaylistAssignmentCallback(c tb.Context) error {
 			return c.Respond(&tb.CallbackResponse{Text: "整理会话已过期或正在处理", ShowAlert: true})
 		}
 		_ = c.Respond(&tb.CallbackResponse{Text: "正在继续"})
-		loading := "⌛ 正在继续读取待归档歌曲…"
+		loading := playlistAssignmentInitialLoading
 		if assignment.targetSong != nil {
 			loading = "⌛ 正在重新查找这首歌…"
 		}
@@ -2051,7 +2053,7 @@ func (app *BotApp) advancePlaylistAssignment(token string) {
 	if !ok {
 		return
 	}
-	loading := "⌛ 正在读取下一首待归档歌曲…"
+	loading := playlistAssignmentNextLoading
 	if assignment.autoAssign {
 		loading = formatAutoPlaylistAssignment(assignment)
 	}
@@ -2184,7 +2186,7 @@ func formatAutoPlaylistAssignment(assignment pendingPlaylistAssignment) string {
 	text.WriteString("\n\n")
 	switch {
 	case assignment.song.ID == "":
-		text.WriteString("正在读取下一首待归档歌曲…")
+		text.WriteString(strings.TrimPrefix(playlistAssignmentNextLoading, "⌛ "))
 	case assignment.aiSuggestionLoading:
 		fmt.Fprintf(&text, "正在判断《%s》…", utils.EscapeHTML(utils.TruncateString(displaySongValue(assignment.song.Title), 40)))
 	case assignment.selectionComplete && len(assignment.selectedPlaylists) > 0:
@@ -2247,7 +2249,7 @@ func formatPlaylistAssignment(assignment pendingPlaylistAssignment) string {
 		if assignment.statusNote != "" {
 			text.WriteString(utils.EscapeHTML(assignment.statusNote))
 		} else {
-			text.WriteString("⌛ 正在读取下一首待归档歌曲…")
+			text.WriteString(playlistAssignmentNextLoading)
 		}
 		return text.String()
 	}

@@ -239,6 +239,41 @@ func TestPlaylistReviewTelegramAdvancesOneSongAtATime(t *testing.T) {
 	}
 }
 
+func TestPlaylistReviewListShowsEightPlaylistsPerPage(t *testing.T) {
+	token := strings.Repeat("p", 32)
+	review := &playlistReviewSession{stage: playlistReviewList}
+	for i := 0; i < 17; i++ {
+		review.playlists = append(review.playlists, playlistcatalog.Playlist{
+			ID: fmt.Sprintf("playlist-%02d", i), Name: fmt.Sprintf("歌单 %02d", i),
+		})
+	}
+	for page, want := range []int{8, 8, 1} {
+		review.page = page
+		session := pendingAIPlaylistSession{token: token, review: review, reviewRevision: 7}
+		text, markup := formatPlaylistReview(session)
+		assertTelegramButtons(t, markup)
+		var selected []string
+		for _, row := range markup.InlineKeyboard {
+			for _, button := range row {
+				if strings.HasPrefix(button.Data, "r_pick|") {
+					selected = append(selected, strings.Split(button.Data, "|")[3])
+				}
+			}
+		}
+		if len(selected) != want {
+			t.Fatalf("page %d has %d playlists, want %d: %v", page+1, len(selected), want, selected)
+		}
+		if !strings.Contains(text, fmt.Sprintf("第 %d / 3 页", page+1)) {
+			t.Fatalf("page %d copy = %q", page+1, text)
+		}
+		for i, index := range selected {
+			if index != strconv.Itoa(page*playlistReviewListPageSize+i) {
+				t.Fatalf("page %d selection %d = %q", page+1, i, index)
+			}
+		}
+	}
+}
+
 func TestPlaylistReviewTelegramPreview(t *testing.T) {
 	t.Chdir(t.TempDir())
 	catalog, err := playlistcatalog.Open("data/gymdl.sqlite3")

@@ -40,7 +40,7 @@ type playlistReviewSession struct {
 	notice     string
 }
 
-const playlistReviewListPageSize = 1
+const playlistReviewListPageSize = 8
 
 func (app *BotApp) handlePlaylistReviewCallback(c tb.Context, session pendingAIPlaylistSession, args []string) error {
 	review := session.review

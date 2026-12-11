@@ -212,6 +212,9 @@ func TestAudioCheckCardsUseOneContinueActionAndFocusedReviewControls(t *testing.
 	if strings.Contains(text, "全库") || strings.Contains(text, "深度") {
 		t.Fatalf("progress card still exposes scan mode: %s", text)
 	}
+	if !strings.Contains(text, "已检查 4/10 首") || strings.Contains(text, "%") {
+		t.Fatalf("progress card should keep the count without a percentage: %s", text)
+	}
 	if len(markup.InlineKeyboard) != 1 || len(markup.InlineKeyboard[0]) != 1 {
 		t.Fatalf("progress card should have one stop control: %#v", markup.InlineKeyboard)
 	}
