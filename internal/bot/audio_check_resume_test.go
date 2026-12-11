@@ -19,6 +19,46 @@ import (
 	tb "gopkg.in/telebot.v4"
 )
 
+func TestAudioCheckProgressDefersLargeCheckpointUntilVisibleUpdate(t *testing.T) {
+	store, err := audioquality.Open(filepath.Join(t.TempDir(), "audio-check.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	message := &tb.Message{ID: 90, Chat: &tb.Chat{ID: 7, Type: tb.ChatPrivate}}
+	files := []web.FileEntry{{Path: "one.mp3"}, {Path: "two.mp3"}}
+	previous := audioCheckSession{
+		token: "scan", expires: time.Now().Add(time.Hour), owner: 7, message: message,
+		library: "library", running: true,
+		report:     audioCheckReport{total: 2, checked: 1, remaining: 1},
+		checkpoint: &savedAudioCheckScan{Files: files, Cursor: 1},
+	}
+	if err := checkpointAudioCheck(store, t.Context(), previous); err != nil {
+		t.Fatal(err)
+	}
+	app := &BotApp{audioCheckSessions: map[int64]audioCheckSession{7: previous}}
+	current := previous
+	current.report = audioCheckReport{total: 2, checked: 2}
+	current.checkpoint = &savedAudioCheckScan{Files: files, Cursor: 2}
+	if err := app.saveAudioCheckProgress(nil, store, current, false, false); err != nil {
+		t.Fatal(err)
+	}
+	records, err := store.Sessions(t.Context())
+	if err != nil || len(records) != 1 {
+		t.Fatalf("sessions=%d err=%v", len(records), err)
+	}
+	restored, err := decodeAudioCheckSession(records[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restored.checkpoint == nil || restored.checkpoint.Cursor != 1 || restored.report.checked != 1 {
+		t.Fatalf("non-visible progress rewrote checkpoint: %+v", restored)
+	}
+	if live := app.audioCheckSessions[7]; live.checkpoint == nil || live.checkpoint.Cursor != 2 || live.report.checked != 2 {
+		t.Fatalf("in-memory progress was not advanced: %+v", live)
+	}
+}
+
 func TestAudioCheckRestoresCursorAndPendingDuplicateAfterTakeover(t *testing.T) {
 	if tool := missingAudioCheckTool(); tool != "" {
 		t.Skipf("missing %s", tool)

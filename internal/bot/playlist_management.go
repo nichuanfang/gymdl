@@ -88,7 +88,7 @@ func (s *playlistOrganizerService) managementSnapshot(ctx context.Context, targe
 	if meta.Name != target.Name || !manageablePlaylistName(meta.Name) {
 		return playlistManagementSnapshot{}, errors.New("歌单名称已变化，请重新选择")
 	}
-	tracks, err := s.readPlaylistReviewSnapshot(ctx, playlistcatalog.Playlist{ID: meta.ID, Name: meta.Name})
+	tracks, err := s.readPlaylistReviewSnapshotWithMetadata(ctx, playlistcatalog.Playlist{ID: meta.ID, Name: meta.Name}, meta, false)
 	if err != nil {
 		return playlistManagementSnapshot{}, err
 	}

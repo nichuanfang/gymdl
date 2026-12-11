@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -13,6 +14,38 @@ import (
 
 	"github.com/nichuanfang/gymdl/internal/musicrag"
 )
+
+func TestTasteLibraryTagsAreCachedAndRefreshAfterTTL(t *testing.T) {
+	var calls atomic.Int32
+	rows := []musicrag.Song{{Title: "Same Song", Artist: "Artist A", Genre: "jazz", Language: "粤语", Status: musicrag.StatusReady}}
+	service := &Service{Taste: &TasteSources{LibraryTags: func(context.Context) ([]musicrag.Song, error) {
+		calls.Add(1)
+		return slices.Clone(rows), nil
+	}}}
+	knownTrack := Track{Title: "Same Song", Artist: "Artist A feat. Artist B"}
+	known := map[string][]Track{ownershipTitle(knownTrack.Title): {knownTrack}}
+
+	first := service.tasteLocalTags(t.Context(), known)
+	if got := first.tags(knownTrack); !slices.Contains(got, "jazz") || !slices.Contains(got, "粤语") {
+		t.Fatalf("local tags = %v", got)
+	}
+	service.tasteLocalTags(t.Context(), known)
+	if calls.Load() != 1 {
+		t.Fatalf("library tag reads before expiry = %d, want 1", calls.Load())
+	}
+
+	rows[0].Genre = "ambient"
+	service.tasteTagMu.Lock()
+	service.tasteTagCache.expires = time.Now().Add(-time.Second)
+	service.tasteTagMu.Unlock()
+	refreshed := service.tasteLocalTags(t.Context(), known)
+	if got := refreshed.tags(knownTrack); !slices.Contains(got, "ambient") || slices.Contains(got, "jazz") {
+		t.Fatalf("refreshed local tags = %v", got)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("library tag reads after expiry = %d, want 2", calls.Load())
+	}
+}
 
 func tasteTestTrack(platform, id, title, artist string) Track {
 	track := testTrack(id, title, artist)

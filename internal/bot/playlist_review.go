@@ -107,6 +107,10 @@ func (s *playlistOrganizerService) readPlaylistReviewSnapshot(ctx context.Contex
 	if err != nil {
 		return playlistReviewSnapshot{}, err
 	}
+	return s.readPlaylistReviewSnapshotWithMetadata(ctx, target, meta, true)
+}
+
+func (s *playlistOrganizerService) readPlaylistReviewSnapshotWithMetadata(ctx context.Context, target playlistcatalog.Playlist, meta navidromeAPIPlaylist, verifyAfterRead bool) (playlistReviewSnapshot, error) {
 	if meta.Name != target.Name || !manageablePlaylistName(meta.Name) {
 		return playlistReviewSnapshot{}, errors.New("歌单名称已变化，请同步歌单后重试")
 	}
@@ -158,13 +162,15 @@ func (s *playlistOrganizerService) readPlaylistReviewSnapshot(ctx context.Contex
 		}
 	}
 	if !snapshot.managed {
-		current, err := s.getNavidromePlaylistByID(ctx, target.ID)
-		if err != nil {
-			return playlistReviewSnapshot{}, err
-		}
-		if !playlistMetadataEqual(current, meta) ||
-			current.UpdatedAt != meta.UpdatedAt || current.SongCount != meta.SongCount {
-			return playlistReviewSnapshot{}, errors.New("读取期间歌单发生变化，请重新读取")
+		if verifyAfterRead {
+			current, err := s.getNavidromePlaylistByID(ctx, target.ID)
+			if err != nil {
+				return playlistReviewSnapshot{}, err
+			}
+			if !playlistMetadataEqual(current, meta) ||
+				current.UpdatedAt != meta.UpdatedAt || current.SongCount != meta.SongCount {
+				return playlistReviewSnapshot{}, errors.New("读取期间歌单发生变化，请重新读取")
+			}
 		}
 		snapshot.incomplete = snapshot.incomplete || meta.SongCount != len(snapshot.Tracks)
 	}

@@ -376,7 +376,7 @@ func (s *Service) recommendPooledTaste(ctx context.Context, user int64, req Tast
 	if err != nil {
 		return TasteResult{}, fmt.Errorf("暂时读不到备好的推荐")
 	}
-	index := map[string][]string{}
+	index := tasteTagIndex{}
 	if req.Filter != (TasteFilter{}) {
 		index = s.tasteLocalTags(ctx, profile.known)
 	}
@@ -402,7 +402,7 @@ func (s *Service) recommendPooledTaste(ctx context.Context, user int64, req Tast
 	return TasteResult{Notice: s.pooledTasteNotice(ctx, dailyErr)}, nil
 }
 
-func (s *Service) pickNeteaseTaste(ctx context.Context, user int64, tracks []Track, filter TasteFilter, profile tasteProfile, index map[string][]string, pooled bool) (*Track, error) {
+func (s *Service) pickNeteaseTaste(ctx context.Context, user int64, tracks []Track, filter TasteFilter, profile tasteProfile, index tasteTagIndex, pooled bool) (*Track, error) {
 	candidates := make([]tasteCandidate, 0, len(tracks))
 	for _, track := range tracks {
 		eligible := profile.exclusions[Identity(track)] == "" && verifiedTasteTrack(track, "netease", track.Artist) &&

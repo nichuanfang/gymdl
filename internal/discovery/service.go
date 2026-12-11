@@ -50,6 +50,8 @@ type Service struct {
 	historyTracks        []Track
 	historyAt            time.Time
 	historyReady         bool
+	tasteTagMu           sync.Mutex
+	tasteTagCache        *tasteLibraryTagCache
 	resolveCache         map[string]resolveCacheEntry
 	neteaseRefreshCursor map[string]int
 	youtubeEnrichMu      sync.Mutex
@@ -770,12 +772,14 @@ func (s *Service) pickTracks(ctx context.Context, state *recommendPick, ranked [
 		if state.exclude(Identity(resolved), resolved) {
 			continue
 		}
-		eligible, err = s.rediscoverEligible(ctx, state, resolved, Identity(t) != Identity(resolved))
-		if err != nil {
-			return err
-		}
-		if !eligible {
-			continue
+		if Identity(t) != Identity(resolved) {
+			eligible, err = s.rediscoverEligible(ctx, state, resolved, true)
+			if err != nil {
+				return err
+			}
+			if !eligible {
+				continue
+			}
 		}
 		if batchHasWork(state.picks, resolved) {
 			state.markDistinct(state.excludedDuplicate, resolved)

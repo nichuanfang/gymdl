@@ -285,35 +285,40 @@ func (app *BotApp) loadPlaylistReviewList(ctx context.Context, review *playlistR
 }
 
 func (app *BotApp) currentPlaylistReviewTarget(ctx context.Context, id string, live ...bool) (playlistcatalog.Playlist, bool, error) {
-	if len(live) > 0 && live[0] {
+	target, _, exists, err := app.currentPlaylistReviewTargetWithMetadata(ctx, id, len(live) > 0 && live[0])
+	return target, exists, err
+}
+
+func (app *BotApp) currentPlaylistReviewTargetWithMetadata(ctx context.Context, id string, live bool) (playlistcatalog.Playlist, *navidromeAPIPlaylist, bool, error) {
+	if live {
 		service, err := newPlaylistOrganizerService(app.cfg.PlaylistOrganizer)
 		if err != nil {
-			return playlistcatalog.Playlist{}, false, err
+			return playlistcatalog.Playlist{}, nil, false, err
 		}
 		meta, err := service.getNavidromePlaylistByID(ctx, id)
 		if err != nil {
-			return playlistcatalog.Playlist{}, false, err
+			return playlistcatalog.Playlist{}, nil, false, err
 		}
 		targets := []aiPlaylist{aiPlaylistFromAPI(meta)}
 		if err := applyPlaylistThemes(ctx, app.playlistCatalog, targets); err != nil {
-			return playlistcatalog.Playlist{}, false, err
+			return playlistcatalog.Playlist{}, nil, false, err
 		}
-		return playlistcatalog.Playlist{ID: meta.ID, Name: meta.Name, Desc: playlistTheme(targets[0])}, manageablePlaylistName(meta.Name), nil
+		return playlistcatalog.Playlist{ID: meta.ID, Name: meta.Name, Desc: playlistTheme(targets[0])}, &meta, manageablePlaylistName(meta.Name), nil
 	}
 	rows, err := app.playlistCatalog.Active(ctx)
 	if err != nil {
-		return playlistcatalog.Playlist{}, false, err
+		return playlistcatalog.Playlist{}, nil, false, err
 	}
 	for _, row := range rows {
 		if row.ID == id {
-			return row, true, nil
+			return row, nil, true, nil
 		}
 	}
-	return playlistcatalog.Playlist{}, false, nil
+	return playlistcatalog.Playlist{}, nil, false, nil
 }
 
 func (app *BotApp) loadPlaylistReviewTarget(ctx context.Context, review *playlistReviewSession) {
-	target, exists, err := app.currentPlaylistReviewTarget(ctx, review.target.ID, review.live)
+	target, meta, exists, err := app.currentPlaylistReviewTargetWithMetadata(ctx, review.target.ID, review.live)
 	if err != nil || !exists {
 		review.stage = playlistReviewDone
 		review.notice = "歌单已不可用，请同步歌单后重试。"
@@ -327,7 +332,11 @@ func (app *BotApp) loadPlaylistReviewTarget(ctx context.Context, review *playlis
 		return
 	}
 	defer service.close()
-	review.snapshot, err = service.organizer.readPlaylistReviewSnapshot(ctx, target)
+	if meta != nil {
+		review.snapshot, err = service.organizer.readPlaylistReviewSnapshotWithMetadata(ctx, target, *meta, true)
+	} else {
+		review.snapshot, err = service.organizer.readPlaylistReviewSnapshot(ctx, target)
+	}
 	if err != nil {
 		review.stage = playlistReviewDone
 		review.notice = "读取歌单失败，请确认 Navidrome 中的歌单后重试。"

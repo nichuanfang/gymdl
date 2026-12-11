@@ -570,6 +570,13 @@ func (l stubLibrary) Contains(_ context.Context, t Track) (bool, error) {
 	return l.owned[Identity(t)], l.err
 }
 
+type countingLibrary struct{ calls atomic.Int32 }
+
+func (l *countingLibrary) Contains(context.Context, Track) (bool, error) {
+	l.calls.Add(1)
+	return false, nil
+}
+
 type stubProvider struct {
 	snap       Snapshot
 	fetchErr   error
@@ -1005,6 +1012,29 @@ func TestRecommendLimitedUsesOnePlatformAndReusesCachedHistory(t *testing.T) {
 type countingProvider struct {
 	stubProvider
 	resolveOn func(Track, string) (Track, error)
+}
+
+func TestRediscoverChecksLibraryOnceForSameRecordingAndAgainForResolvedAlternate(t *testing.T) {
+	ctx := t.Context()
+	first := testTrack("source-1", "一首歌", "歌手甲")
+	second := testTrack("source-2", "另一首歌", "歌手乙")
+	provider := &countingProvider{resolveOn: func(track Track, platform string) (Track, error) {
+		if track.ID == first.ID {
+			track.Platform = platform
+			return track, nil
+		}
+		track.Title, track.Artist, track.ID, track.Platform = "另一版歌曲", "其他艺人", "alternate", platform
+		return track, nil
+	}}
+	library := &countingLibrary{}
+	service := &Service{Provider: provider, Library: library}
+	state := newRecommendPick(nil)
+	if err := service.pickTracks(ctx, state, []Track{first, second}, 2, "qq", 16); err != nil {
+		t.Fatal(err)
+	}
+	if len(state.picks) != 2 || library.calls.Load() != 3 {
+		t.Fatalf("picks=%d library checks=%d, want two picks and three checks", len(state.picks), library.calls.Load())
+	}
 }
 
 func (p *countingProvider) ResolveOn(_ context.Context, t Track, platform string) (Track, error) {

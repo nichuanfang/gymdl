@@ -26,6 +26,7 @@ import (
 
 const audioCheckCallback = "audio_check"
 const audioCheckTTL = 12 * time.Hour
+const audioCheckProgressInterval = 5 * time.Second
 
 var audioCheckEndpoint = tb.InlineButton{Unique: audioCheckCallback}
 
@@ -280,14 +281,24 @@ func (app *BotApp) runAudioCheck(ctx context.Context, api tb.API, cfg *config.Co
 	session.report = state.report
 	session.report.findings = nil
 	lastUpdate := time.Now()
+	var lastCheckpoint time.Time
 	progress := func(report audioCheckReport) {
 		session.report = report
 		session.checkpoint = state.checkpoint()
-		show := time.Since(lastUpdate) >= 5*time.Second
+		now := time.Now()
+		show := now.Sub(lastUpdate) >= audioCheckProgressInterval
 		if show {
-			lastUpdate = time.Now()
+			lastUpdate = now
 		}
-		if err := app.saveAudioCheckProgress(api, store, session, show); err != nil && !strings.Contains(err.Error(), "message is not modified") {
+		persist := lastCheckpoint.IsZero() || now.Sub(lastCheckpoint) >= audioCheckProgressInterval
+		if persist {
+			lastCheckpoint = now
+		}
+		checkpointStore := (*audioquality.Store)(nil)
+		if persist {
+			checkpointStore = store
+		}
+		if err := app.saveAudioCheckProgress(api, checkpointStore, session, show, persist); err != nil && !strings.Contains(err.Error(), "message is not modified") {
 			utils.WarnWithFormat("[AudioCheck] 更新进度失败: %v", err)
 		}
 	}
@@ -878,10 +889,10 @@ func formatAudioCheckProgressCard(session audioCheckSession) (string, *tb.ReplyM
 }
 
 func (app *BotApp) editAudioCheckProgress(api tb.API, session audioCheckSession) error {
-	return app.saveAudioCheckProgress(api, nil, session, true)
+	return app.saveAudioCheckProgress(api, nil, session, true, false)
 }
 
-func (app *BotApp) saveAudioCheckProgress(api tb.API, store *audioquality.Store, session audioCheckSession, show bool) error {
+func (app *BotApp) saveAudioCheckProgress(api tb.API, store *audioquality.Store, session audioCheckSession, show, persist bool) error {
 	if show {
 		app.audioCheckCardMu.Lock()
 		defer app.audioCheckCardMu.Unlock()
@@ -896,7 +907,9 @@ func (app *BotApp) saveAudioCheckProgress(api tb.API, store *audioquality.Store,
 	binding.report, binding.checkpoint, binding.notice = session.report, session.checkpoint, session.notice
 	app.audioCheckSessions[chat] = binding
 	var saveErr error
-	if store != nil {
+	// The checkpoint includes the complete library listing. Persist it on the
+	// initial scan update and periodically, rather than rewriting it per file.
+	if store != nil && persist {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		saveErr = checkpointAudioCheck(store, ctx, binding)
 		cancel()

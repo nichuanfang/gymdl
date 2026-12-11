@@ -108,17 +108,21 @@ func (s *Service) RediscoverAfter(ctx context.Context, user int64, platform stri
 		return RediscoverBatch{}, err
 	}
 	key := rediscoverPoolKey{user: user, platform: platform}
-	exclusions, shownAt, err := s.Store.exclusionsWithShown(ctx, user, true, false)
+	hardExclusions, shownAt, err := s.Store.exclusionsWithShown(ctx, user, true, true)
 	if err != nil {
 		return RediscoverBatch{}, err
+	}
+	// Fresh searches may reconsider older shown songs, but buffered candidates
+	// must honor the full 30-day exclusion. Derive both views from one DB scan.
+	exclusions := make(map[string]string, len(hardExclusions))
+	for identity, reason := range hardExclusions {
+		if reason != ExcludedShown {
+			exclusions[identity] = reason
+		}
 	}
 	// Stock prepared under the previous policy must not bypass hard display
 	// exclusions. The queue itself may contain older candidates while the
 	// current request still orders all fresh results by shown time.
-	hardExclusions, err := s.Store.exclusions(ctx, user, true)
-	if err != nil {
-		return RediscoverBatch{}, err
-	}
 	for _, track := range seen {
 		identity := Identity(track)
 		if exclusions[identity] == "" {

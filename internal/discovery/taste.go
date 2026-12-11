@@ -246,8 +246,9 @@ func (s *Service) searchTasteChoices(ctx context.Context, req TasteRequest, prof
 }
 
 const (
-	tasteSearchPage  = 20
-	tasteSearchPages = 6
+	tasteSearchPage         = 20
+	tasteSearchPages        = 6
+	tasteLibraryTagCacheTTL = 5 * time.Minute
 )
 
 type tasteDrops struct {
@@ -588,32 +589,51 @@ func tasteTagKey(title, artist string) string {
 	return Normalize(title) + "\n" + Normalize(artist)
 }
 
-func (s *Service) tasteLocalTags(ctx context.Context, known map[string][]Track) map[string][]string {
-	index := map[string][]string{}
-	if s.Taste.LibraryTags == nil {
+type tasteLibraryTagRecord struct {
+	track Track
+	key   string
+	tags  []string
+}
+
+type tasteLibraryTagCache struct {
+	expires time.Time
+	byTrack map[string][]string
+	byTitle map[string][]tasteLibraryTagRecord
+}
+
+type tasteTagIndex struct {
+	exact, aliases map[string][]string
+}
+
+func (index tasteTagIndex) tags(track Track) []string {
+	exact, aliases := index.exact[tasteTagKey(track.Title, track.Artist)], index.aliases[tasteTagKey(track.Title, track.Artist)]
+	if len(aliases) == 0 {
+		return exact
+	}
+	tags := make([]string, 0, len(exact)+len(aliases))
+	tags = append(tags, exact...)
+	tags = append(tags, aliases...)
+	return tags
+}
+
+func (s *Service) tasteLocalTags(ctx context.Context, known map[string][]Track) tasteTagIndex {
+	index := tasteTagIndex{exact: map[string][]string{}, aliases: map[string][]string{}}
+	if s.Taste == nil || s.Taste.LibraryTags == nil {
 		return index
 	}
-	query, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	songs, err := s.Taste.LibraryTags(query)
-	if err != nil {
+	cache := s.cachedTasteLibraryTags(ctx)
+	if cache == nil {
 		return index
 	}
-	for _, song := range songs {
-		track := Track{Title: song.Title, Artist: song.Artist}
-		key := tasteTagKey(song.Title, song.Artist)
-		localTags := strings.FieldsFunc(strings.Join([]string{song.Genre, song.Mood, song.Language}, ","), func(r rune) bool {
-			return strings.ContainsRune(",，、;；/", r)
-		})
-		if len(localTags) == 0 {
-			continue
-		}
-		index[key] = append(index[key], localTags...)
-		for _, prior := range known[ownershipTitle(song.Title)] {
-			if tasteSameSong(track, prior) {
-				priorKey := tasteTagKey(prior.Title, prior.Artist)
-				if priorKey != key {
-					index[priorKey] = append(index[priorKey], localTags...)
+	index.exact = cache.byTrack
+	for title, priorTracks := range known {
+		for _, local := range cache.byTitle[title] {
+			for _, prior := range priorTracks {
+				if tasteSameSong(local.track, prior) {
+					priorKey := tasteTagKey(prior.Title, prior.Artist)
+					if priorKey != local.key {
+						index.aliases[priorKey] = append(index.aliases[priorKey], local.tags...)
+					}
 				}
 			}
 		}
@@ -621,10 +641,46 @@ func (s *Service) tasteLocalTags(ctx context.Context, known map[string][]Track) 
 	return index
 }
 
-func tasteTagPreferences(index map[string][]string, history, favorites []Track) map[string]float64 {
+func (s *Service) cachedTasteLibraryTags(ctx context.Context) *tasteLibraryTagCache {
+	s.tasteTagMu.Lock()
+	defer s.tasteTagMu.Unlock()
+	now := time.Now()
+	if s.tasteTagCache != nil && now.Before(s.tasteTagCache.expires) {
+		return s.tasteTagCache
+	}
+	query, cancel := context.WithTimeout(ctx, 3*time.Second)
+	songs, err := s.Taste.LibraryTags(query)
+	cancel()
+	if err != nil {
+		return nil
+	}
+	cache := &tasteLibraryTagCache{
+		expires: now.Add(tasteLibraryTagCacheTTL),
+		byTrack: make(map[string][]string),
+		byTitle: make(map[string][]tasteLibraryTagRecord),
+	}
+	for _, song := range songs {
+		tags := strings.FieldsFunc(strings.Join([]string{song.Genre, song.Mood, song.Language}, ","), func(r rune) bool {
+			return strings.ContainsRune(",，、;；/", r)
+		})
+		if len(tags) == 0 {
+			continue
+		}
+		track := Track{Title: song.Title, Artist: song.Artist}
+		key := tasteTagKey(song.Title, song.Artist)
+		cache.byTrack[key] = append(cache.byTrack[key], tags...)
+		cache.byTitle[ownershipTitle(song.Title)] = append(cache.byTitle[ownershipTitle(song.Title)], tasteLibraryTagRecord{
+			track: track, key: key, tags: tags,
+		})
+	}
+	s.tasteTagCache = cache
+	return cache
+}
+
+func tasteTagPreferences(index tasteTagIndex, history, favorites []Track) map[string]float64 {
 	out := map[string]float64{}
 	for _, track := range history {
-		for tag := range tasteTagSet(index[tasteTagKey(track.Title, track.Artist)]) {
+		for tag := range tasteTagSet(index.tags(track)) {
 			out[tag] += math.Log1p(float64(max(1, track.Plays)))
 		}
 	}
@@ -632,14 +688,14 @@ func tasteTagPreferences(index map[string][]string, history, favorites []Track) 
 		if !track.Favorite {
 			continue
 		}
-		for tag := range tasteTagSet(index[tasteTagKey(track.Title, track.Artist)]) {
+		for tag := range tasteTagSet(index.tags(track)) {
 			out[tag] += 2
 		}
 	}
 	return out
 }
 
-func (s *Service) scoreTaste(ctx context.Context, lanes [2][]tasteCandidate, filter TasteFilter, preference map[string]float64, index map[string][]string) {
+func (s *Service) scoreTaste(ctx context.Context, lanes [2][]tasteCandidate, filter TasteFilter, preference map[string]float64, index tasteTagIndex) {
 	var group errgroup.Group
 	group.SetLimit(4)
 	normalizer := float64(1)
@@ -650,7 +706,7 @@ func (s *Service) scoreTaste(ctx context.Context, lanes [2][]tasteCandidate, fil
 		for i := range lane {
 			candidate := &lane[i]
 			group.Go(func() error {
-				local := index[tasteTagKey(candidate.track.Title, candidate.track.Artist)]
+				local := index.tags(candidate.track)
 				var remote []string
 				if s.Taste.TrackTags != nil && (len(preference) != 0 || filter != (TasteFilter{})) {
 					query, cancel := context.WithTimeout(ctx, 2*time.Second)

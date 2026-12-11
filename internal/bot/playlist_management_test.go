@@ -19,12 +19,14 @@ import (
 )
 
 type playlistManagementFixture struct {
-	mu                      sync.Mutex
-	meta                    navidromeAPIPlaylist
-	tracks                  []string
-	partial, lost, absent   bool
-	posts, deletes, creates int
-	chat                    string
+	mu                       sync.Mutex
+	meta                     navidromeAPIPlaylist
+	tracks                   []string
+	metadataReads            int
+	mutateCommentOnTrackRead bool
+	partial, lost, absent    bool
+	posts, deletes, creates  int
+	chat                     string
 }
 
 func managementFixture(t *testing.T, tracks []string) (*playlistManagementFixture, *aiPlaylistService, string) {
@@ -57,6 +59,9 @@ func managementFixture(t *testing.T, tracks []string) (*playlistManagementFixtur
 				writeJSON(t, w, []navidromeAPIPlaylist{meta})
 			}
 		case "/api/playlist/playlist":
+			if r.Method == http.MethodGet {
+				f.metadataReads++
+			}
 			if r.Method == http.MethodPut {
 				var body navidromeAPIPlaylist
 				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -113,6 +118,10 @@ func managementFixture(t *testing.T, tracks []string) (*playlistManagementFixtur
 				for i := start; i < min(end, len(f.tracks)); i++ {
 					id := f.tracks[i]
 					rows = append(rows, map[string]any{"id": strconv.Itoa(i + 1), "mediaFileId": id, "playlistId": "playlist", "title": id, "artist": id, "year": 2000 + i})
+				}
+				if f.mutateCommentOnTrackRead {
+					f.meta.Comment = "外部修改"
+					f.mutateCommentOnTrackRead = false
 				}
 				writeJSON(t, w, rows)
 			}
@@ -344,6 +353,28 @@ func TestManagedTargetIncludesLegacyNamesWithoutDescriptionSync(t *testing.T) {
 	snapshot, err := s.organizer.readPlaylistReviewSnapshot(t.Context(), playlistcatalog.Playlist{ID: "playlist", Name: f.meta.Name})
 	if err != nil || !snapshot.readOnly() {
 		t.Fatalf("managed snapshot=%+v err=%v", snapshot, err)
+	}
+}
+
+func TestManagementSnapshotReadsMetadataOnceBeforeAndOnceAfterTracks(t *testing.T) {
+	f, s, _ := managementFixture(t, []string{"a", "b"})
+	if _, err := s.organizer.managementSnapshot(t.Context(), aiPlaylist{ID: "playlist", Name: "夜间"}); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.metadataReads != 2 {
+		t.Fatalf("metadata reads = %d, want initial and final verification only", f.metadataReads)
+	}
+}
+
+func TestManagementSnapshotRejectsMetadataChangedWhileReading(t *testing.T) {
+	f, s, _ := managementFixture(t, []string{"a"})
+	f.mu.Lock()
+	f.mutateCommentOnTrackRead = true
+	f.mu.Unlock()
+	if _, err := s.organizer.managementSnapshot(t.Context(), aiPlaylist{ID: "playlist", Name: "夜间"}); err == nil {
+		t.Fatal("metadata changed during the read was accepted")
 	}
 }
 
