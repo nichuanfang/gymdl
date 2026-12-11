@@ -1896,13 +1896,13 @@ func TestDiscoveryCardsExplainSceneAndRediscoverOrigin(t *testing.T) {
 	track := discovery.Track{Platform: "qq", Title: "Song", Favorite: true, Plays: 12}
 	card := discovery.Card{Managed: true, Kind: "recommend", Tracks: []discovery.Track{track}}
 	text, _ := discoveryRecommendationCard(card, 0)
-	if !strings.Contains(text, "\n\n💡 来自你的收藏，曲库还没有") {
-		t.Fatal(text)
+	if strings.Contains(text, "来自你的收藏") || strings.Contains(text, "来自你的收听记录") {
+		t.Fatalf("card should focus on song details without an origin explanation: %s", text)
 	}
 	card.Tracks[0].Favorite = false
 	text, _ = discoveryRecommendationCard(card, 0)
-	if !strings.Contains(text, "\n\n💡 来自你的收听记录，曲库还没有") {
-		t.Fatal(text)
+	if strings.Contains(text, "来自你的收藏") || strings.Contains(text, "来自你的收听记录") {
+		t.Fatalf("card should focus on song details without an origin explanation: %s", text)
 	}
 	card.Kind = discovery.TasteCardKind
 	card.Taste = &discovery.TasteCard{Request: discovery.TasteRequest{Filter: discovery.TasteFilter{Scene: "通勤", Genre: "爵士"}}}

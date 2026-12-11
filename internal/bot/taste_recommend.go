@@ -163,6 +163,17 @@ func (app *BotApp) handleTasteCallback(c tb.Context, token string, args []string
 	if len(args) == 0 {
 		return c.Respond(&tb.CallbackResponse{Text: "按钮参数无效", ShowAlert: true})
 	}
+	searchAction := args[0] == "next" || args[0] == "platform" || args[0] == "clear_seed" || args[0] == "scene"
+	// A catalog lookup can take several seconds. Acknowledge search actions
+	// before taking the card lock so Telegram gives immediate feedback.
+	if searchAction {
+		if c.Sender() == nil || c.Chat() == nil || c.Sender().ID != c.Chat().ID {
+			return c.Respond(&tb.CallbackResponse{Text: "这张卡片已过期，请重新发送 /recommend", ShowAlert: true})
+		}
+		if err := c.Respond(&tb.CallbackResponse{Text: "正在找歌…"}); err != nil {
+			return err
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	app.rediscoverMu.Lock()
@@ -170,6 +181,9 @@ func (app *BotApp) handleTasteCallback(c tb.Context, token string, args []string
 	if err != nil || card.Kind != discovery.TasteCardKind || card.Taste == nil || card.View == "closed" ||
 		(card.MessageID != 0 && (c.Message() == nil || c.Message().ID != card.MessageID)) {
 		app.rediscoverMu.Unlock()
+		if searchAction {
+			return c.Edit("这张卡片已过期，请重新发送 /recommend。", &tb.ReplyMarkup{})
+		}
 		return c.Respond(&tb.CallbackResponse{Text: "这张卡片已过期，请重新发送 /recommend", ShowAlert: true})
 	}
 	request := card.Taste.Request
@@ -232,9 +246,12 @@ func (app *BotApp) handleTasteCallback(c tb.Context, token string, args []string
 		request.Filter = filter
 		request.Page = 0
 	default:
+		if searchAction {
+			return c.Edit("按钮参数无效，请重新发送 /recommend。", &tb.ReplyMarkup{})
+		}
 		return c.Respond(&tb.CallbackResponse{Text: "按钮参数无效", ShowAlert: true})
 	}
-	return app.startTasteRecommendation(c, request, &card)
+	return app.startTasteRecommendationAck(c, request, &card, searchAction)
 }
 
 // An unspecified platform means one of the two catalogs, drawn per request:
@@ -285,14 +302,21 @@ var tasteAutoPlatform = func() string {
 }
 
 func (app *BotApp) startTasteRecommendation(c tb.Context, request discovery.TasteRequest, previous *discovery.Card) error {
+	return app.startTasteRecommendationAck(c, request, previous, false)
+}
+
+func (app *BotApp) startTasteRecommendationAck(c tb.Context, request discovery.TasteRequest, previous *discovery.Card, callbackAcknowledged bool) error {
 	request = chooseUnspecifiedTastePlatform(request)
 	if !app.tasteCommandMu.TryLock() {
+		if callbackAcknowledged {
+			return nil
+		}
 		if c.Callback() != nil {
 			return c.Respond(&tb.CallbackResponse{Text: "上一首还在找，稍等一下"})
 		}
 		return c.Send("上一首还在找，稍等一下。")
 	}
-	message, err := app.tasteProgressMessage(c, previous)
+	message, err := app.tasteProgressMessage(c, previous, callbackAcknowledged)
 	if err != nil || message == nil {
 		app.tasteCommandMu.Unlock()
 		return err
@@ -354,7 +378,7 @@ func (app *BotApp) startTasteRecommendation(c tb.Context, request discovery.Tast
 	return nil
 }
 
-func (app *BotApp) tasteProgressMessage(c tb.Context, previous *discovery.Card) (*tb.Message, error) {
+func (app *BotApp) tasteProgressMessage(c tb.Context, previous *discovery.Card, callbackAcknowledged bool) (*tb.Message, error) {
 	const text = "⌛ 正在从音乐平台找适合你的歌…"
 	if previous == nil {
 		return c.Bot().Send(c.Chat(), text)
@@ -365,10 +389,15 @@ func (app *BotApp) tasteProgressMessage(c tb.Context, previous *discovery.Card) 
 	defer app.rediscoverMu.Unlock()
 	card, err := app.discovery.Store.Card(ctx, previous.Token, previous.User, previous.Chat)
 	if err != nil || card.Kind != discovery.TasteCardKind || card.View == "closed" || c.Message() == nil {
+		if callbackAcknowledged {
+			return nil, c.Edit("这张卡片已过期，请重新发送 /recommend。", &tb.ReplyMarkup{})
+		}
 		return nil, c.Respond(&tb.CallbackResponse{Text: "这张卡片已过期，请重新发送 /recommend"})
 	}
-	if err := c.Respond(&tb.CallbackResponse{Text: "正在找歌…"}); err != nil {
-		return nil, err
+	if !callbackAcknowledged {
+		if err := c.Respond(&tb.CallbackResponse{Text: "正在找歌…"}); err != nil {
+			return nil, err
+		}
 	}
 	return c.Message(), app.showSongSearchRefresh(ctx, card, c.Message().ID)
 }

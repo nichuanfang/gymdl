@@ -325,11 +325,13 @@ func (app *BotApp) startRediscover(c tb.Context, platform string, args []string,
 	previousToken := ""
 	var seenTracks []discovery.Track
 	sameMessage := c.Callback() != nil
-	if c.Callback() != nil && len(args) != 4 {
+	callbackAcknowledged := false
+	if c.Callback() != nil {
 		if err = c.Respond(&tb.CallbackResponse{Text: "正在找歌…"}); err != nil {
 			app.rediscoverCommandMu.Unlock()
 			return err
 		}
+		callbackAcknowledged = true
 	}
 	if c.Callback() == nil {
 		if api == nil {
@@ -350,14 +352,14 @@ func (app *BotApp) startRediscover(c tb.Context, platform string, args []string,
 		if loadErr != nil || previous.Kind != "recommend" || previous.View == "closed" || (previous.MessageID != 0 && previous.MessageID != message.ID) {
 			app.rediscoverMu.Unlock()
 			app.rediscoverCommandMu.Unlock()
+			if callbackAcknowledged {
+				return c.Edit("这张卡片已过期，请重新发送 /rediscover。", &tb.ReplyMarkup{})
+			}
 			return c.Respond(&tb.CallbackResponse{Text: "这张卡片已过期，请重新发送 /rediscover"})
 		}
 		previousToken = previous.Token
 		seenTracks = previous.Tracks
-		err = c.Respond(&tb.CallbackResponse{Text: "正在找歌…"})
-		if err == nil {
-			err = app.showSongSearchRefresh(lookup, previous, message.ID)
-		}
+		err = app.showSongSearchRefresh(lookup, previous, message.ID)
 		app.rediscoverMu.Unlock()
 	} else if args[0] == "find" && api != nil {
 		// Legacy result buttons carry no card token. Leave their message
@@ -516,14 +518,6 @@ func discoveryRecommendationCard(card discovery.Card, page int) (string, *tb.Rep
 	}
 	if track.Plays > 0 {
 		fmt.Fprintf(&text, "次数: %d次\n", track.Plays)
-	}
-	if card.Managed && card.Kind == "recommend" && track.CardAction == "" {
-		switch {
-		case track.Favorite:
-			text.WriteString("\n💡 来自你的收藏，曲库还没有\n")
-		case track.Plays > 0:
-			text.WriteString("\n💡 来自你的收听记录，曲库还没有\n")
-		}
 	}
 	statusTrack := track
 	if card.Managed {
