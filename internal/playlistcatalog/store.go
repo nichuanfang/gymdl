@@ -106,15 +106,25 @@ func (s *Store) Close() error {
 
 // Synced reports whether a Navidrome sync has completed at least once.
 func (s *Store) Synced(ctx context.Context) (bool, error) {
+	at, err := s.LastSyncedAt(ctx)
+	return !at.IsZero(), err
+}
+
+// LastSyncedAt returns the timestamp of the most recent complete Navidrome
+// catalog sync. A zero time means the catalog has never been synced.
+func (s *Store) LastSyncedAt(ctx context.Context) (time.Time, error) {
 	var at int64
 	err := s.db.QueryRowContext(ctx, `SELECT synced_at FROM playlist_catalog_state WHERE id=1`).Scan(&at)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return time.Time{}, nil
 	}
 	if err != nil {
-		return false, err
+		return time.Time{}, err
 	}
-	return at > 0, nil
+	if at <= 0 {
+		return time.Time{}, nil
+	}
+	return time.Unix(at, 0), nil
 }
 
 // Active returns playlists currently present in Navidrome, empty descriptions first.

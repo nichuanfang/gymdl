@@ -116,3 +116,22 @@ func TestAIEntryRoutesAndModePicker(t *testing.T) {
 		t.Fatalf("mode picker did not open from AI entry: %s", modePicker.markup)
 	}
 }
+
+func TestAIEnabledUsesDefaultOnlyWhenModeReadSucceeds(t *testing.T) {
+	api, _ := maintTestBot(t)
+	store, err := aichat.OpenStore(filepath.Join(t.TempDir(), "ai.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &BotApp{aiStore: store, cfg: &config.Config{AI: &config.AIConfig{Enable: true, DefaultMode: true}}}
+	ctx := maintContext(api, 7)
+	if !app.aiEnabled(ctx) {
+		t.Fatal("unconfigured private chat should still inherit the enabled default")
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if app.aiEnabled(ctx) {
+		t.Fatal("mode storage errors must not trigger the configured AI default")
+	}
+}

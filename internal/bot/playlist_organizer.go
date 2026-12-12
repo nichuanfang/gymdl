@@ -23,6 +23,7 @@ import (
 	"github.com/nichuanfang/gymdl/internal/gin/controller/web"
 	"github.com/nichuanfang/gymdl/internal/musiclink"
 	"github.com/nichuanfang/gymdl/internal/musicrag"
+	"github.com/nichuanfang/gymdl/internal/playlistcatalog"
 	"github.com/nichuanfang/gymdl/internal/storage"
 	"github.com/nichuanfang/gymdl/utils"
 	"github.com/sashabaranov/go-openai"
@@ -39,6 +40,7 @@ const (
 	oliveTinDownCooldown             = 10 * time.Minute
 	playlistAICooldown               = 30 * time.Minute
 	playlistOrganizerHTTPTimeout     = 35 * time.Second
+	playlistCatalogCacheTTL          = 2 * time.Minute
 	maxPlaylistOptions               = 100
 )
 
@@ -1457,6 +1459,17 @@ func (app *BotApp) startPlaylistAssignment(c tb.Context) error {
 	return app.startPlaylistAssignmentForSong(c, nil)
 }
 
+func playlistCatalogFresh(ctx context.Context, catalog *playlistcatalog.Store, now time.Time) bool {
+	if catalog == nil {
+		return false
+	}
+	syncedAt, err := catalog.LastSyncedAt(ctx)
+	if err != nil || syncedAt.IsZero() || syncedAt.After(now) {
+		return false
+	}
+	return now.Sub(syncedAt) < playlistCatalogCacheTTL
+}
+
 func (app *BotApp) startPlaylistAssignmentForSong(c tb.Context, target *pendingMusicAction) error {
 	if app.cfg == nil {
 		return c.Send("歌单整理配置不可用。")
@@ -1500,14 +1513,17 @@ func (app *BotApp) startPlaylistAssignmentForSong(c tb.Context, target *pendingM
 	}
 	if app.playlistCatalog != nil {
 		syncCtx, syncCancel := context.WithTimeout(context.Background(), playlistAssignmentTimeout)
-		live, errLive := organizer.managementPlaylists(syncCtx)
-		if errLive == nil {
-			errLive = syncManagementCatalog(syncCtx, app.playlistCatalog, live)
+		if !playlistCatalogFresh(syncCtx, app.playlistCatalog, time.Now()) {
+			live, errLive := organizer.managementPlaylists(syncCtx)
+			if errLive == nil {
+				errLive = syncManagementCatalog(syncCtx, app.playlistCatalog, live)
+			}
+			if errLive != nil {
+				syncCancel()
+				return c.Send("刷新整理目标失败，请稍后重试；尚未修改歌曲。")
+			}
 		}
 		syncCancel()
-		if errLive != nil {
-			return c.Send("刷新整理目标失败，请稍后重试；尚未修改歌曲。")
-		}
 	}
 	loadCtx, loadCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	entries, _, err := loadTidyPlaylists(loadCtx, app.playlistCatalog)

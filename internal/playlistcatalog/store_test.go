@@ -66,6 +66,24 @@ func TestApplyKeepsEditedDescriptionsAndRetiresMissingPlaylists(t *testing.T) {
 	}
 }
 
+func TestLastSyncedAtReportsZeroAndMostRecentCompleteSync(t *testing.T) {
+	store := testStore(t)
+	ctx := t.Context()
+	if got, err := store.LastSyncedAt(ctx); err != nil || !got.IsZero() {
+		t.Fatalf("unsynced timestamp = %v, %v", got, err)
+	}
+	stamp := time.Unix(1_700_000_000, 0)
+	if _, err := store.Apply(ctx, []Remote{{ID: "one", Name: "One"}}, nil, stamp); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.LastSyncedAt(ctx); err != nil || !got.Equal(stamp) {
+		t.Fatalf("last sync = %v, %v; want %v", got, err, stamp)
+	}
+	if synced, err := store.Synced(ctx); err != nil || !synced {
+		t.Fatalf("Synced compatibility = %v, %v", synced, err)
+	}
+}
+
 func TestSetDescRejectsLongTextAndInactiveRows(t *testing.T) {
 	store := testStore(t)
 	ctx := context.Background()

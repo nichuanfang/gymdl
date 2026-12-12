@@ -179,7 +179,13 @@ func (app *BotApp) aiEnabled(c tb.Context) bool {
 	}
 	userID, chatID := aiScope(c)
 	enabled, found, err := app.aiStore.ModeState(userID, chatID)
-	if err == nil && found {
+	if err != nil {
+		// A storage failure is not the same as a chat that has never picked a
+		// mode. In particular, do not turn an SQLite read error into an
+		// unexpected model request when AI is the configured default.
+		return false
+	}
+	if found {
 		return enabled
 	}
 	// ai.default_mode is documented as "private chat enters AI mode by
