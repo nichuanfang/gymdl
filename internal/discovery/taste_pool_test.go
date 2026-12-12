@@ -159,7 +159,7 @@ func TestAutomaticTasteFallsBackAndKeepsFilters(t *testing.T) {
 	}
 	request.Platform, request.Page, request.Filter = "qq", 1, TasteFilter{}
 	got, err = svc.RecommendTaste(ctx, 7, request)
-	if err != nil || got.Track == nil || got.Track.ID != daily.ID || searches != 2 {
+	if err != nil || got.Track == nil || got.Track.ID != daily.ID || searches != 1 {
 		t.Fatalf("automatic QQ fallback = %+v, err=%v searches=%d", got, err, searches)
 	}
 }
@@ -346,18 +346,141 @@ func TestQQTasteRefillAddsNewSongsForTheSameFilter(t *testing.T) {
 		t.Fatalf("first result = %+v err=%v", first, err)
 	}
 
-	svc.WarmQQTaste(7, req, *first.Track)
-	svc.WarmQQTaste(7, req, *first.Track)
-	if queued := len(svc.qqTastePool.refills); queued != 1 || searches != 1 {
+	svc.WarmTaste(7, req, *first.Track)
+	svc.WarmTaste(7, req, *first.Track)
+	if queued := len(svc.tasteBuffer.refills); queued != 1 || searches != 1 {
 		t.Fatalf("queued=%d searches=%d", queued, searches)
 	}
-	svc.refillQQTaste(ctx, <-svc.qqTastePool.refills)
-	svc.WarmQQTaste(7, req, *first.Track)
-	if len(svc.qqTastePool.refills) != 0 {
+	svc.refillTasteBuffer(ctx, <-svc.tasteBuffer.refills)
+	svc.WarmTaste(7, req, *first.Track)
+	if len(svc.tasteBuffer.refills) != 0 {
 		t.Fatal("refill cooldown did not hold")
 	}
 	next, err := svc.RecommendTaste(ctx, 7, req)
 	if err != nil || next.Track == nil || next.Track.ID != secondTrack.ID || searches != 2 {
 		t.Fatalf("refilled result = %+v err=%v searches=%d", next, err, searches)
+	}
+}
+
+func TestAutomaticTasteUsesReadyBufferBeforeSlowPreferredCatalog(t *testing.T) {
+	for _, platform := range []string{"qq", "netease"} {
+		t.Run(platform, func(t *testing.T) {
+			ctx := t.Context()
+			store := testStore(t)
+			favorite := testTrack("old", "Favorite", "Artist")
+			if _, _, err := store.Apply(ctx, 7, 7, snapshot("account", favorite), true); err != nil {
+				t.Fatal(err)
+			}
+			other := "qq"
+			if platform == other {
+				other = "netease"
+			}
+			ready := tasteTestTrack(other, "12345", "Ready", favorite.Artist)
+			svc := &Service{Store: store, Library: stubLibrary{}, SlowNetease: true, Taste: &TasteSources{
+				SearchPage: func(ctx context.Context, _ string, _ string, _ int) ([]Track, error) {
+					t.Error("buffer hit started a live search")
+					<-ctx.Done()
+					return nil, ctx.Err()
+				},
+				Daily: func(ctx context.Context) ([]Track, error) {
+					t.Error("buffer hit requested daily recommendations")
+					<-ctx.Done()
+					return nil, ctx.Err()
+				},
+			}}
+			filter := TasteFilter{Scene: "睡前"}
+			svc.tasteBuffer.add(tasteBufferKey{user: 7, platform: other, filter: filter}, []tasteChoice{{track: ready}})
+			query, cancel := context.WithTimeout(ctx, time.Second)
+			defer cancel()
+			got, err := svc.RecommendTaste(query, 7, TasteRequest{Platform: platform, AutoPlatform: true, Filter: filter})
+			if err != nil || got.Track == nil || *got.Track != ready {
+				t.Fatalf("automatic cache lookup = %+v, err=%v", got, err)
+			}
+			if len(svc.tasteBuffer.list(tasteBufferKey{user: 7, platform: other, filter: filter})) != 0 {
+				t.Fatal("consumed choice remained buffered")
+			}
+		})
+	}
+}
+
+func TestNeteaseLiveSearchKeepsNextSongBuffered(t *testing.T) {
+	store := testStore(t)
+	favorite := testTrack("old", "Favorite", "Artist")
+	if _, _, err := store.Apply(t.Context(), 7, 7, snapshot("account", favorite), true); err != nil {
+		t.Fatal(err)
+	}
+	first := tasteTestTrack("netease", "1", "First", favorite.Artist)
+	second := tasteTestTrack("netease", "2", "Second", favorite.Artist)
+	searches := 0
+	svc := &Service{Store: store, Library: stubLibrary{}, Taste: &TasteSources{SearchPage: func(context.Context, string, string, int) ([]Track, error) {
+		searches++
+		if searches > 1 {
+			t.Error("next song repeated a platform search")
+		}
+		return []Track{first, second}, nil
+	}}}
+	req := TasteRequest{Platform: "netease"}
+	got, err := svc.RecommendTaste(t.Context(), 7, req)
+	if err != nil || got.Track == nil || got.Track.ID != first.ID {
+		t.Fatalf("first = %+v, err=%v", got, err)
+	}
+	if err := store.Preference(t.Context(), 7, *got.Track, false); err != nil {
+		t.Fatal(err)
+	}
+	next, err := svc.RecommendTaste(t.Context(), 7, req)
+	if err != nil || next.Track == nil || next.Track.ID != second.ID || searches != 1 || next.Source != "netease_buffer" {
+		t.Fatalf("next = %+v, err=%v, searches=%d", next, err, searches)
+	}
+}
+
+func TestTasteWarmPreparesBothCatalogsAndPreservesNeteaseRateLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		auto, slow bool
+		want       int
+	}{
+		{name: "pinned", want: 1},
+		{name: "automatic", auto: true, want: 2},
+		{name: "rate limited NetEase", auto: true, slow: true, want: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &Service{SlowNetease: tc.slow}
+			req := TasteRequest{Platform: "qq", AutoPlatform: tc.auto, Filter: TasteFilter{Genre: "爵士"}}
+			shown := tasteTestTrack("qq", "12345", "Visible", "Artist")
+			svc.WarmTaste(7, req, shown)
+			svc.WarmTaste(7, req, shown)
+			if len(svc.tasteBuffer.refills) != tc.want {
+				t.Fatalf("queued refills = %d, want %d", len(svc.tasteBuffer.refills), tc.want)
+			}
+			for range tc.want {
+				refill := <-svc.tasteBuffer.refills
+				if refill.key.user != 7 || refill.key.filter != req.Filter || (tc.slow && refill.key.platform == "netease") {
+					t.Fatalf("refill changed scope or bypassed rate limit: %+v", refill.key)
+				}
+			}
+		})
+	}
+}
+
+func TestAutomaticTasteUsesPersistentNeteasePoolBeforeQQSearch(t *testing.T) {
+	store := testStore(t)
+	favorite := testTrack("old", "Favorite", "Artist")
+	if _, _, err := store.Apply(t.Context(), 7, 7, snapshot("account", favorite), true); err != nil {
+		t.Fatal(err)
+	}
+	ready := tasteTestTrack("netease", "12345", "Already prepared", favorite.Artist)
+	if err := store.SaveTastePool(t.Context(), 7, []Track{ready}); err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{Store: store, Library: stubLibrary{}, SlowNetease: true, Taste: &TasteSources{SearchPage: func(ctx context.Context, _ string, _ string, _ int) ([]Track, error) {
+		t.Error("ready NetEase pool was ignored in favor of a QQ search")
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}}}
+	query, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	got, err := svc.RecommendTaste(query, 7, TasteRequest{Platform: "qq", AutoPlatform: true})
+	if err != nil || got.Track == nil || *got.Track != ready || got.Source != "netease_pool" {
+		t.Fatalf("persistent pool lookup = %+v, err=%v", got, err)
 	}
 }

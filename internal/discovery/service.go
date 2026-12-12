@@ -56,7 +56,7 @@ type Service struct {
 	neteaseRefreshCursor map[string]int
 	youtubeEnrichMu      sync.Mutex
 	rediscoverPool       rediscoverBuffer
-	qqTastePool          qqTastePool
+	tasteBuffer          tasteBuffer
 	tasteRefillUser      int
 	// SlowNetease serves NetEase recommendations from a local pool. A background
 	// pass searches one artist at a time so a button click cannot burst the API.
@@ -504,6 +504,12 @@ func (s *Service) searchRediscover(ctx context.Context, user int64, platform str
 }
 
 func (s *Service) rediscoverBatch(ctx context.Context, state *recommendPick) RediscoverBatch {
+	batch := s.cachedRediscoverBatch(state)
+	batch.Tracks = s.hydrateRediscoverCovers(ctx, batch.Tracks)
+	return batch
+}
+
+func (s *Service) cachedRediscoverBatch(state *recommendPick) RediscoverBatch {
 	batch := state.batch()
 	if s != nil && s.Library != nil {
 		if reporter, ok := s.Library.(interface{ SnapshotState() LibrarySnapshotState }); ok {
@@ -512,10 +518,14 @@ func (s *Service) rediscoverBatch(ctx context.Context, state *recommendPick) Red
 			batch.LibrarySnapshotAt = snapshot.LoadedAt
 		}
 	}
-	batch.Tracks = s.hydrateNeteaseCovers(ctx, batch.Tracks, len(batch.Tracks))
+	return batch
+}
+
+func (s *Service) hydrateRediscoverCovers(ctx context.Context, tracks []Track) []Track {
+	tracks = s.hydrateNeteaseCovers(ctx, tracks, len(tracks))
 	// Rediscover displays one track at a time.
-	if len(batch.Tracks) == 1 {
-		track := &batch.Tracks[0]
+	if len(tracks) == 1 {
+		track := &tracks[0]
 		if loader, ok := s.Provider.(interface {
 			QQCover(context.Context, string) (string, error)
 		}); ok && track.Platform == "qq" && qqmusic.ValidSongMID(track.ID) && qqmusic.AlbumCoverID(track.CoverURL) == "" {
@@ -527,7 +537,7 @@ func (s *Service) rediscoverBatch(ctx context.Context, state *recommendPick) Red
 			}
 		}
 	}
-	return batch
+	return tracks
 }
 
 func (s *Service) rankRediscover(ctx context.Context, user int64, platform string, state *recommendPick, enrichYouTube bool) ([]Track, error) {
@@ -704,6 +714,7 @@ type recommendPick struct {
 	excludedDuplicate map[string]struct{}
 	excludedOther     map[string]struct{}
 	unavailable       map[string]struct{}
+	onPick            func(rediscoverCandidate)
 }
 
 func newRecommendPick(exclusions map[string]string) *recommendPick {
@@ -789,6 +800,9 @@ func (s *Service) pickTracks(ctx context.Context, state *recommendPick, ranked [
 		resolved.LastPlayed = t.LastPlayed
 		resolved.Favorite = t.Favorite
 		state.picks = append(state.picks, rediscoverCandidate{source: t, track: resolved})
+		if state.onPick != nil {
+			state.onPick(state.picks[len(state.picks)-1])
+		}
 		if platform == "" {
 			state.artists[Normalize(t.Artist)]++
 		}
@@ -1026,7 +1040,7 @@ func (s *Service) Run(ctx context.Context) error {
 		polls.Add(1)
 		go func() {
 			defer polls.Done()
-			s.runQQTasteRefills(ctx)
+			s.runTasteBufferRefills(ctx)
 		}()
 	}
 	defer polls.Wait()

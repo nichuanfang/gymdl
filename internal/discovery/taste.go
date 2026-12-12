@@ -71,6 +71,28 @@ func (s *Service) RecommendTaste(ctx context.Context, user int64, req TasteReque
 	if !req.AutoPlatform || req.Platform == TasteBoth {
 		return s.recommendTasteOnPlatform(ctx, user, req, profile)
 	}
+	if strings.TrimSpace(req.SeedArtist) == "" {
+		other := "qq"
+		if req.Platform == other {
+			other = "netease"
+		}
+		// Check both catalogs before any live search or daily request. A
+		// random platform draw must not hide stock that is already ready.
+		for _, platform := range []string{req.Platform, other} {
+			cached := req
+			cached.Platform = platform
+			result, err := s.takeBufferedTaste(ctx, user, cached, profile)
+			if err != nil || result.Track != nil {
+				return result, err
+			}
+		}
+		if s.SlowNetease {
+			result, err := s.recommendNeteaseTaste(ctx, user, req, profile, true)
+			if err != nil || result.Track != nil {
+				return result, err
+			}
+		}
+	}
 	// Leave time for the other catalog if the first search is slow.
 	primary, cancel := context.WithTimeout(ctx, 25*time.Second)
 	result, err := s.recommendTasteOnPlatform(primary, user, req, profile)
@@ -107,8 +129,8 @@ func (s *Service) recommendTasteOnPlatform(ctx context.Context, user int64, req 
 	if s.SlowNetease && req.Platform == "netease" {
 		return s.recommendPooledTaste(ctx, user, req, profile)
 	}
-	if req.Platform == "qq" {
-		return s.recommendQQTaste(ctx, user, req, profile)
+	if req.Platform == "qq" || req.Platform == "netease" {
+		return s.recommendSearchTaste(ctx, user, req, profile)
 	}
 	platforms := []string{req.Platform}
 	if req.Platform == TasteBoth {

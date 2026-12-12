@@ -372,6 +372,10 @@ func (s *Service) tasteRefillArtists(ctx context.Context, user int64) []tasteArt
 }
 
 func (s *Service) recommendPooledTaste(ctx context.Context, user int64, req TasteRequest, profile tasteProfile) (TasteResult, error) {
+	return s.recommendNeteaseTaste(ctx, user, req, profile, false)
+}
+
+func (s *Service) recommendNeteaseTaste(ctx context.Context, user int64, req TasteRequest, profile tasteProfile, cachedOnly bool) (TasteResult, error) {
 	queued, err := s.Store.ListTastePool(ctx, user, "netease", tastePoolTarget)
 	if err != nil {
 		return TasteResult{}, fmt.Errorf("暂时读不到备好的推荐")
@@ -380,18 +384,28 @@ func (s *Service) recommendPooledTaste(ctx context.Context, user int64, req Tast
 	if req.Filter != (TasteFilter{}) {
 		index = s.tasteLocalTags(ctx, profile.known)
 	}
-	track, err := s.pickNeteaseTaste(ctx, user, queued, req.Filter, profile, index, true)
+	track, err := s.pickNeteaseTaste(ctx, user, queued, req.Filter, profile, index, true, !cachedOnly)
 	if err != nil {
 		return TasteResult{}, err
 	}
 	if track != nil {
 		return TasteResult{Track: track, Reason: "来自你常听或收藏的艺人", Source: "netease_pool"}, nil
 	}
-	dailyCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	daily, dailyErr := s.dailyTracks(dailyCtx)
-	cancel()
+	var daily []Track
+	var dailyErr error
+	if cachedOnly {
+		var day, cachedErr string
+		daily, day, _, cachedErr, _ = s.Store.LoadDailyCache(ctx, "netease")
+		if day != tasteDailyDate() || cachedErr != "" {
+			return TasteResult{}, nil
+		}
+	} else {
+		dailyCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		daily, dailyErr = s.dailyTracks(dailyCtx)
+		cancel()
+	}
 	if dailyErr == nil {
-		track, err = s.pickNeteaseTaste(ctx, user, daily, req.Filter, profile, index, false)
+		track, err = s.pickNeteaseTaste(ctx, user, daily, req.Filter, profile, index, false, !cachedOnly)
 		if err != nil {
 			return TasteResult{}, err
 		}
@@ -399,10 +413,13 @@ func (s *Service) recommendPooledTaste(ctx context.Context, user int64, req Tast
 			return TasteResult{Track: track, Reason: "来自网易云每日推荐", Source: "netease_daily"}, nil
 		}
 	}
+	if cachedOnly {
+		return TasteResult{}, nil
+	}
 	return TasteResult{Notice: s.pooledTasteNotice(ctx, dailyErr)}, nil
 }
 
-func (s *Service) pickNeteaseTaste(ctx context.Context, user int64, tracks []Track, filter TasteFilter, profile tasteProfile, index tasteTagIndex, pooled bool) (*Track, error) {
+func (s *Service) pickNeteaseTaste(ctx context.Context, user int64, tracks []Track, filter TasteFilter, profile tasteProfile, index tasteTagIndex, pooled, hydrate bool) (*Track, error) {
 	candidates := make([]tasteCandidate, 0, len(tracks))
 	for _, track := range tracks {
 		eligible := profile.exclusions[Identity(track)] == "" && verifiedTasteTrack(track, "netease", track.Artist) &&
@@ -440,8 +457,11 @@ func (s *Service) pickNeteaseTaste(ctx context.Context, user int64, tracks []Tra
 				return nil, fmt.Errorf("暂时读不到备好的推荐")
 			}
 		}
-		selected := s.hydrateNeteaseCovers(ctx, []Track{candidate.track}, 1)
-		return &selected[0], nil
+		track := candidate.track
+		if hydrate {
+			track = s.hydrateNeteaseCovers(ctx, []Track{track}, 1)[0]
+		}
+		return &track, nil
 	}
 	return nil, nil
 }
@@ -450,7 +470,7 @@ func (s *Service) dailyTracks(ctx context.Context) ([]Track, error) {
 	if s.Taste == nil || s.Taste.Daily == nil {
 		return nil, errors.New("每日推荐不可用")
 	}
-	today := time.Now().In(time.FixedZone("CST", 8*3600)).Format("2006-01-02")
+	today := tasteDailyDate()
 	if tracks, day, fetched, cachedErr, ok := s.Store.LoadDailyCache(ctx, "netease"); ok && day == today {
 		if cachedErr == "" {
 			return tracks, nil
@@ -468,6 +488,10 @@ func (s *Service) dailyTracks(ctx context.Context) ([]Track, error) {
 		return tracks, nil
 	}
 	return tracks, nil
+}
+
+func tasteDailyDate() string {
+	return time.Now().In(time.FixedZone("CST", 8*3600)).Format("2006-01-02")
 }
 
 func (s *Service) pooledTasteNotice(ctx context.Context, dailyErr error) string {

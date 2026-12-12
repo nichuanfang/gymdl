@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -233,5 +234,117 @@ func closeUnlessClosed(ch chan struct{}) {
 	case <-ch:
 	default:
 		close(ch)
+	}
+}
+
+func TestAutomaticRediscoverUsesOtherBufferBeforeSlowSearch(t *testing.T) {
+	for _, platform := range []string{"qq", "netease"} {
+		t.Run(platform, func(t *testing.T) {
+			other := "qq"
+			if platform == other {
+				other = "netease"
+			}
+			track := tasteTestTrack(other, "12345", "Ready", "Artist")
+			service := &Service{Store: testStore(t), Library: stubLibrary{}, History: func(ctx context.Context) ([]Track, error) {
+				t.Error("cache hit requested listening history")
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}}
+			pool := &service.rediscoverPool
+			pool.queueLocked()
+			pool.entries[rediscoverPoolKey{user: 7, platform: other}] = &rediscoverPoolEntry{
+				candidates: []bufferedRediscoverCandidate{{rediscoverCandidate: rediscoverCandidate{source: track, track: track}, expires: time.Now().Add(time.Minute)}},
+			}
+			query, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			got, err := service.RediscoverAutoAfter(query, 7, platform, 1, nil)
+			if err != nil || len(got.Tracks) != 1 || got.Tracks[0] != track {
+				t.Fatalf("automatic cache lookup = %+v, err=%v", got, err)
+			}
+		})
+	}
+}
+
+func TestRediscoverCanConsumeFirstCandidateWhileRefillIsStillSearching(t *testing.T) {
+	first := testTrack("1", "First ready", "Artist")
+	second := testTrack("2", "Still searching", "Artist")
+	first.Plays, second.Plays = 20, 10
+	blocked, release := make(chan struct{}), make(chan struct{})
+	var blockedOnce sync.Once
+	workerCtx, stop := context.WithCancel(t.Context())
+	service := &Service{Store: testStore(t), Library: stubLibrary{}, History: func(context.Context) ([]Track, error) {
+		return []Track{first, second}, nil
+	}, Provider: &countingProvider{resolveOn: func(track Track, platform string) (Track, error) {
+		if track.ID == second.ID {
+			blockedOnce.Do(func() { close(blocked) })
+			select {
+			case <-release:
+			case <-workerCtx.Done():
+				return Track{}, workerCtx.Err()
+			}
+		}
+		track.Platform = platform
+		return track, nil
+	}}}
+	done := make(chan struct{})
+	go func() { defer close(done); service.runRediscoverRefills(workerCtx) }()
+	defer func() { stop(); closeUnlessClosed(release); <-done }()
+	service.WarmRediscover(7, "qq", testTrack("shown", "Visible", "Artist"))
+	select {
+	case <-blocked:
+	case <-time.After(3 * time.Second):
+		t.Fatal("refill did not reach the slow second candidate")
+	}
+	query, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	got, err := service.RediscoverBuffered(query, 7, "qq", 1)
+	if err != nil || len(got.Tracks) != 1 || got.Tracks[0].ID != first.ID {
+		t.Fatalf("partial refill lookup = %+v, err=%v", got, err)
+	}
+	key := rediscoverPoolKey{user: 7, platform: "qq"}
+	if len(service.rediscoverPool.snapshot(key)) != 0 {
+		t.Fatal("consumed candidate remained in the buffer")
+	}
+}
+
+type rediscoverCoverProvider struct {
+	countingProvider
+	cover func(context.Context, string) (string, error)
+}
+
+func (p *rediscoverCoverProvider) QQCover(ctx context.Context, mid string) (string, error) {
+	return p.cover(ctx, mid)
+}
+
+func TestRediscoverDoesNotWaitForBackgroundArtwork(t *testing.T) {
+	track := tasteTestTrack("qq", "0029Odqi2cHY2K", "Ready without cover", "Artist")
+	started := make(chan struct{})
+	var coverCalls atomic.Int32
+	workerCtx, stop := context.WithCancel(t.Context())
+	service := &Service{Store: testStore(t), Library: stubLibrary{}, History: func(context.Context) ([]Track, error) {
+		return []Track{track}, nil
+	}, Provider: &rediscoverCoverProvider{countingProvider: countingProvider{resolveOn: func(track Track, _ string) (Track, error) {
+		return track, nil
+	}}, cover: func(ctx context.Context, _ string) (string, error) {
+		if coverCalls.Add(1) == 1 {
+			close(started)
+		}
+		<-ctx.Done()
+		return "", ctx.Err()
+	}}}
+	done := make(chan struct{})
+	go func() { defer close(done); service.runRediscoverRefills(workerCtx) }()
+	defer func() { stop(); <-done }()
+	service.WarmRediscover(7, "qq", testTrack("shown", "Visible", "Artist"))
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("background artwork did not start")
+	}
+	query, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	got, err := service.RediscoverBuffered(query, 7, "qq", 1)
+	if err != nil || len(got.Tracks) != 1 || got.Tracks[0] != track || query.Err() != nil || coverCalls.Load() != 1 {
+		t.Fatalf("cache waited for artwork: result=%+v err=%v calls=%d", got, err, coverCalls.Load())
 	}
 }

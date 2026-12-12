@@ -388,21 +388,9 @@ func (app *BotApp) startRediscover(c tb.Context, platform string, args []string,
 		var batch discovery.RediscoverBatch
 		var findErr error
 		if autoPlatform {
-			first, stop := context.WithTimeout(ctx, 25*time.Second)
-			batch, findErr = app.discovery.RediscoverAfter(first, user, preferred, limit, seenTracks)
-			stop()
-			if len(batch.Tracks) == 0 {
-				other := otherDiscoveryPlatform(preferred)
-				second, stop := context.WithTimeout(ctx, 25*time.Second)
-				fallback, fallbackErr := app.discovery.RediscoverAfter(second, user, other, limit, seenTracks)
-				stop()
-				if len(fallback.Tracks) > 0 {
-					batch, findErr, platform = fallback, nil, other
-				} else if fallbackErr != nil {
-					findErr = fallbackErr
-				} else if batch.Unavailable > 0 || fallback.Unavailable > 0 {
-					findErr = discovery.ErrRecordingSearchIncomplete
-				}
+			batch, findErr = app.discovery.RediscoverAutoAfter(ctx, user, preferred, limit, seenTracks)
+			if len(batch.Tracks) > 0 {
+				platform = batch.Tracks[0].Platform
 			}
 		} else {
 			batch, findErr = app.discovery.RediscoverAfter(ctx, user, platform, limit, seenTracks)
@@ -450,6 +438,9 @@ func (app *BotApp) startRediscover(c tb.Context, platform string, args []string,
 			}
 		}
 		app.discovery.WarmRediscover(user, platform, batch.Tracks[0])
+		if autoPlatform {
+			app.discovery.WarmRediscover(user, otherDiscoveryPlatform(platform), batch.Tracks[0])
+		}
 	})
 	return nil
 }

@@ -30,7 +30,8 @@ type rediscoverPoolKey struct {
 
 type bufferedRediscoverCandidate struct {
 	rediscoverCandidate
-	expires time.Time
+	expires        time.Time
+	coverScheduled bool
 }
 
 type rediscoverPoolEntry struct {
@@ -88,7 +89,10 @@ func (p *rediscoverBuffer) remove(key rediscoverPoolKey, candidate bufferedRedis
 		return false
 	}
 	for i, current := range entry.candidates {
-		if candidate == current {
+		// Artwork may be enriched after the snapshot was read. Match the
+		// immutable slot so enrichment cannot turn a cache hit into a search.
+		if candidate.source == current.source && candidate.track.ID == current.track.ID &&
+			candidate.track.Platform == current.track.Platform && candidate.expires.Equal(current.expires) {
 			entry.candidates = slices.Delete(entry.candidates, i, i+1)
 			return true
 		}
@@ -104,10 +108,18 @@ func (s *Service) RediscoverBuffered(ctx context.Context, user int64, platform s
 
 // RediscoverAfter also excludes tracks already on the current Telegram card.
 func (s *Service) RediscoverAfter(ctx context.Context, user int64, platform string, limit int, seen []Track) (RediscoverBatch, error) {
+	return s.rediscoverAfter(ctx, user, platform, limit, seen, false)
+}
+
+// RediscoverAutoAfter checks both buffers before starting a catalog search.
+func (s *Service) RediscoverAutoAfter(ctx context.Context, user int64, platform string, limit int, seen []Track) (RediscoverBatch, error) {
+	return s.rediscoverAfter(ctx, user, platform, limit, seen, true)
+}
+
+func (s *Service) rediscoverAfter(ctx context.Context, user int64, platform string, limit int, seen []Track, auto bool) (RediscoverBatch, error) {
 	if err := validateRediscoverRequest(platform, limit); err != nil {
 		return RediscoverBatch{}, err
 	}
-	key := rediscoverPoolKey{user: user, platform: platform}
 	hardExclusions, shownAt, err := s.Store.exclusionsWithShown(ctx, user, true, true)
 	if err != nil {
 		return RediscoverBatch{}, err
@@ -130,6 +142,52 @@ func (s *Service) RediscoverAfter(ctx context.Context, user int64, platform stri
 		}
 	}
 	state := newRecommendPickWithShown(exclusions, shownAt)
+	platforms := []string{platform}
+	if auto {
+		other := "qq"
+		if platform == other {
+			other = "netease"
+		}
+		platforms = append(platforms, other)
+	}
+	for _, catalog := range platforms {
+		found, err := s.takeRediscover(ctx, user, catalog, state, hardExclusions)
+		if err != nil {
+			return RediscoverBatch{}, err
+		}
+		if found {
+			// Covers were prepared by the worker. A click must not wait for
+			// optional artwork requests, even when the provider is unavailable.
+			return s.cachedRediscoverBatch(state), nil
+		}
+	}
+	if !auto {
+		return s.searchRediscover(ctx, user, platform, limit, state)
+	}
+	var batch RediscoverBatch
+	var lastErr error
+	incomplete := false
+	for _, catalog := range platforms {
+		query, cancel := context.WithTimeout(ctx, 25*time.Second)
+		result, err := s.searchRediscover(query, user, catalog, limit, newRecommendPickWithShown(exclusions, shownAt))
+		cancel()
+		if len(result.Tracks) > 0 || ctx.Err() != nil {
+			return result, err
+		}
+		batch = result
+		if err != nil {
+			lastErr = err
+		}
+		incomplete = incomplete || result.Unavailable > 0
+	}
+	if lastErr == nil && incomplete {
+		lastErr = ErrRecordingSearchIncomplete
+	}
+	return batch, lastErr
+}
+
+func (s *Service) takeRediscover(ctx context.Context, user int64, platform string, state *recommendPick, hardExclusions map[string]string) (bool, error) {
+	key := rediscoverPoolKey{user: user, platform: platform}
 	for _, candidate := range s.rediscoverPool.snapshot(key) {
 		// Rediscover refresh ordering changes, but buffered candidates must
 		// still honor the normal 30-day display exclusion.
@@ -145,17 +203,22 @@ func (s *Service) RediscoverAfter(ctx context.Context, user int64, platform stri
 		}
 		eligible, err := s.checkBufferedRediscover(ctx, state, user, candidate.rediscoverCandidate)
 		if err != nil {
-			return RediscoverBatch{}, err
+			return false, err
 		}
 		if err := ctx.Err(); err != nil {
-			return RediscoverBatch{}, err
+			return false, err
 		}
 		if s.rediscoverPool.remove(key, candidate) && eligible {
 			state.picks = append(state.picks, candidate.rediscoverCandidate)
-			return s.rediscoverBatch(ctx, state), nil
+			// Candidates prepared by the worker never repeat optional artwork
+			// requests, including when background enrichment is still running.
+			if !candidate.coverScheduled {
+				state.picks[len(state.picks)-1].track = s.hydrateRediscoverCovers(ctx, []Track{candidate.track})[0]
+			}
+			return true, nil
 		}
 	}
-	return s.searchRediscover(ctx, user, platform, limit, state)
+	return false, nil
 }
 
 func (s *Service) checkBufferedRediscover(ctx context.Context, state *recommendPick, user int64, candidate rediscoverCandidate) (bool, error) {
@@ -230,7 +293,6 @@ func (s *Service) runRediscoverRefills(ctx context.Context) {
 
 func (s *Service) refillRediscover(ctx context.Context, request rediscoverRefill) {
 	pool, key := &s.rediscoverPool, request.key
-	var added []rediscoverCandidate
 	defer func() {
 		pool.mu.Lock()
 		defer pool.mu.Unlock()
@@ -238,15 +300,6 @@ func (s *Service) refillRediscover(ctx context.Context, request rediscoverRefill
 		pool.pruneLocked(now)
 		entry := pool.entries[key]
 		entry.filling = false
-		for _, candidate := range added {
-			if len(entry.candidates) >= rediscoverPoolTarget {
-				break
-			}
-			entry.candidates = append(entry.candidates, bufferedRediscoverCandidate{
-				rediscoverCandidate: candidate,
-				expires:             now.Add(rediscoverPoolTTL),
-			})
-		}
 		if len(entry.candidates) < rediscoverPoolTarget {
 			entry.retryAfter = now.Add(rediscoverRefillCooldown)
 		}
@@ -270,7 +323,34 @@ func (s *Service) refillRediscover(ctx context.Context, request rediscoverRefill
 		state.picks = append(state.picks, candidate.rediscoverCandidate)
 		state.exclusions[Identity(candidate.source)] = ExcludedOther
 	}
-	kept := len(state.picks)
+	state.onPick = func(candidate rediscoverCandidate) {
+		if !candidate.track.Verified || candidate.track.URL == "" || candidate.track.Platform != key.platform {
+			return
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		buffered := bufferedRediscoverCandidate{rediscoverCandidate: candidate, expires: time.Now().Add(rediscoverPoolTTL), coverScheduled: true}
+		pool.mu.Lock()
+		entry := pool.entries[key]
+		if len(entry.candidates) >= rediscoverPoolTarget {
+			pool.mu.Unlock()
+			return
+		}
+		entry.candidates = append(entry.candidates, buffered)
+		pool.mu.Unlock()
+		// Make the playable candidate available before fetching optional art.
+		// If a click consumes it meanwhile, the enrichment is simply discarded.
+		enriched := s.hydrateRediscoverCovers(query, []Track{candidate.track})[0]
+		pool.mu.Lock()
+		defer pool.mu.Unlock()
+		for i, current := range entry.candidates {
+			if current == buffered {
+				entry.candidates[i].track = enriched
+				break
+			}
+		}
+	}
 	ranked, err := s.rankRediscover(query, key.user, key.platform, state, false)
 	if err == nil {
 		// One small search budget per round keeps background traffic bounded.
@@ -278,13 +358,5 @@ func (s *Service) refillRediscover(ctx context.Context, request rediscoverRefill
 	}
 	if err != nil && query.Err() == nil {
 		utils.WarnWithFormat("[Discovery] 遗珠候选补充失败 platform=%s", key.platform)
-	}
-	if ctx.Err() != nil {
-		return
-	}
-	for _, candidate := range state.picks[kept:] {
-		if candidate.track.Verified && candidate.track.URL != "" && candidate.track.Platform == key.platform {
-			added = append(added, candidate)
-		}
 	}
 }
