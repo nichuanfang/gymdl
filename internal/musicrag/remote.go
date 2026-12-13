@@ -103,7 +103,7 @@ func (e OpenAIEmbedder) Embed(ctx context.Context, text string) ([]float32, erro
 			Embedding []float32 `json:"embedding"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(response, &parsed); err != nil || len(parsed.Data) == 0 || len(parsed.Data[0].Embedding) != vectorDimensions {
+	if err := json.Unmarshal(response, &parsed); err != nil || len(parsed.Data) != 1 || len(parsed.Data[0].Embedding) != vectorDimensions {
 		return nil, fmt.Errorf("嵌入维度不是 %d", vectorDimensions)
 	}
 	return parsed.Data[0].Embedding, nil

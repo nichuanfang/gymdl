@@ -49,7 +49,7 @@ func registerTasks(c *config.Config, scheduler gocron.Scheduler, emptyTrash func
 		newTask("importMusicRAG", "启动时一次", scheduler, gocron.OneTimeJob(gocron.OneTimeJobStartImmediately()), gocron.NewTask(importMusicRAG, c))
 	}
 	if musicLibraryIndexConfigured(c) {
-		newTask("indexMusicLibrary", "每天 04:20", scheduler, gocron.DailyJob(1, gocron.NewAtTimes(gocron.NewAtTime(4, 20, 0))), gocron.NewTask(indexMusicLibrary, c))
+		newTask("indexMusicLibrary", "每 30 分钟（最多 20 首）", scheduler, gocron.DurationJob(30*time.Minute), gocron.NewTask(indexMusicLibrary, c), gocron.WithSingletonMode(gocron.LimitModeReschedule))
 	}
 	if scrobbleSyncConfigured(c) {
 		newTask("syncScrobbles", "每天 04:05", scheduler, gocron.DailyJob(1, gocron.NewAtTimes(gocron.NewAtTime(4, 5, 0))), gocron.NewTask(syncScrobbles, c))

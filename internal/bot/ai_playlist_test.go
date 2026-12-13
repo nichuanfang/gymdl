@@ -681,8 +681,8 @@ func TestAIPlaylistPlannerFailureDoesNotFillCandidates(t *testing.T) {
 func TestPreparePlaylistCandidatesKeepsInstrumentalWhenEnough(t *testing.T) {
 	candidates := []aiPlaylistCandidate{
 		{ID: "vocal-high", Language: "国语", VectorScore: 0.99},
-		{ID: "pure-1", Language: "纯音乐", VectorScore: 0.80},
-		{ID: "pure-2", Language: "instrumental", VectorScore: 0.70},
+		{ID: "pure-1", Language: "纯音乐", Verified: map[string]string{"vocals": "instrumental"}, VectorScore: 0.80},
+		{ID: "pure-2", Language: "instrumental", Verified: map[string]string{"vocals": "instrumental"}, VectorScore: 0.70},
 		{ID: "vocal-low", Language: "英语", VectorScore: 0.60},
 	}
 	kept := preparePlaylistCandidates(candidates, aiPlaylistSemanticQuery{PreferInstrumental: true}, 2)
@@ -782,13 +782,13 @@ func TestRetrieveKeepsInstrumentalFilterWhenResultsAreFew(t *testing.T) {
 			}
 			pineconeBodies = append(pineconeBodies, request)
 			matches := []any{
-				map[string]any{"score": 0.82, "metadata": map[string]any{"id": "pure-song", "title": "Night", "artist": "A", "language": "纯音乐"}},
+				map[string]any{"score": 0.82, "metadata": map[string]any{"id": "pure-song", "title": "Night", "artist": "A", "language": "纯音乐", "verified_fields": `{"vocals":"instrumental"}`}},
 				map[string]any{"score": 0.2, "metadata": map[string]any{"id": "weak-song", "title": "Noise", "artist": "B", "language": "纯音乐"}},
 			}
 			if len(pineconeBodies) > 1 {
 				matches = []any{
 					map[string]any{"score": 0.91, "metadata": map[string]any{"id": "vocal-song", "title": "Voice", "artist": "C", "language": "国语"}},
-					map[string]any{"score": 0.82, "metadata": map[string]any{"id": "pure-song", "title": "Night", "artist": "A", "language": "纯音乐"}},
+					map[string]any{"score": 0.82, "metadata": map[string]any{"id": "pure-song", "title": "Night", "artist": "A", "language": "纯音乐", "verified_fields": `{"vocals":"instrumental"}`}},
 				}
 			}
 			writeJSON(t, w, map[string]any{"matches": matches})
@@ -1064,9 +1064,9 @@ func TestCriticTruncationKeepsTheGuardedArrangement(t *testing.T) {
 
 func TestRuleFallbackKeepsFusedRankOrder(t *testing.T) {
 	plan := rulePlaylistPlan([]aiPlaylistCandidate{
-		{ID: "a", Artist: "A", Genre: "rock", Language: "国语", VectorScore: 0.0164},
-		{ID: "b", Artist: "B", Genre: "jazz", Language: "国语", VectorScore: 0.0161},
-		{ID: "c", Artist: "C", Genre: "rock", Language: "国语", VectorScore: 0.0150},
+		{ID: "a", Artist: "A", Genre: "rock", Language: "国语", VectorScore: 0.0164, FusionScore: 0.0164},
+		{ID: "b", Artist: "B", Genre: "jazz", Language: "国语", VectorScore: 0.0161, FusionScore: 0.0161},
+		{ID: "c", Artist: "C", Genre: "rock", Language: "国语", VectorScore: 0.0150, FusionScore: 0.0150},
 	}, 3, "安静")
 	if !reflect.DeepEqual(playlistPlanIDs(plan), []string{"a", "b", "c"}) {
 		t.Fatalf("fused scores were split by the cosine gap: %#v", playlistPlanIDs(plan))
@@ -1349,7 +1349,7 @@ func TestRecallSimilarFusesAnExtraThemeWithoutDroppingTheSeedFloor(t *testing.T)
 		switch r.URL.Path {
 		case "/v1/chat/completions":
 			chats++
-			writeChatResponse(t, w, `{"vector_query":"再安静一点的钢琴和人声","prefer_instrumental":true}`)
+			writeChatResponse(t, w, `{"vector_query":"再安静一点的钢琴和人声","prefer_instrumental":false}`)
 		case "/v1/embeddings":
 			vector := testVector(0.2)
 			writeJSON(t, w, map[string]any{"object": "list", "data": []any{map[string]any{"object": "embedding", "index": 0, "embedding": vector}}})

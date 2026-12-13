@@ -26,7 +26,7 @@ type Embedder interface {
 }
 
 // Vectors stores one song document. ID is the Navidrome music_id.
-// Delete drops an older vector with the same metadata id before a manual re-embed.
+// Replacements use Upsert with a stable ID; Delete is reserved for removed tracks.
 type Vectors interface {
 	Upsert(ctx context.Context, id string, values []float32, metadata map[string]string) error
 	Delete(context.Context, string) error
@@ -66,12 +66,6 @@ func indexOne(ctx context.Context, store *Store, classify Classifier, embed Embe
 			_ = store.Mark(ctx, Song{MusicID: song.MusicID, Status: StatusFailed, Error: err.Error()})
 			return err
 		}
-	} else if err := vectors.Delete(ctx, song.MusicID); err != nil {
-		_ = store.Mark(ctx, Song{
-			MusicID: song.MusicID, Genre: song.Genre, Mood: song.Mood, Language: song.Language,
-			Description: song.Description, Status: StatusFailed, Error: err.Error(),
-		})
-		return err
 	}
 	text := DocumentText(song, meta)
 	values, err := embed.Embed(ctx, text)

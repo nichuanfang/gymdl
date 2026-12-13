@@ -53,3 +53,16 @@ func TestOliveTinLibraryReadsSongsAll(t *testing.T) {
 		t.Fatalf("songs=%#v err=%v", songs, err)
 	}
 }
+
+func TestSyncLibraryValidatesWholeSnapshotBeforeWriting(t *testing.T) {
+	store := openTestStore(t)
+	if _, _, err := SyncLibrary(t.Context(), store, []LibrarySong{{ID: "valid"}, {ID: "bad id"}}); err == nil {
+		t.Fatal("invalid snapshot accepted")
+	}
+	if store.Count(t.Context()) != 0 {
+		t.Fatal("partial snapshot persisted")
+	}
+	if _, _, err := SyncLibrary(t.Context(), store, []LibrarySong{{ID: "valid"}, {ID: "valid"}}); err == nil {
+		t.Fatal("duplicate snapshot accepted")
+	}
+}

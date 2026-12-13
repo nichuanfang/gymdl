@@ -97,7 +97,7 @@ func TestIndexPendingUsesManualMetaAndRetriesFailedRows(t *testing.T) {
 	classify := &countingClassify{}
 	vectors := &fakeVectors{}
 	done, err := IndexPending(ctx, store, classify, &fakeEmbed{}, vectors, 10)
-	if err != nil || done != 1 || classify.calls != 0 || len(vectors.ids) != 1 || len(vectors.deleted) != 1 || vectors.deleted[0] != "manual" {
+	if err != nil || done != 1 || classify.calls != 0 || len(vectors.ids) != 1 || len(vectors.deleted) != 0 {
 		t.Fatalf("done=%d err=%v calls=%d ids=%v deleted=%v", done, err, classify.calls, vectors.ids, vectors.deleted)
 	}
 	if !stringsContains(vectors.texts[0], "介绍:已有简介") {
@@ -105,23 +105,16 @@ func TestIndexPendingUsesManualMetaAndRetriesFailedRows(t *testing.T) {
 	}
 }
 
-func TestIndexPendingKeepsGoingWhenManualVectorDeleteFails(t *testing.T) {
+func TestIndexPendingReplacesWithoutDeletingOldVector(t *testing.T) {
 	store := openTestStore(t)
-	ctx := context.Background()
-	if err := store.Enqueue(ctx, Song{MusicID: "new", Title: "新", Artist: "歌手", Status: StatusPending}); err != nil {
-		t.Fatal(err)
-	}
+	ctx := t.Context()
 	if err := store.Enqueue(ctx, Song{MusicID: "old", Title: "旧", Genre: "流行", Mood: "忧伤", Language: "国语", Description: "简介", Status: StatusFailed}); err != nil {
 		t.Fatal(err)
 	}
-	vectors := &fakeVectors{deleteErr: errors.New("文档删除失败")}
-	done, err := IndexPending(ctx, store, fakeClassify{}, &fakeEmbed{}, vectors, 10)
-	if err == nil || done != 1 || len(vectors.ids) != 1 || vectors.ids[0] != "new" {
-		t.Fatalf("done=%d err=%v ids=%v", done, err, vectors.ids)
-	}
-	rows, err := store.Indexable(ctx, 10)
-	if err != nil || len(rows) != 1 || rows[0].MusicID != "old" || rows[0].Status != StatusFailed || rows[0].Description != "简介" || rows[0].Error == "" {
-		t.Fatalf("failed manual row was not kept for retry: %#v err=%v", rows, err)
+	vectors := &fakeVectors{deleteErr: errors.New("must not delete")}
+	done, err := IndexPending(ctx, store, &countingClassify{}, &fakeEmbed{}, vectors, 10)
+	if err != nil || done != 1 || len(vectors.ids) != 1 || len(vectors.deleted) != 0 {
+		t.Fatalf("done=%d err=%v vectors=%+v", done, err, vectors)
 	}
 }
 

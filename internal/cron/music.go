@@ -2,17 +2,24 @@ package cron
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nichuanfang/gymdl/config"
+	"github.com/nichuanfang/gymdl/internal/aichat"
+	"github.com/nichuanfang/gymdl/internal/musicinfo"
 	"github.com/nichuanfang/gymdl/internal/musicrag"
 	"github.com/nichuanfang/gymdl/internal/scrobble"
 	"github.com/nichuanfang/gymdl/internal/storage"
+	"github.com/nichuanfang/gymdl/utils"
 )
 
 const libraryIndexBatch = 20
+
+var libraryIndexMu sync.Mutex
 
 func musicRAGImportConfigured(c *config.Config) bool {
 	return c != nil && c.N8NConfig != nil &&
@@ -67,6 +74,10 @@ func indexMusicLibrary(c *config.Config) error {
 	if !musicLibraryIndexConfigured(c) {
 		return nil
 	}
+	if !libraryIndexMu.TryLock() {
+		return nil
+	}
+	defer libraryIndexMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
 	store, err := musicrag.Open(storage.DefaultDatabasePath)
@@ -106,11 +117,52 @@ func indexMusicLibrary(c *config.Config) error {
 	if embedModel == "" {
 		embedModel = "text-embedding-3-small"
 	}
-	_, err = musicrag.IndexLibrary(ctx, store, songs,
-		musicrag.ChatClassifier{BaseURL: c.AI.BaseUrl, APIKey: c.AI.ApiKey, Model: c.AI.Model, Client: client},
-		musicrag.OpenAIEmbedder{BaseURL: embedBase, APIKey: embedKey, Model: embedModel, Client: client},
-		musicrag.Pinecone{Host: c.AIPlaylist.PineconeHost, APIKey: c.AIPlaylist.PineconeAPIKey, Namespace: c.AIPlaylist.PineconeNamespace, Client: client},
-		libraryIndexBatch)
+	vectors := musicrag.Pinecone{Host: c.AIPlaylist.PineconeHost, APIKey: c.AIPlaylist.PineconeAPIKey, Namespace: c.AIPlaylist.PineconeNamespace, Client: client}
+	// Synchronize and clean removed tracks without invoking the legacy classifier.
+	_, stale, err := musicrag.SyncLibrary(ctx, store, songs)
+	if err != nil {
+		return err
+	}
+	var cleanupFailed bool
+	for _, id := range stale {
+		if err := vectors.Delete(ctx, id); err != nil {
+			cleanupFailed = true
+			continue
+		}
+		if err := store.Delete(ctx, []string{id}); err != nil {
+			return err
+		}
+	}
+	clients := aichat.NewMCPClients(c.AI.MCPServers)
+	defer func() {
+		for _, client := range clients {
+			_ = client.Close()
+		}
+	}()
+	discoverCtx, stop := context.WithTimeout(ctx, 10*time.Second)
+	tools := aichat.LoadMCPTools(discoverCtx, clients)
+	stop()
+	if _, _, ok := musicinfo.SearchTool(tools); !ok {
+		return musicrag.ErrEvidenceUnavailable
+	}
+	classify := musicrag.ChatClassifier{BaseURL: c.AI.BaseUrl, APIKey: c.AI.ApiKey, Model: c.AI.Model, Client: client}
+	stats, err := musicrag.EnrichPending(ctx, store, func(ctx context.Context, song musicrag.Song) ([]musicinfo.Source, error) {
+		query := song.Title + " " + song.Artist + " " + song.Album + " 单曲 音乐风格 听感 乐器 人声 BPM"
+		raw, e := musicinfo.Search(ctx, tools, query)
+		if e != nil {
+			return nil, musicrag.ErrEvidenceUnavailable
+		}
+		return musicinfo.Sources(raw, musicinfo.Identity{Title: song.Title, Artist: song.Artist, Album: song.Album}), nil
+	}, classify.ExtractFacts,
+		musicrag.OpenAIEmbedder{BaseURL: embedBase, APIKey: embedKey, Model: embedModel, Client: client}, vectors, libraryIndexBatch)
+	utils.InfoWithFormat("[MusicRAG] 资料补充 attempted=%d enriched=%d unverified=%d failed=%d embedded=%d", stats.Attempted, stats.Enriched, stats.Unverified, stats.Failed, stats.Embedded)
+	if total, ready, unverified, failed, coverageErr := store.EnrichmentCoverage(ctx); coverageErr == nil {
+		utils.InfoWithFormat("[MusicRAG] 资料覆盖 total=%d ready=%d unverified=%d failed=%d", total, ready, unverified, failed)
+	}
+
+	if err == nil && cleanupFailed {
+		return errors.New("部分失效歌曲向量清理失败，已保留本地状态")
+	}
 	return err
 }
 

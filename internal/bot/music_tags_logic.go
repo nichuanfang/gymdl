@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nichuanfang/gymdl/internal/gin/controller/web"
+	"github.com/nichuanfang/gymdl/internal/musicinfo"
 	"github.com/nichuanfang/gymdl/internal/musicrag"
 )
 
@@ -149,6 +150,11 @@ func parseMusicTagProposals(raw, excerpt string) (confirmed map[string]string, p
 			pending = append(pending, key+"："+value)
 			continue
 		}
+		sonic := map[string]string{"曲风": "genre", "听感": "mood", "语言": "language", "介绍": "description"}[key]
+		if sonic != "" && !musicinfo.SupportedValue(sonic, value, evidence) {
+			pending = append(pending, key+"："+value)
+			continue
+		}
 		confirmed[key] = value
 	}
 	return confirmed, pending
@@ -260,6 +266,20 @@ func commitMusicTags(ctx context.Context, commit musicTagCommit) (musicTagCommit
 			result.RAGSong = next
 			result.RetryRAG = musicrag.Meta{Genre: next.Genre, Mood: next.Mood, Language: next.Language, Description: next.Description}.Complete()
 			return result, nil
+		}
+	}
+	if commit.Store != nil {
+		keys := map[string]string{"歌名": "title", "艺人": "artist", "专辑": "album", "年份": "year", "曲风": "genre", "听感": "mood", "语言": "language", "介绍": "description"}
+		var locked []string
+		for key := range commit.Confirmed {
+			if field := keys[key]; field != "" {
+				locked = append(locked, field)
+			}
+		}
+		if len(locked) > 0 {
+			if err := commit.Store.LockFields(ctx, next.MusicID, locked); err != nil {
+				return result, err
+			}
 		}
 	}
 	meta := musicrag.Meta{Genre: next.Genre, Mood: next.Mood, Language: next.Language, Description: next.Description}

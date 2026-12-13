@@ -13,6 +13,7 @@ import (
 	"github.com/nichuanfang/gymdl/internal/discovery"
 	"github.com/nichuanfang/gymdl/internal/gin/controller/web"
 	"github.com/nichuanfang/gymdl/internal/musicdedupe"
+	"github.com/nichuanfang/gymdl/internal/musicrag"
 	"github.com/nichuanfang/gymdl/internal/playlistcatalog"
 	"github.com/nichuanfang/gymdl/utils"
 	"go.uber.org/zap"
@@ -81,6 +82,7 @@ type BotApp struct {
 	emptyTrashRunning          map[int64]struct{}
 	emptyTrashPending          map[string]pendingEmptyTrash
 	playlistCatalog            *playlistcatalog.Store
+	musicEvidenceStore         *musicrag.Store
 	playlistDescMu             sync.Mutex
 	playlistDescSessions       map[string]pendingPlaylistDesc
 	playlistDescByChat         map[int64]string
@@ -183,6 +185,7 @@ func NewBotApp(cfg *config.Config) (*BotApp, error) {
 	app.initDiscovery()
 	app.initAccompaniment()
 	app.initPlaylistCatalog()
+	app.musicEvidenceStore, _ = openMusicRAG()
 	app.registerWebStudio()
 	//注册处理器
 	app.registerHandlers()

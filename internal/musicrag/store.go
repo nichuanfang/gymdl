@@ -63,7 +63,12 @@ func Open(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("创建 music_rag 表失败: %w", err)
 	}
-	return &Store{db: db}, nil
+	store := &Store{db: db}
+	if err := store.ensureEnrichment(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return store, nil
 }
 
 func (s *Store) Close() error {
@@ -173,6 +178,8 @@ func (s *Store) Mark(ctx context.Context, song Song) error {
 }
 
 func (s *Store) Delete(ctx context.Context, ids []string) error {
+	indexWriteMu.Lock()
+	defer indexWriteMu.Unlock()
 	for _, id := range ids {
 		if !SafeID(id) {
 			return errors.New("歌曲 ID 无效")
@@ -184,6 +191,12 @@ func (s *Store) Delete(ctx context.Context, ids []string) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 	for _, id := range ids {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM music_rag_enrichment WHERE music_id=?`, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM music_rag_field_locks WHERE music_id=?`, id); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM music_rag WHERE music_id=?`, id); err != nil {
 			return err
 		}

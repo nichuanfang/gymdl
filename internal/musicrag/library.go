@@ -29,24 +29,65 @@ func SyncLibrary(ctx context.Context, store *Store, songs []LibrarySong) (int, [
 	if len(songs) == 0 {
 		return 0, nil, fmt.Errorf("曲库列表为空，已跳过清理")
 	}
-	enqueued := 0
+	indexWriteMu.Lock()
+	defer indexWriteMu.Unlock()
+	// Validate the complete snapshot before changing any row.
 	present := make(map[string]struct{}, len(songs))
 	for _, song := range songs {
 		if !SafeID(song.ID) {
-			return enqueued, nil, fmt.Errorf("曲库歌曲 ID 无效")
+			return 0, nil, fmt.Errorf("曲库歌曲 ID 无效")
+		}
+		if _, exists := present[song.ID]; exists {
+			return 0, nil, fmt.Errorf("曲库歌曲 ID 重复")
 		}
 		present[song.ID] = struct{}{}
-		before := store.Count(ctx)
-		if err := store.Enqueue(ctx, Song{
-			MusicID: song.ID, Title: song.Title, Artist: song.Artist, Album: song.Album,
-			Year: song.Year, URL: song.URL, CreatedAt: song.CreatedAt, Status: StatusPending,
-		}); err != nil {
-			return enqueued, nil, err
-		}
-		if store.Count(ctx) > before {
-			enqueued++
-		}
 	}
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer tx.Rollback()
+	enqueued := 0
+	for _, song := range songs {
+		result, err := tx.ExecContext(ctx, `INSERT INTO music_rag(music_id,title,artist,album,year,url,music_created_at,status) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(music_id) DO NOTHING`, song.ID, song.Title, song.Artist, song.Album, song.Year, song.URL, song.CreatedAt, StatusPending)
+		if err != nil {
+			return 0, nil, err
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return 0, nil, err
+		}
+		enqueued += int(n)
+		if n == 0 {
+			// File/library identity is authoritative except for fields explicitly
+			// confirmed through the tag editor.
+			_, err = tx.ExecContext(ctx, `UPDATE music_rag SET
+   title=CASE WHEN EXISTS(SELECT 1 FROM music_rag_field_locks WHERE music_id=? AND field='title') THEN title ELSE ? END,
+   artist=CASE WHEN EXISTS(SELECT 1 FROM music_rag_field_locks WHERE music_id=? AND field='artist') THEN artist ELSE ? END,
+   album=CASE WHEN EXISTS(SELECT 1 FROM music_rag_field_locks WHERE music_id=? AND field='album') THEN album ELSE ? END,
+   year=CASE WHEN EXISTS(SELECT 1 FROM music_rag_field_locks WHERE music_id=? AND field='year') THEN year ELSE ? END,
+   url=?,music_created_at=? WHERE music_id=? AND (title!=? OR artist!=? OR album!=? OR year!=? OR url!=? OR music_created_at!=?)`, song.ID, song.Title, song.ID, song.Artist, song.ID, song.Album, song.ID, song.Year, song.URL, song.CreatedAt, song.ID, song.Title, song.Artist, song.Album, song.Year, song.URL, song.CreatedAt)
+			if err != nil {
+				return 0, nil, err
+			}
+		}
+		var identity Song
+		if err := tx.QueryRowContext(ctx, `SELECT title,artist,album,year FROM music_rag WHERE music_id=?`, song.ID).Scan(&identity.Title, &identity.Artist, &identity.Album, &identity.Year); err != nil {
+			return 0, nil, err
+		}
+		hash := IdentityHash(identity)
+		_, err = tx.ExecContext(ctx, `INSERT INTO music_rag_enrichment(music_id,identity) VALUES(?,?)
+  ON CONFLICT(music_id) DO UPDATE SET identity=excluded.identity,revision=music_rag_enrichment.revision+1,state='pending',version=0,next_run=0,payload='{}',staged_payload='{}',document_hash=''
+  WHERE music_rag_enrichment.identity!=excluded.identity`, song.ID, hash)
+		if err != nil {
+			return 0, nil, err
+		}
+
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, nil, err
+	}
+
 	known, err := store.AllIDs(ctx)
 	if err != nil {
 		return enqueued, nil, err

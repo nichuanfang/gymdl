@@ -1,7 +1,10 @@
 package cron
 
 import (
+	"github.com/go-co-op/gocron/v2"
+	"go.uber.org/zap"
 	"testing"
+	"time"
 
 	"github.com/nichuanfang/gymdl/config"
 )
@@ -39,5 +42,40 @@ func TestMusicJobGatesStayOffUntilConfigured(t *testing.T) {
 	}
 	if jobLabel("importMusicRAG") != "导入曲库状态" || jobLabel("indexMusicLibrary") != "索引曲库" || jobLabel("syncScrobbles") != "同步收听记录" {
 		t.Fatalf("labels = %q %q %q", jobLabel("importMusicRAG"), jobLabel("indexMusicLibrary"), jobLabel("syncScrobbles"))
+	}
+}
+
+func TestIndexScheduleIsBoundedAndDoesNotStartImmediately(t *testing.T) {
+	before := logger
+	logger = zap.NewNop()
+	defer func() { logger = before }()
+	scheduler, err := gocron.NewScheduler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer scheduler.Shutdown()
+	cfg := &config.Config{AI: &config.AIConfig{BaseUrl: "https://ai.example", ApiKey: "key", Model: "model"}, AIPlaylist: &config.AIPlaylistConfig{PineconeHost: "https://vectors.example", PineconeAPIKey: "key", PineconeNamespace: "ns"}, PlaylistOrganizer: &config.PlaylistOrganizerConfig{OliveTinURL: "https://olive.example"}}
+	registerTasks(cfg, scheduler, nil)
+	found := false
+	for _, job := range scheduler.Jobs() {
+		if job.Name() == "indexMusicLibrary" {
+			found = true
+			if last, err := job.LastRun(); err != nil || !last.IsZero() {
+				t.Fatalf("unexpected initial run %v %v", last, err)
+			}
+			next, err := job.NextRun()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !next.IsZero() && next.Before(time.Now().Add(29*time.Minute)) {
+				t.Fatalf("schedule starts too early: %v", next)
+			}
+			if scheduleLabel(job.Tags()) != "每 30 分钟（最多 20 首）" {
+				t.Fatal(job.Tags())
+			}
+		}
+	}
+	if !found {
+		t.Fatal("index job missing")
 	}
 }

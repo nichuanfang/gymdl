@@ -56,7 +56,7 @@ func TestThemeWebEvidenceReachesRecallAndPlannerWithoutAddingUnknownIDs(t *testi
 	if err != nil || !semantic.PreferInstrumental || semantic.WebEvidence != evidence {
 		t.Fatalf("semantic: %+v, %v", semantic, err)
 	}
-	plan, err := service.planPlaylist(t.Context(), "雨夜 不要人声", semantic, []aiPlaylistCandidate{{ID: "local-song", Title: "Local", Language: "纯音乐"}})
+	plan, err := service.planPlaylist(t.Context(), "雨夜 不要人声", semantic, []aiPlaylistCandidate{{ID: "local-song", Title: "Local", Language: "纯音乐", Verified: map[string]string{"vocals": "instrumental"}}})
 	if err != nil || len(plan.Playlist) != 1 || plan.Playlist[0].ID != "local-song" || searches != 1 {
 		t.Fatalf("plan: %+v, searches=%d, %v", plan, searches, err)
 	}
