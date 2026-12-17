@@ -193,14 +193,14 @@ func TestAudioCheckReSendStartsNewScanAfterClosedSummary(t *testing.T) {
 	}
 	review := checkWait(t, calls, "editMessageText", nil)
 	if review.messageID != "101" || !strings.Contains(review.text, "Test &amp; Song") ||
-		!strings.Contains(review.text, "低码率") || !strings.Contains(review.markup, "跳过并继续") {
+		!strings.Contains(review.text, "低码率") || !strings.Contains(review.markup, "暂不处理") {
 		t.Fatalf("new scan did not stop at the first finding: %+v", review)
 	}
 	waitForAudioCheckScan(t, app)
 
 	api.ProcessUpdate(tb.Update{Message: &tb.Message{ID: 91, Text: "/audio_check", Sender: user, Chat: chat}})
 	moved := checkWait(t, calls, "sendMessage", nil)
-	if moved.text != review.text || !strings.Contains(moved.markup, "跳过并继续") {
+	if moved.text != review.text || !strings.Contains(moved.markup, "暂不处理") {
 		t.Fatalf("command did not restore the pending finding: %+v", moved)
 	}
 }

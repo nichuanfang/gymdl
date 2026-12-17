@@ -1532,7 +1532,7 @@ func TestAlternateAudioMatchRequiresConfirmationForTheActualSource(t *testing.T)
 	}
 	job, err := store.Job(ctx, id)
 	if err != nil || len(attempted) != 2 || job.State != NeedsConfirmation ||
-		job.Track.URL != alternate.URL || !strings.Contains(job.Error, "听感很接近") {
+		job.Track.URL != alternate.URL || !strings.Contains(job.Error, "指纹匹配度") {
 		t.Fatalf("alternate fingerprint result: job=%#v calls=%d err=%v", job, len(attempted), err)
 	}
 }

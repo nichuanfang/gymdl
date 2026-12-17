@@ -533,6 +533,18 @@ func (app *BotApp) HandleAudioCheckCallback(c tb.Context) error {
 		}
 		_ = c.Respond()
 		return app.startAudioCheck(c, &session)
+	case "restart":
+		if hasFinding || audioCheckCanContinue(session) {
+			return c.Respond(&tb.CallbackResponse{Text: "请先完成当前这一轮体检。"})
+		}
+		if err := persistAudioCheckClose(chat, token); err != nil {
+			return c.Respond(&tb.CallbackResponse{Text: "暂时无法开始新一轮，请稍后重试。", ShowAlert: true})
+		}
+		app.audioCheckMu.Lock()
+		delete(app.audioCheckSessions, chat)
+		app.audioCheckMu.Unlock()
+		_ = c.Respond(&tb.CallbackResponse{Text: "正在开始新一轮体检…"})
+		return app.startAudioCheck(c, nil)
 	case "play", "sources", "normal", "skip", "play_other", "keep", "trash", "trash_a", "trash_b", "confirm", "back":
 		if !hasFinding {
 			return c.Respond(&tb.CallbackResponse{Text: "当前没有待处理歌曲。"})
@@ -664,6 +676,12 @@ func currentAudioCheckFinding(session audioCheckSession) (audioCheckFinding, boo
 }
 
 func (app *BotApp) advanceAudioCheck(c tb.Context, session audioCheckSession) error {
+	if finding, ok := currentAudioCheckFinding(session); ok {
+		session.report.addFinding(finding)
+		if session.state != nil {
+			session.state.report = session.report
+		}
+	}
 	session.index++
 	session.processed++
 	session.confirmTrash = ""
@@ -798,14 +816,17 @@ func formatAudioCheckCard(session audioCheckSession) (string, *tb.ReplyMarkup) {
 		if audioquality.LowBitrate(finding.Codec, finding.Bitrate) {
 			fmt.Fprintf(&text, "\n⚠️ 低码率 · %s %d kbps", utils.EscapeHTML(strings.ToUpper(finding.Codec)), finding.Bitrate)
 		}
+		if details := audioCheckAudioInfo(finding); details != "" {
+			fmt.Fprintf(&text, "\n\n<i>%s</i>", details)
+		}
 		if session.confirmTrash == "source" {
 			text.WriteString("\n\n将这首歌加入 Navidrome 回收站歌单？")
 			rows = append(rows, markup.Row(button("确认加入回收站", "confirm"), button("返回", "back")))
 		} else {
 			rows = append(rows,
 				markup.Row(button("▶️ 试听", "play"), button("其他音源", "sources")),
-				markup.Row(button("🗑 加入回收站", "trash"), button("跳过并继续", "skip")),
-				markup.Row(button("标记正常", "normal")),
+				markup.Row(button("🗑 加入回收站", "trash"), button("暂不处理", "skip")),
+				markup.Row(button("确认正常", "normal")),
 			)
 		}
 	}
@@ -844,11 +865,15 @@ func formatAudioCheckCard(session audioCheckSession) (string, *tb.ReplyMarkup) {
 		if report.limited {
 			text.WriteString("\n部分曲库目录未能读取")
 		}
+		if summary := audioCheckIssueSummary(report); summary != "" {
+			text.WriteString("\n\n<b>问题汇总</b>\n")
+			text.WriteString(summary)
+		}
 		if audioCheckCanContinue(session) {
 			rows = append(rows, markup.Row(button("继续体检", "continue")))
 		} else {
 			text.WriteString("\n✅ 本轮检查完成")
-			rows = append(rows, markup.Row(button("结束", "close")))
+			rows = append(rows, markup.Row(button("再检查一轮", "restart"), button("结束", "close")))
 		}
 	}
 	if session.notice != "" {
@@ -864,15 +889,65 @@ func audioCheckMoreMarkup(session audioCheckSession, finding audioCheckFinding) 
 	if finding.duplicate != nil {
 		markup.Inline(
 			markup.Row(button("B 加入回收站", "trash_b"), button("两版都保留", "keep")),
-			markup.Row(button("跳过并继续", "skip"), button("返回体检", "more_back")),
+			markup.Row(button("暂不处理", "skip"), button("返回体检", "more_back")),
 		)
 		return markup
 	}
 	markup.Inline(
-		markup.Row(button("跳过并继续", "skip"), button("标记正常", "normal")),
+		markup.Row(button("暂不处理", "skip"), button("确认正常", "normal")),
 		markup.Row(button("返回体检", "more_back")),
 	)
 	return markup
+}
+
+func audioCheckIssueSummary(report audioCheckReport) string {
+	lines := make([]string, 0, 2)
+	if report.lowBitrate > 0 || report.damaged > 0 {
+		var line []string
+		if report.lowBitrate > 0 {
+			line = append(line, fmt.Sprintf("低码率 %d 首", report.lowBitrate))
+		}
+		if report.damaged > 0 {
+			line = append(line, fmt.Sprintf("文件损坏 %d 首", report.damaged))
+		}
+		lines = append(lines, strings.Join(line, " · "))
+	}
+	if report.incomplete > 0 || report.duplicates > 0 {
+		var line []string
+		if report.incomplete > 0 {
+			line = append(line, fmt.Sprintf("疑似缺尾 %d 首", report.incomplete))
+		}
+		if report.duplicates > 0 {
+			line = append(line, fmt.Sprintf("重复录音 %d 组", report.duplicates))
+		}
+		lines = append(lines, strings.Join(line, " · "))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func audioCheckAudioInfo(finding audioCheckFinding) string {
+	var details []string
+	codec := strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(finding.Codec)), ".")
+	if codec == "" {
+		codec = strings.TrimPrefix(strings.ToUpper(filepath.Ext(finding.file.Name)), ".")
+	}
+	if codec != "" {
+		details = append(details, utils.EscapeHTML(codec))
+	}
+	if finding.Bitrate > 0 {
+		details = append(details, fmt.Sprintf("%d kbps", finding.Bitrate))
+	}
+	if finding.Duration > 0 {
+		details = append(details, audioCheckDuration(finding.Duration))
+	}
+	if finding.file.Size > 0 {
+		if finding.file.Size < 1024*1024 {
+			details = append(details, fmt.Sprintf("%d KB", finding.file.Size/1024))
+		} else {
+			details = append(details, fmt.Sprintf("%.1f MB", float64(finding.file.Size)/(1024*1024)))
+		}
+	}
+	return strings.Join(details, " · ")
 }
 
 func formatAudioCheckProgressCard(session audioCheckSession) (string, *tb.ReplyMarkup) {

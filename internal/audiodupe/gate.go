@@ -91,11 +91,11 @@ func (m *LibraryMatch) Error() string {
 	percent := int(math.Round(m.Similarity * 100))
 	switch m.Decision {
 	case DecisionSkip:
-		return fmt.Sprintf("已经有这段录音\n\n%s\n相似度 %d%%\n\n没有再入库", name, percent)
+		return fmt.Sprintf("曲库里已有高度匹配的录音\n\n%s\n指纹匹配度 %d%%\n\n本次未重复入库", name, percent)
 	case DecisionConfirm:
-		return fmt.Sprintf("听感很接近\n\n%s\n相似度 %d%%", name, percent)
+		return fmt.Sprintf("曲库里有一段相似录音\n\n%s\n指纹匹配度 %d%%", name, percent)
 	default:
-		return fmt.Sprintf("%s\n相似度 %d%%", name, percent)
+		return fmt.Sprintf("%s\n指纹匹配度 %d%%", name, percent)
 	}
 }
 

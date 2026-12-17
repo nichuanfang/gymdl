@@ -46,8 +46,27 @@ type audioCheckReport struct {
 	referenceQueue   int
 	withoutReference int
 	unfingerprinted  int
+	lowBitrate       int
+	damaged          int
+	incomplete       int
+	duplicates       int
 	limited          bool
 	resumeAvailable  bool
+}
+
+func (r *audioCheckReport) addFinding(finding audioCheckFinding) {
+	if finding.duplicate != nil {
+		r.duplicates++
+	}
+	if audioquality.LowBitrate(finding.Codec, finding.Bitrate) {
+		r.lowBitrate++
+	}
+	if finding.Damaged && !finding.TailGlitch() {
+		r.damaged++
+	}
+	if finding.ShorterThanSource() {
+		r.incomplete++
+	}
 }
 
 type audioCheckScanState struct {

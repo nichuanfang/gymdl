@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -96,7 +97,7 @@ func TestReviewFilesBandsAndFastPaths(t *testing.T) {
 	if !errors.As(err, &match) || match.Decision != DecisionConfirm {
 		t.Fatal(err)
 	}
-	if match.Error() == "" || match.Similarity <= 0.75 || match.Similarity > 0.95 {
+	if !strings.Contains(match.Error(), "指纹匹配度") || !strings.Contains(match.Error(), "相似录音") || match.Similarity <= 0.75 || match.Similarity > 0.95 {
 		t.Fatal(match)
 	}
 

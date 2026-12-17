@@ -150,7 +150,7 @@ func TestAudioCheckTelegramCommandAndReview(t *testing.T) {
 	button(first, "▶️ 试听")
 	button(first, "其他音源")
 	button(first, "🗑 加入回收站")
-	normal := button(first, "标记正常")
+	normal := button(first, "确认正常")
 	click(normal, &tb.User{ID: 8}, 42)
 	if got := next("answerCallbackQuery"); !strings.Contains(got.text, "已过期") {
 		t.Fatalf("wrong user callback accepted: %q", got.text)
@@ -175,7 +175,7 @@ func TestAudioCheckTelegramCommandAndReview(t *testing.T) {
 	session.expires = time.Now().Add(-time.Second)
 	app.audioCheckSessions[chat.ID] = session
 	app.audioCheckMu.Unlock()
-	click(button(second, "标记正常"), user, 42)
+	click(button(second, "确认正常"), user, 42)
 	if got := next("answerCallbackQuery"); !strings.Contains(got.text, "已过期") {
 		t.Fatalf("expired callback accepted: %q", got.text)
 	}
@@ -347,7 +347,7 @@ func TestAudioCheckTrashMissingWebDAVFileUpdatesOriginalCard(t *testing.T) {
 				t.Fatalf("got %s, want %s", call.method, method)
 			}
 			if method == "editMessageText" && (call.messageID != "42" || !strings.Contains(call.text, "已找不到原文件") ||
-				!strings.Contains(call.markup, "跳过并继续") || strings.Contains(call.markup, "确认加入回收站")) {
+				!strings.Contains(call.markup, "暂不处理") || strings.Contains(call.markup, "确认加入回收站")) {
 				t.Fatalf("unexpected recovery card: %+v", call)
 			}
 		default:
@@ -845,6 +845,33 @@ func TestAudioCheckCardHidesTailGlitches(t *testing.T) {
 	}
 }
 
+func TestAudioCheckCardShowsCompactAudioInfoAndIssueSummary(t *testing.T) {
+	session := audioCheckSession{
+		token: "card",
+		report: audioCheckReport{
+			total: 8, checked: 8, lowBitrate: 2, damaged: 1, incomplete: 1, duplicates: 3,
+			findings: []audioCheckFinding{{
+				file:   web.FileEntry{Name: "song.flac", Size: 16*1024*1024 + 512*1024},
+				Result: audioquality.Result{Title: "Song", Artist: "Artist", Codec: "flac", Bitrate: 320, Duration: 245, Damaged: true, Decoded: 240},
+			}},
+		},
+	}
+	text, markup := formatAudioCheckCard(session)
+	if !strings.Contains(text, "FLAC · 320 kbps · 4:05 · 16.5 MB") {
+		t.Errorf("finding card is missing audio info: %s", text)
+	}
+	if !buttonTexts(markup)["暂不处理"] || !buttonTexts(markup)["确认正常"] {
+		t.Fatalf("finding actions are unclear: %v", buttonRowTexts(markup))
+	}
+	summary := audioCheckReport{total: 8, checked: 8, lowBitrate: 2, damaged: 1, incomplete: 1, duplicates: 3}
+	text, _ = formatAudioCheckCard(audioCheckSession{token: "done", report: summary})
+	for _, want := range []string{"低码率 2 首 · 文件损坏 1 首", "疑似缺尾 1 首 · 重复录音 3 组"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("summary card is missing %q: %s", want, text)
+		}
+	}
+}
+
 func TestAudioCheckCardDistinguishesAnalysisTimeout(t *testing.T) {
 	report := audioCheckReport{total: 2, checked: 1}
 	report.countUnreadable(audioquality.CachedResult{Result: audioquality.Result{Unreadable: true, TimedOut: true}})
@@ -918,6 +945,40 @@ func TestAudioCheckReviewsDuplicateBeforeScanningNextFile(t *testing.T) {
 	}
 }
 
+func TestAudioCheckDuplicateCardExplainsMatchAndComparison(t *testing.T) {
+	button := func(text, unique string) tb.Btn { return tb.Btn{Text: text, Unique: unique} }
+	base := audioCheckFinding{
+		file:   web.FileEntry{Path: "Music/A.flac", Name: "A.flac", Size: 8 * 1024 * 1024},
+		Result: audioquality.Result{Bitrate: 900, Duration: 210},
+	}
+	base.duplicate = &audioCheckDuplicate{
+		File:       web.FileEntry{Path: "Music/B.flac", Name: "B.flac", Size: 5 * 1024 * 1024},
+		Result:     audioquality.Result{},
+		Kind:       audiodupe.KindSame,
+		Similarity: .98,
+	}
+	base.duplicate.Result.Bitrate = 320
+	base.duplicate.Result.Duration = 208
+	text, markup := formatAudioCheckDuplicate(audioCheckSession{}, base, &tb.ReplyMarkup{}, button)
+	for _, want := range []string{"指纹匹配度 98%", "很可能是同一录音", "A 时长更长", "A 标注码率更高", "A 文件更大"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("duplicate card lacks %q: %s", want, text)
+		}
+	}
+	buttons := buttonTexts(markup)
+	for _, want := range []string{"保留两版", "暂不处理", "A 移入回收站"} {
+		if !buttons[want] {
+			t.Errorf("duplicate card lacks button %q", want)
+		}
+	}
+
+	base.duplicate.Kind = audiodupe.KindSimilar
+	text, _ = formatAudioCheckDuplicate(audioCheckSession{}, base, &tb.ReplyMarkup{}, button)
+	if !strings.Contains(text, "可能是同曲不同版本") || strings.Contains(text, "很可能是同一录音") {
+		t.Fatalf("similar-version guidance is unclear: %s", text)
+	}
+}
+
 func TestAudioCheckFinishedCardClosesDurableSessionThroughTelegram(t *testing.T) {
 	t.Chdir(t.TempDir())
 	api, calls := maintTestBot(t)
@@ -930,7 +991,7 @@ func TestAudioCheckFinishedCardClosesDurableSessionThroughTelegram(t *testing.T)
 		t.Fatal(err)
 	}
 	text, markup := formatAudioCheckCard(session)
-	if !strings.Contains(text, "本轮检查完成") || !buttonTexts(markup)["结束"] || buttonTexts(markup)["继续体检"] {
+	if !strings.Contains(text, "本轮检查完成") || !buttonTexts(markup)["结束"] || !buttonTexts(markup)["再检查一轮"] || buttonTexts(markup)["继续体检"] {
 		t.Fatalf("finished card: %s %#v", text, markup)
 	}
 	click := func(token string) {

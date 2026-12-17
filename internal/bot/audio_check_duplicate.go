@@ -108,22 +108,22 @@ func formatAudioCheckDuplicate(session audioCheckSession, finding audioCheckFind
 	other := audioCheckFinding{file: finding.duplicate.File, Result: finding.duplicate.Result}
 	title := finding.musicAction("", 1).title
 	description := "相似录音"
+	guidance := "可能是同曲不同版本；建议先试听核对，不确定时保留两版。"
 	if finding.duplicate.Kind == audiodupe.KindSame {
 		description = "疑似重复录音"
+		guidance = "很可能是同一录音的不同文件；试听确认后再决定是否移入回收站。"
 	}
 	var text strings.Builder
-	fmt.Fprintf(&text, "🎧 <b>曲库体检 · %s</b>\n──────────────\n<b>%s</b>\n音频指纹相似度 %.0f%%", description,
-		musicSourceLabel(title), 100*finding.duplicate.Similarity)
+	fmt.Fprintf(&text, "🎧 <b>曲库体检 · %s</b>\n──────────────\n<b>%s</b>\n指纹匹配度 %.0f%%\n<i>%s</i>", description,
+		musicSourceLabel(title), 100*finding.duplicate.Similarity, guidance)
+	first, second := finding, other
+	if diff := audioCheckDuplicateDifference(first, second); diff != "" {
+		fmt.Fprintf(&text, "\n%s", utils.EscapeHTML(diff))
+	}
 	for i, recording := range []audioCheckFinding{finding, other} {
 		fmt.Fprintf(&text, "\n\n<b>%c</b> · %s", 'A'+i, musicSourceLabel(recording.file.Path))
-		if recording.Codec != "" {
-			fmt.Fprintf(&text, "\n%s", utils.EscapeHTML(strings.ToUpper(recording.Codec)))
-		}
-		if recording.Bitrate > 0 {
-			fmt.Fprintf(&text, " · %d kbps", recording.Bitrate)
-		}
-		if recording.Duration > 0 {
-			fmt.Fprintf(&text, " · %s", audioCheckDuration(recording.Duration))
+		if details := audioCheckAudioInfo(recording); details != "" {
+			fmt.Fprintf(&text, "\n<i>%s</i>", details)
 		}
 	}
 	if session.confirmTrash != "" {
@@ -132,14 +132,49 @@ func formatAudioCheckDuplicate(session audioCheckSession, finding audioCheckFind
 	} else {
 		markup.Inline(
 			markup.Row(button("试听 A", "play"), button("试听 B", "play_other")),
-			markup.Row(button("A 加入回收站", "trash_a"), button("B 加入回收站", "trash_b")),
-			markup.Row(button("两版都保留", "keep"), button("跳过并继续", "skip")),
+			markup.Row(button("A 移入回收站", "trash_a"), button("B 移入回收站", "trash_b")),
+			markup.Row(button("保留两版", "keep"), button("暂不处理", "skip")),
 		)
 	}
 	if session.notice != "" {
 		fmt.Fprintf(&text, "\n\n%s", utils.EscapeHTML(session.notice))
 	}
 	return text.String(), markup
+}
+
+func audioCheckDuplicateDifference(a, b audioCheckFinding) string {
+	var differences []string
+	if a.Duration > 0 && b.Duration > 0 {
+		delta := a.Duration - b.Duration
+		if delta < 0 {
+			delta = -delta
+		}
+		if delta >= 1 {
+			longer := "A"
+			if a.Duration < b.Duration {
+				longer = "B"
+			}
+			differences = append(differences, fmt.Sprintf("%s 时长更长", longer))
+		}
+	}
+	if a.Bitrate > 0 && b.Bitrate > 0 && a.Bitrate != b.Bitrate {
+		higher := "A"
+		if b.Bitrate > a.Bitrate {
+			higher = "B"
+		}
+		differences = append(differences, higher+" 标注码率更高")
+	}
+	if a.file.Size > 0 && b.file.Size > 0 && a.file.Size != b.file.Size {
+		larger := "A"
+		if b.file.Size > a.file.Size {
+			larger = "B"
+		}
+		differences = append(differences, larger+" 文件更大")
+	}
+	if len(differences) == 0 {
+		return ""
+	}
+	return "对比：" + strings.Join(differences, " · ")
 }
 
 func (app *BotApp) handleAudioCheckDuplicate(c tb.Context, session audioCheckSession, finding audioCheckFinding, action string) error {

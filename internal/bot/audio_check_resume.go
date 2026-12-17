@@ -90,6 +90,7 @@ func restoreAudioCheckScan(ctx context.Context, store *audioquality.Store, finge
 type savedAudioCheckReport struct {
 	Total, Checked, Remaining, Deferred, Unreadable, ReferenceQueue, WithoutReference, Unfingerprinted int
 	TimedOut                                                                                           int `json:",omitempty"`
+	LowBitrate, Damaged, Incomplete, Duplicates                                                        int `json:",omitempty"`
 	Limited, ResumeAvailable                                                                           bool
 	Findings                                                                                           []savedAudioCheckFinding
 }
@@ -132,6 +133,7 @@ func checkpointAudioCheck(store *audioquality.Store, ctx context.Context, sessio
 		saved.Report = &savedAudioCheckReport{
 			Total: r.total, Checked: r.checked, Remaining: r.remaining, Deferred: r.deferred,
 			Unreadable: r.unreadable, TimedOut: r.timedOut, ReferenceQueue: r.referenceQueue, WithoutReference: r.withoutReference,
+			LowBitrate: r.lowBitrate, Damaged: r.damaged, Incomplete: r.incomplete, Duplicates: r.duplicates,
 			Limited: r.limited, ResumeAvailable: r.resumeAvailable, Unfingerprinted: r.unfingerprinted,
 		}
 		for _, finding := range r.findings {
@@ -211,6 +213,7 @@ func decodeAudioCheckSession(record audioquality.Session) (audioCheckSession, er
 		session.report = audioCheckReport{
 			total: r.Total, checked: r.Checked, remaining: r.Remaining, deferred: r.Deferred,
 			unreadable: r.Unreadable, timedOut: r.TimedOut, referenceQueue: r.ReferenceQueue, withoutReference: r.WithoutReference,
+			lowBitrate: r.LowBitrate, damaged: r.Damaged, incomplete: r.Incomplete, duplicates: r.Duplicates,
 			limited: r.Limited, resumeAvailable: r.ResumeAvailable, unfingerprinted: r.Unfingerprinted,
 		}
 		for _, finding := range r.Findings {
