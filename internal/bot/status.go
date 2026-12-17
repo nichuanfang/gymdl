@@ -36,12 +36,19 @@ type serviceStatus struct {
 	CookieModTime      time.Time
 	// Favorites owns a separate durable import queue. Its downloading/to-upload
 	// rows still belong in /status instead of being hidden behind "空闲".
-	DiscoveryRunning        int
-	DiscoveryQueued         int
-	DiscoveryPendingUpload  int
-	DiscoveryPendingConfirm int
-	DiscoveryNeedsReview    int
-	DiscoveryFailed         int
+	DiscoveryRunning         int
+	DiscoveryQueued          int
+	DiscoveryPendingUpload   int
+	DiscoveryPendingConfirm  int
+	DiscoveryNeedsReview     int
+	DiscoveryFailed          int
+	AccompanimentKnown       bool
+	AccompanimentUnavailable bool
+	AccompanimentQueued      int
+	AccompanimentProcessing  int
+	AccompanimentAttention   int
+	AIQueued                 int
+	AIBatchRunning           bool
 }
 
 // StatusCommand reports download, upload and cookie state without calling the model.
@@ -54,7 +61,11 @@ func (app *BotApp) presentServiceStatus(c tb.Context) error {
 	if c.Sender() != nil {
 		user = c.Sender().ID
 	}
-	status := app.collectServiceStatus(time.Now(), user)
+	chatID := int64(0)
+	if c.Chat() != nil {
+		chatID = c.Chat().ID
+	}
+	status := app.collectServiceStatusForChat(time.Now(), user, chatID)
 	markup := &tb.ReplyMarkup{}
 	if c.Chat() != nil && user != 0 {
 		button := func(label, action string) tb.Btn {
@@ -117,6 +128,10 @@ func (app *BotApp) HandleServiceStatusCallback(c tb.Context) error {
 }
 
 func (app *BotApp) collectServiceStatus(now time.Time, user int64) serviceStatus {
+	return app.collectServiceStatusForChat(now, user, user)
+}
+
+func (app *BotApp) collectServiceStatusForChat(now time.Time, user, chatID int64) serviceStatus {
 	status := serviceStatus{CheckedAt: now}
 	if app.cfg != nil && app.cfg.AI != nil {
 		status.AIConfigured = true
@@ -151,6 +166,18 @@ func (app *BotApp) collectServiceStatus(now time.Time, user int64) serviceStatus
 			status.DiscoveryFailed = counts[discovery.Failed]
 		}
 	}
+	if app.accompaniment.queue != nil {
+		status.AccompanimentKnown = true
+		var err error
+		status.AccompanimentQueued, status.AccompanimentProcessing, status.AccompanimentAttention, err = app.accompaniment.queue.statusCounts(context.Background())
+		if err != nil {
+			status.AccompanimentUnavailable = true
+			status.AccompanimentQueued = 0
+			status.AccompanimentProcessing = 0
+			status.AccompanimentAttention = 0
+			utils.WarnWithFormat("[Status] 读取伴奏提取队列失败: %v", err)
+		}
+	}
 	app.pendingMu.Lock()
 	app.purgeExpiredPendingLocked(now)
 	active := len(app.activeMusicKeys)
@@ -168,6 +195,20 @@ func (app *BotApp) collectServiceStatus(now time.Time, user int64) serviceStatus
 	}
 	if pending > 0 {
 		status.Active = append(status.Active, fmt.Sprintf("等待确认重复 %d 个", pending))
+	}
+	if chatID != 0 {
+		app.aiTurnMu.Lock()
+		if entry := app.aiTurnLocks[chatID]; entry != nil && len(entry.queue) > 1 {
+			status.AIQueued = len(entry.queue) - 1
+		}
+		_, status.AIBatchRunning = app.aiBatchRunning[chatID]
+		app.aiTurnMu.Unlock()
+		if status.AIQueued > 0 {
+			status.Active = append(status.Active, fmt.Sprintf("AI 对话排队 %d 个", status.AIQueued))
+		}
+		if status.AIBatchRunning {
+			status.Active = append(status.Active, "AI 批量下载处理中")
+		}
 	}
 	var outbox []*core.PendingUpload
 	if core.GlobalWebDAV != nil && core.GlobalWebDAV.Outbox != nil {
@@ -315,6 +356,23 @@ func formatServiceStatus(status serviceStatus) string {
 	if status.DiscoveryNeedsReview > 0 {
 		pending = append(pending, fmt.Sprintf("待人工确认 %d 个，发送 /favorites 处理", status.DiscoveryNeedsReview))
 	}
+	queue := make([]string, 0, 2)
+	if status.AccompanimentUnavailable {
+		queue = append(queue, "伴奏提取队列暂不可读")
+	} else if status.AccompanimentKnown {
+		if status.AccompanimentQueued > 0 {
+			queue = append(queue, fmt.Sprintf("伴奏待处理 %d 个", status.AccompanimentQueued))
+		}
+		if status.AccompanimentProcessing > 0 {
+			queue = append(queue, fmt.Sprintf("伴奏处理中 %d 个", status.AccompanimentProcessing))
+		}
+		if status.AccompanimentAttention > 0 {
+			queue = append(queue, fmt.Sprintf("伴奏待核对 %d 个", status.AccompanimentAttention))
+		}
+		if len(queue) == 0 {
+			queue = append(queue, "暂无待处理")
+		}
+	}
 	if len(pending) > 0 {
 		text.WriteString("入库：")
 		text.WriteString(strings.Join(pending, "；"))
@@ -323,6 +381,11 @@ func formatServiceStatus(status serviceStatus) string {
 		text.WriteString("入库：WebDAV 未启用\n")
 	} else {
 		text.WriteString("入库：没有待上传\n")
+	}
+	if len(queue) > 0 {
+		text.WriteString("队列：")
+		text.WriteString(strings.Join(queue, "；"))
+		text.WriteByte('\n')
 	}
 	if status.LastFailure == "" && status.DiscoveryFailed == 0 {
 		text.WriteString("失败：最近没有失败记录\n")

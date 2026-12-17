@@ -25,6 +25,31 @@ type accompanimentQueue struct {
 	db *sql.DB
 }
 
+func (q *accompanimentQueue) statusCounts(ctx context.Context) (queued, processing, attention int, err error) {
+	rows, err := q.db.QueryContext(ctx, `SELECT state, remote_hash, COUNT(*) FROM accompaniment_jobs WHERE state != 'finished' GROUP BY state, remote_hash`)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var state string
+		var remoteHash string
+		var count int
+		if err := rows.Scan(&state, &remoteHash, &count); err != nil {
+			return 0, 0, 0, err
+		}
+		switch {
+		case state == "queued":
+			queued += count
+		case state == "polling" || (state == "submitting" && remoteHash != ""):
+			processing += count
+		default:
+			attention += count
+		}
+	}
+	return queued, processing, attention, rows.Err()
+}
+
 type accompanimentJob struct {
 	id, state, hash                        string
 	user                                   int64

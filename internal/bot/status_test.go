@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -93,6 +94,69 @@ func TestFormatServiceStatusIncludesTheFavoritesQueue(t *testing.T) {
 	})
 	if !strings.Contains(uploadOnly, "入库：WebDAV 待上传 2 个；待曲库确认 1 个") {
 		t.Fatalf("both upload queues were not reported:\n%s", uploadOnly)
+	}
+}
+
+func TestFormatServiceStatusIncludesAccompanimentAndAIQueues(t *testing.T) {
+	status := serviceStatus{
+		Active:                  []string{"AI 对话排队 1 个", "AI 批量下载处理中"},
+		PendingKnown:            true,
+		AccompanimentKnown:      true,
+		AccompanimentQueued:     2,
+		AccompanimentProcessing: 1,
+		AccompanimentAttention:  1,
+	}
+	text := formatServiceStatus(status)
+	for _, want := range []string{
+		"AI 对话排队 1 个", "AI 批量下载处理中",
+		"伴奏待处理 2 个", "伴奏处理中 1 个", "伴奏待核对 1 个",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("queue status missing %q:\n%s", want, text)
+		}
+	}
+}
+
+func TestCollectServiceStatusIncludesChatDownloadQueue(t *testing.T) {
+	const chatID = int64(77)
+	app := &BotApp{
+		aiTurnLocks: map[int64]*aiTurnLockEntry{
+			chatID: {queue: []*aiTurnWaiter{{}, {}, {}}},
+		},
+		aiBatchRunning: map[int64]struct{}{chatID: {}},
+	}
+	status := app.collectServiceStatusForChat(time.Now(), 1, chatID)
+	if status.AIQueued != 2 || !status.AIBatchRunning ||
+		!strings.Contains(strings.Join(status.Active, "\n"), "AI 对话排队 2 个") ||
+		!strings.Contains(strings.Join(status.Active, "\n"), "AI 批量下载处理中") {
+		t.Fatalf("chat queue status = %+v", status)
+	}
+	otherChat := app.collectServiceStatusForChat(time.Now(), 1, chatID+1)
+	if otherChat.AIQueued != 0 || otherChat.AIBatchRunning {
+		t.Fatalf("another chat saw the wrong batch state: %+v", otherChat)
+	}
+}
+
+func TestAccompanimentQueueStatusCounts(t *testing.T) {
+	queue, err := openAccompanimentQueue(filepath.Join(t.TempDir(), "queue.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer queue.db.Close()
+	ctx := t.Context()
+	for i, state := range []string{"queued", "queued", "polling", "submitting", "submitting", "finished"} {
+		path := fmt.Sprintf("path-%d", i)
+		remoteHash := ""
+		if i == 3 {
+			remoteHash = "remote-job"
+		}
+		if _, err := queue.db.ExecContext(ctx, `INSERT INTO accompaniment_jobs(id, user_id, message_id, path, file_json, created, state, remote_hash) VALUES(?, 1, 1, ?, '{}', ?, ?, ?)`, fmt.Sprintf("job-%d", i), path, time.Now().UnixNano(), state, remoteHash); err != nil {
+			t.Fatal(err)
+		}
+	}
+	queued, processing, attention, err := queue.statusCounts(ctx)
+	if err != nil || queued != 2 || processing != 2 || attention != 1 {
+		t.Fatalf("queue counts = %d queued, %d processing, %d attention, err=%v", queued, processing, attention, err)
 	}
 }
 
