@@ -28,3 +28,16 @@ func TestSetStoredMusicPathsForLocalAndWebDAV(t *testing.T) {
 		t.Fatalf("WebDAV MusicPath = %q, want %q", webDAVSong.MusicPath, "Test Artist/Test Album/song.m4a")
 	}
 }
+
+func TestMusicQualityLineKeepsMetadataCompactAndSecondary(t *testing.T) {
+	line := musicQualityLine(&music.SongInfo{FileExt: "flac", Bitrate: "900", MusicSize: 16*1024*1024 + 512*1024})
+	if line != "<i>音质：FLAC · 900 kbps · 16.5 MB</i>" {
+		t.Fatalf("quality line = %q", line)
+	}
+	if got := musicQualityLine(&music.SongInfo{FileExt: "mp3"}); got != "<i>音质：MP3</i>" {
+		t.Fatalf("partial quality line = %q", got)
+	}
+	if got := musicQualityLine(nil); got != "" {
+		t.Fatalf("nil quality line = %q", got)
+	}
+}

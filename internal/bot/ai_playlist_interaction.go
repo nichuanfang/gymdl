@@ -59,6 +59,7 @@ type pendingAIPlaylistSession struct {
 	createIntentID   string
 	createIntents    []aiPlaylistCreateIntent
 	request          string
+	initialRequest   string
 	excludedIDs      []string
 	draft            *aiPlaylistDraft
 	previewDetails   bool
@@ -98,13 +99,32 @@ func aiPlaylistSeedNotice() string {
 	return "直接发送歌名，或「歌名 - 歌手」。例如：晴天 - 周杰伦"
 }
 
+func aiPlaylistCommandRequest(raw string) (string, error) {
+	request := strings.TrimSpace(raw)
+	if len([]rune(request)) > aiPlaylistRequestMaxRunes {
+		return "", errors.New("歌单要求过长")
+	}
+	return request, nil
+}
+
 func (app *BotApp) startAIPlaylist(c tb.Context) error {
 	if c.Chat() == nil || c.Sender() == nil {
 		return c.Send("无法读取 Telegram 会话信息，请在聊天中重新发送 /ai_playlist。")
 	}
+	var payload string
+	if message := c.Message(); message != nil {
+		payload = message.Payload
+	}
+	request, err := aiPlaylistCommandRequest(payload)
+	if err != nil {
+		return c.Send("歌单要求最多 500 个字符，请精简后重试。")
+	}
 	// Re-sending /ai_playlist brings the open card to the bottom with its menu,
 	// target, preview and pending input intact.
 	if session, ok := app.getAIPlaylistSessionByChat(c.Chat().ID); ok && session.userID == c.Sender().ID {
+		if request != "" && session.awaitingInput {
+			return app.beginAIPlaylistGeneration(c, session, composeAIPlaylistFollowup(session, request), nil)
+		}
 		return app.takeoverAIPlaylistCard(c, session)
 	}
 	if hold, blocked := app.beginMaintenanceCommand(c, "i"); blocked {
@@ -122,7 +142,11 @@ func (app *BotApp) startAIPlaylist(c tb.Context) error {
 		_ = service.close()
 		return app.presentMaintenanceHold(c, hold, "i", nil)
 	}
-	message, err := c.Bot().Send(c.Chat(), "正在读取歌单…")
+	loading := "正在读取歌单…"
+	if request != "" {
+		loading = "正在准备歌单预览…"
+	}
+	message, err := c.Bot().Send(c.Chat(), loading)
 	if err != nil {
 		app.playlistMaintenanceStartMu.Unlock()
 		app.editEndedMaintenanceCards(c, ended)
@@ -135,6 +159,7 @@ func (app *BotApp) startAIPlaylist(c tb.Context) error {
 		userID:         c.Sender().ID,
 		chatID:         c.Chat().ID,
 		message:        message,
+		initialRequest: request,
 		resumePlans:    make(map[string]aiPlaylistResumePlan),
 		processing:     true,
 		expiresAt:      time.Now().Add(aiPlaylistSessionTTL),
@@ -165,6 +190,31 @@ func (app *BotApp) prepareAIPlaylistMenu(token string, service *aiPlaylistServic
 	defer cancel()
 	session, ok := app.getAIPlaylistSession(token)
 	if !ok {
+		return
+	}
+	if request := strings.TrimSpace(session.initialRequest); request != "" {
+		session.initialRequest = ""
+		session.operation = playlistSuggest
+		session.request = request
+		session.awaitingInput = true
+		session.processing = false
+		app.updateAIPlaylistSession(session)
+		claimed, ok := app.claimAIPlaylistSession(token, request, nil)
+		if !ok || !app.beginAIPlaylistRun(session.chatID) {
+			failed, _ := app.setAIPlaylistSessionProcessing(token, false)
+			failed.awaitingInput = true
+			failed.notice = "⏳ 另一项歌单维护正在运行，请稍后重试。"
+			app.updateAIPlaylistSession(failed)
+			app.presentAIPlaylistSession(failed)
+			return
+		}
+		if !app.editAIPlaylistSessionMessage(claimed, "🤖 正在检索曲库并编排候选…", aiPlaylistSessionMarkup(claimed)) {
+			app.finishAIPlaylistRun(claimed.chatID)
+			failed, _ := app.setAIPlaylistSessionProcessing(token, false)
+			app.notifyAIPlaylistEditFailed(failed, "歌单预览没有开始，请重新发送 /ai_playlist。")
+			return
+		}
+		go app.generateAIPlaylistPreview(token)
 		return
 	}
 	loaded, note, err := fillAIPlaylistMenu(ctx, session, service)

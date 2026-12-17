@@ -122,11 +122,21 @@ func (app *BotApp) deliverIngestedSong(job discovery.Job) error {
 	if job.Track.TasteRecommended {
 		heading = "推荐歌曲入库成功！"
 	}
-	text := fmt.Sprintf("🎉 <b>%s</b>\n\n🎵 <b>%s</b>\n🎤 %s\n💿 %s\n🎧 %s", heading,
+	text := fmt.Sprintf("🎉 <b>%s</b>\n\n🎵 <b>%s</b>\n🎤 %s\n💿 %s", heading,
 		musicSourceLabel(song.SongName), musicSourceLabel(song.SongArtists), musicSourceLabel(song.SongAlbum),
-		utils.EscapeHTML(strings.ToUpper(song.FileExt)))
+	)
+	var audioInfo []string
+	if extension := strings.TrimSpace(song.FileExt); extension != "" {
+		audioInfo = append(audioInfo, utils.EscapeHTML(strings.ToUpper(extension)))
+	}
 	if song.Bitrate != "" && song.Bitrate != "0" {
-		text += " · " + utils.EscapeHTML(song.Bitrate) + " kbps"
+		audioInfo = append(audioInfo, utils.EscapeHTML(song.Bitrate)+" kbps")
+	}
+	if song.MusicSize > 0 {
+		audioInfo = append(audioInfo, fmt.Sprintf("%.1f MB", float64(song.MusicSize)/(1024*1024)))
+	}
+	if len(audioInfo) > 0 {
+		text += "\n<i>音质：" + strings.Join(audioInfo, " · ") + "</i>"
 	}
 	message, err := app.bot.Send(tb.ChatID(job.Chat), text, tb.ModeHTML, markup)
 	if err != nil {

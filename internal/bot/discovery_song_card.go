@@ -57,9 +57,6 @@ func songCardButtons(markup *tb.ReplyMarkup, card discovery.Card, page int) {
 		return
 	}
 	if card.Kind == discovery.FavoriteBatchKind && card.View == "batch_actions" {
-		if track.IngestNote != "" || track.CardAction == discovery.Completed {
-			appendDiscoveryRows(markup, markup.Row(button("查看详情", "detail")))
-		}
 		var nav tb.Row
 		if page > 0 {
 			nav = append(nav, button("上一首", "prev"))
@@ -90,13 +87,6 @@ func songCardButtons(markup *tb.ReplyMarkup, card discovery.Card, page int) {
 		} else {
 			appendDiscoveryRows(markup, markup.Row(button("重试", "retry"), button("换平台", "switch")), markup.Row(button("不再处理", "dismiss")))
 		}
-	}
-	if track.CardAction == discovery.Completed || track.IngestNote != "" {
-		label := "查看详情"
-		if card.View == "detail" {
-			label = "收起详情"
-		}
-		appendDiscoveryRows(markup, markup.Row(button(label, "detail")))
 	}
 	if card.Kind != discovery.FavoriteBatchKind {
 		if card.Taste != nil {
@@ -146,7 +136,7 @@ func compactRecommendationActions(markup *tb.ReplyMarkup, card discovery.Card) {
 	for _, row := range markup.InlineKeyboard {
 		for _, button := range row {
 			switch button.Text {
-			case "换平台", "不再处理", "偏好设置", "平台设置", "查看详情":
+			case "换平台", "不再处理", "偏好设置", "平台设置":
 			default:
 				kept = append(kept, button)
 			}
@@ -180,9 +170,6 @@ func rediscoverActionsMarkup(card discovery.Card, page int) *tb.ReplyMarkup {
 		track := card.Tracks[page]
 		if track.CardAction == discovery.Failed && track.IngestID != "" {
 			actions = append(actions, songCardButton(markup, card, "换平台", "switch", page), songCardButton(markup, card, "不再处理", "dismiss", page))
-		}
-		if track.IngestNote != "" {
-			actions = append(actions, songCardButton(markup, card, "查看详情", "detail", page))
 		}
 	}
 	actions = append(actions, button("平台设置", "rediscover_settings", card.Token))
@@ -260,7 +247,7 @@ func (app *BotApp) managedSongCardText(ctx context.Context, card discovery.Card)
 		markup = &tb.ReplyMarkup{}
 		songCardButtons(markup, card, page)
 	}
-	if card.View == "detail" && page >= 0 && page < len(card.Tracks) {
+	if page >= 0 && page < len(card.Tracks) {
 		track := card.Tracks[page]
 		if note := strings.TrimSpace(track.IngestNote); note != "" {
 			text += "\n原因: " + utils.EscapeHTML(utils.TruncateString(note, 160))
@@ -268,12 +255,21 @@ func (app *BotApp) managedSongCardText(ctx context.Context, card discovery.Card)
 		if track.CardAction == discovery.Completed && track.IngestID != "" {
 			job, err := app.discovery.Store.Job(ctx, track.IngestID)
 			if err == nil && job.User == card.User && job.Chat == card.Chat && job.File != nil {
-				text += "\n\n" + utils.EscapeHTML(strings.ToUpper(job.File.Extension))
+				var audioInfo strings.Builder
+				audioInfo.WriteString(utils.EscapeHTML(strings.ToUpper(job.File.Extension)))
 				if job.File.Bitrate != "" && job.File.Bitrate != "0" {
-					text += " · " + utils.EscapeHTML(job.File.Bitrate) + " kbps"
+					audioInfo.WriteString(" · " + utils.EscapeHTML(job.File.Bitrate) + " kbps")
 				}
 				if job.File.Size > 0 {
-					text += fmt.Sprintf(" · %.1f MB", float64(job.File.Size)/(1024*1024))
+					audioInfo.WriteString(fmt.Sprintf(" · %.1f MB", float64(job.File.Size)/(1024*1024)))
+				}
+				if audioInfo.Len() > 0 {
+					audioLine := "<i>音质：" + audioInfo.String() + "</i>"
+					if strings.Contains(text, "\n\n✅ 已入库") {
+						text = strings.Replace(text, "\n\n✅ 已入库", "\n"+audioLine+"\n\n✅ 已入库", 1)
+					} else {
+						text += "\n" + audioLine
+					}
 				}
 			}
 		}

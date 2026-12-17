@@ -121,3 +121,33 @@ func TestRouteTurnSkillsOnlyInheritsForShortRefinements(t *testing.T) {
 	assertSkills(t, RouteTurnSkills("换个风格呢", history, mounted), "music-recommendation", "music-taste-profile")
 	assertSkills(t, RouteTurnSkills("曲库主要是什么风格", history, mounted), "music-library-analysis")
 }
+
+func TestChatScenarioSkillRoutingMatrix(t *testing.T) {
+	mounted := []string{
+		"music-recommendation", "music-discovery-by-artist", "music-library-query",
+		"music-library-analysis", "music-ai-playlist", "music-accompaniment",
+		"music-lyrics-search", "music-download-failure", "music-taste-profile",
+	}
+	cases := []struct {
+		name string
+		text string
+		want []string
+	}{
+		{name: "chat", text: "今天心情不错", want: nil},
+		{name: "recommendation", text: "推荐几首适合通勤听的歌", want: []string{"music-recommendation"}},
+		{name: "library lookup", text: "曲库里有晴天吗", want: []string{"music-library-query"}},
+		{name: "library analysis", text: "我的曲库主要是什么风格", want: []string{"music-library-analysis"}},
+		{name: "playlist", text: "按雨夜氛围生成歌单", want: []string{"music-ai-playlist"}},
+		{name: "accompaniment", text: "帮我提取晴天的伴奏", want: []string{"music-accompaniment"}},
+		{name: "similar songs", text: "像这首歌找几首相似歌曲", want: []string{"music-discovery-by-artist"}},
+		{name: "similar-song playlist", text: "像这首歌生成歌单", want: []string{"music-ai-playlist"}},
+		{name: "lyrics", text: "这句歌词出自哪首歌", want: []string{"music-lyrics-search"}},
+		{name: "download failure", text: "这首歌下载失败了", want: []string{"music-download-failure"}},
+		{name: "taste", text: "我最近喜欢什么歌手", want: []string{"music-taste-profile"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assertSkills(t, RouteSkills(tc.text, mounted), tc.want...)
+		})
+	}
+}

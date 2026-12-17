@@ -152,7 +152,8 @@ func helpText() string {
 <b>歌单</b>
 /assign_playlist 把尚未归档的歌放进已有歌单
 /playlist_desc 同步歌单并维护整理说明
-/ai_playlist 管理歌单：体检、补充、排序或智能生成
+/ai_playlist 打开歌单管理；也可直接写主题生成预览，如 /ai_playlist 雨夜纯音乐
+也可以用自然语言说“找一批适合通勤的华语歌”或“给某歌单补几首粤语歌”
 
 <b>曲库</b>
 /accompaniment 实时选歌，或附上找歌描述，确认后排队提取伴奏
@@ -444,7 +445,7 @@ func botCommands() []tb.Command {
 		{Text: "mode", Description: "切换模式"},
 		{Text: "assign_playlist", Description: "整理歌单"},
 		{Text: "playlist_desc", Description: "歌单描述"},
-		{Text: "ai_playlist", Description: "AI 歌单"},
+		{Text: "ai_playlist", Description: "AI歌单"},
 		{Text: "rediscover", Description: "找回遗珠"},
 		{Text: "recommend", Description: "猜你喜欢"},
 		{Text: "favorites", Description: "收藏同步"},

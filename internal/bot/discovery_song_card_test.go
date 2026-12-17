@@ -41,7 +41,7 @@ func TestRecommendationCardStateActions(t *testing.T) {
 				}
 				for _, action := range map[string][]string{
 					"dismissed": {"恢复推荐"}, discovery.NeedsConfirmation: {"确认入库", "不再处理"},
-					discovery.Failed: {"重试"}, discovery.Completed: {"查看详情"},
+					discovery.Failed: {"重试"},
 				}[state] {
 					if !labels[action] {
 						t.Fatalf("state %q lost %s", state, action)
@@ -99,7 +99,7 @@ func TestFavoriteBatchSongCardOmitsFavoritesShortcut(t *testing.T) {
 	}
 	_, markup := discoveryRecommendationCard(card, 0)
 	labels := buttonTexts(markup)
-	if !labels["查看详情"] || labels["收藏同步"] {
+	if labels["查看详情"] || labels["收藏同步"] {
 		t.Fatalf("favorite batch buttons = %v", buttonRowTexts(markup))
 	}
 }
@@ -369,6 +369,18 @@ func TestFavoriteBatchKeepsOneSilentMessageAcrossRestart(t *testing.T) {
 		t.Fatalf("missing button %q", label)
 		return ""
 	}
+	labels := func(r request) map[string]bool {
+		t.Helper()
+		var encoded string
+		var markup tb.ReplyMarkup
+		if err := json.Unmarshal(r.data["reply_markup"], &encoded); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal([]byte(encoded), &markup); err != nil {
+			t.Fatal(err)
+		}
+		return buttonTexts(&markup)
+	}
 	click := func(data string, user int64, message int) {
 		t.Helper()
 		bot.ProcessUpdate(tb.Update{Callback: &tb.Callback{ID: "cb", Data: data, Sender: &tb.User{ID: user},
@@ -421,10 +433,9 @@ func TestFavoriteBatchKeepsOneSilentMessageAcrossRestart(t *testing.T) {
 	}
 	app.refreshSongCards(ctx)
 	done := take("editMessageText", "已入库")
-	click(button(done, "查看详情"), 1, 42)
-	details := take("editMessageText", "FLAC")
-	click(button(details, "收起详情"), 1, 42)
-	take("editMessageText", "已入库")
+	if !strings.Contains(string(done.data["text"]), "FLAC") || !strings.Contains(string(done.data["text"]), "900 kbps") || labels(done)["查看详情"] {
+		t.Fatalf("completed card should show quality inline without a details button: %s", done.data["text"])
+	}
 	if err := app.sendDiscoveryIngested(job); err != nil {
 		t.Fatal(err)
 	}
@@ -438,10 +449,9 @@ func TestFavoriteBatchKeepsOneSilentMessageAcrossRestart(t *testing.T) {
 	}
 	app.refreshSongCards(ctx)
 	failed := take("editMessageText", "入库失败")
-	click(button(failed, "查看详情"), 1, 42)
-	detail := take("editMessageText", "上游暂时不可用")
-	click(button(detail, "收起详情"), 1, 42)
-	failed = take("editMessageText", "入库失败")
+	if !strings.Contains(string(failed.data["text"]), "上游暂时不可用") || labels(failed)["查看详情"] {
+		t.Fatalf("failure reason should be inline without a details button: %s", failed.data["text"])
+	}
 	click(button(failed, "下一首"), 1, 42)
 	second = take("editMessageText", "第二首")
 	click(button(second, "上一首"), 1, 42)

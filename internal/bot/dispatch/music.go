@@ -87,7 +87,6 @@ func (s *Session) sendMusicFeedback(p music.Processor) {
 	// 🎵 单曲反馈
 	if count == 1 {
 		song := songs[0]
-		fileSizeMB := float64(song.MusicSize) / 1024.0 / 1024.0
 		storageLabel := tidyStorageLabel(song.Tidy)
 
 		successMsg := fmt.Sprintf(
@@ -95,16 +94,12 @@ func (s *Session) sendMusicFeedback(p music.Processor) {
 				"🎵 <b>歌曲:</b> %s\n"+
 				"🎤 <b>艺术家:</b> %s\n"+
 				"💿 <b>专辑:</b> %s\n"+
-				"🎧 <b>格式:</b> %s\n"+
-				"📊 <b>码率:</b> %s kbps\n"+
-				"📦 <b>大小:</b> %.2f MB\n"+
+				"%s\n"+
 				"☁️ <b>入库状态:</b> %s",
 			utils.EscapeHTML(utils.TruncateString(song.SongName, 80)),
 			utils.EscapeHTML(utils.TruncateString(song.SongArtists, 80)),
 			utils.EscapeHTML(utils.TruncateString(song.SongAlbum, 80)),
-			utils.EscapeHTML(strings.ToUpper(song.FileExt)),
-			utils.EscapeHTML(song.Bitrate),
-			fileSizeMB,
+			musicQualityLine(song),
 			utils.EscapeHTML(storageLabel),
 		)
 
@@ -119,14 +114,12 @@ func (s *Session) sendMusicFeedback(p music.Processor) {
 	// 🎶 多曲反馈
 	var listBuilder strings.Builder
 	for i, s := range songs {
-		fileSizeMB := float64(s.MusicSize) / 1024.0 / 1024.0
 		listBuilder.WriteString(fmt.Sprintf(
-			"🎵 《%s》\n🎤 艺术家：%s\n💿 专辑：%s\n📊 码率：%s kbps | 大小：%.2f MB",
+			"🎵 《%s》\n🎤 艺术家：%s\n💿 专辑：%s\n%s",
 			utils.EscapeHTML(utils.TruncateString(s.SongName, 60)),
 			utils.EscapeHTML(utils.TruncateString(s.SongArtists, 40)),
 			utils.EscapeHTML(utils.TruncateString(s.SongAlbum, 40)),
-			utils.EscapeHTML(s.Bitrate),
-			fileSizeMB,
+			musicQualityLine(s),
 		))
 
 		// 如果不是最后一首，添加长横线分隔
@@ -142,15 +135,33 @@ func (s *Session) sendMusicFeedback(p music.Processor) {
 			"已成功添加 <b>%d</b> 首歌曲至曲库：\n"+
 			"──────────────────\n"+
 			"%s──────────────────\n"+
-			"🎧 <b>格式:</b> %s\n"+
 			"☁️ <b>入库状态:</b> %s\n",
 		count,
 		listBuilder.String(),
-		utils.EscapeHTML(strings.ToUpper(songs[0].FileExt)),
 		utils.EscapeHTML(tidyStorageLabel(songs[0].Tidy)),
 	)
 
 	s.editMusicSuccess(successMsg, songs, "")
+}
+
+func musicQualityLine(song *music.SongInfo) string {
+	if song == nil {
+		return ""
+	}
+	var details []string
+	if extension := strings.TrimSpace(song.FileExt); extension != "" {
+		details = append(details, utils.EscapeHTML(strings.ToUpper(extension)))
+	}
+	if song.Bitrate != "" && song.Bitrate != "0" {
+		details = append(details, utils.EscapeHTML(song.Bitrate)+" kbps")
+	}
+	if song.MusicSize > 0 {
+		details = append(details, fmt.Sprintf("%.1f MB", float64(song.MusicSize)/(1024*1024)))
+	}
+	if len(details) == 0 {
+		return ""
+	}
+	return "<i>音质：" + strings.Join(details, " · ") + "</i>"
 }
 
 func reviewSessionAudio(s *Session, p music.Processor) error {

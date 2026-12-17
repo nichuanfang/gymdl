@@ -404,12 +404,9 @@ func TestPersonalizedRecommendationThroughTelebot(t *testing.T) {
 	}
 	app.refreshSongCards(ctx)
 	confirm := next("editMessageText", "text", "待确认")
-	if strings.Contains(confirm["text"], "同版时长存疑") {
-		t.Fatal("confirmation details should be collapsed")
+	if !strings.Contains(confirm["text"], "同版时长存疑") {
+		t.Fatal("confirmation reason should be visible in the card")
 	}
-
-	click(1, button(confirm, "查看详情"))
-	confirm = next("editMessageText", "text", "同版时长存疑")
 	click(1, button(confirm, "确认入库"))
 	next("editMessageText", "text", "排队中")
 	job, err = store.Job(ctx, job.ID)

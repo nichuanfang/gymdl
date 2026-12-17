@@ -148,8 +148,16 @@ func clauseSkills(text string) []string {
 	}
 	drop := map[string]bool{}
 	if containsString(names, "music-ai-playlist") {
-		drop["music-discovery-by-artist"] = true
+		drop["music-discovery-by-artist"] = containsAny(text, "歌单", "组歌单", "生成歌单", "做个歌单")
 		drop["music-recommendation"] = !containsAny(text, "推荐新歌", "推荐几首新歌", "推荐外部")
+	}
+	// "像这首歌" is also a natural seed for a similarity search. Prefer
+	// discovery when the user asks for similar songs and has not mentioned a
+	// playlist; explicit playlist requests still use music-ai-playlist.
+	if containsString(names, "music-ai-playlist") &&
+		containsAny(text, "相似", "类似", "同风格", "找像") &&
+		!containsAny(text, "歌单", "组歌单", "生成歌单", "做个歌单") {
+		drop["music-ai-playlist"] = true
 	}
 	if containsString(names, "music-favorite-status") {
 		drop["music-download-failure"] = true

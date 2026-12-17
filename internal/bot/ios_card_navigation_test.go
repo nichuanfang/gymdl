@@ -145,13 +145,11 @@ func TestRecommendationRecoveryMenusThroughTelebot(t *testing.T) {
 					t.Fatal("six or fewer recovery actions should be visible")
 				}
 				if state == discovery.NeedsConfirmation {
-					click("查看详情")
 					if !strings.Contains(current.text, "需要核对的原因") {
-						t.Fatal("confirmation details were not shown")
+						t.Fatal("confirmation reason should be visible in the card")
 					}
-					click("收起详情")
-					if strings.Contains(current.text, "需要核对的原因") {
-						t.Fatal("confirmation details did not collapse")
+					if buttonTexts(markup)["查看详情"] || buttonTexts(markup)["收起详情"] {
+						t.Fatal("confirmation card should not have a details toggle")
 					}
 					click("不再处理")
 				} else {
@@ -224,22 +222,18 @@ func TestFavoriteBatchRecoveryThroughTelebot(t *testing.T) {
 				t.Fatal("more actions lost the favorite being reviewed")
 			}
 			if state == discovery.Failed {
-				click("查看详情")
 				if !strings.Contains(current.text, "请核对这个版本") {
-					t.Fatal("failed favorite did not show its details")
+					t.Fatal("failed favorite reason should be visible in the card")
 				}
-				click("收起详情")
 				click("不再处理")
 				job, err = store.Job(t.Context(), jobID)
 				if err != nil || job.State != discovery.Ignored {
 					t.Fatalf("failed favorite was not dismissed: %+v %v", job, err)
 				}
 			} else {
-				click("查看详情")
 				if !strings.Contains(current.text, "请核对这个版本") {
-					t.Fatal("confirmation details were not shown")
+					t.Fatal("confirmation reason should be visible in the card")
 				}
-				click("收起详情")
 				click("确认入库")
 				job, err = store.Job(t.Context(), jobID)
 				if err != nil || !job.Track.Approved {
