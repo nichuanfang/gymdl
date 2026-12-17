@@ -264,7 +264,7 @@ func (app *BotApp) managedSongCardText(ctx context.Context, card discovery.Card)
 					audioInfo.WriteString(fmt.Sprintf(" · %.1f MB", float64(job.File.Size)/(1024*1024)))
 				}
 				if audioInfo.Len() > 0 {
-					audioLine := "<i>音质：" + audioInfo.String() + "</i>"
+					audioLine := "<i>🎧 音质：" + audioInfo.String() + "</i>"
 					if strings.Contains(text, "\n\n✅ 已入库") {
 						text = strings.Replace(text, "\n\n✅ 已入库", "\n"+audioLine+"\n\n✅ 已入库", 1)
 					} else {
