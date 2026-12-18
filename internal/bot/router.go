@@ -20,6 +20,8 @@ func (app *BotApp) registerHandlers() {
 			return app.showLibraryPickCard(c, "猜你喜欢", "选择一首歌，查找相似歌曲。", recommendLibraryPrefix, "像曲库这首")
 		case "music_tags":
 			return app.showMusicTagPicker(c)
+		case "ai_playlist_seed":
+			return app.resumeAIPlaylistSeedPicker(c)
 		}
 		return StartCommand(c)
 	})

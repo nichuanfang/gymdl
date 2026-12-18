@@ -12,6 +12,20 @@ import (
 )
 
 type aiTelegramKey struct{}
+type aiPlaylistUserRequestKey struct{}
+
+func withAIPlaylistUserRequest(ctx context.Context, text string) context.Context {
+	return context.WithValue(ctx, aiPlaylistUserRequestKey{}, strings.TrimSpace(text))
+}
+
+func playlistRequestFromTurn(ctx context.Context, request, seedTitle string) string {
+	// Use the listener's words for generation constraints. The tool model may
+	// paraphrase away exclusions while correctly identifying the action.
+	if raw, _ := ctx.Value(aiPlaylistUserRequestKey{}).(string); raw != "" && (request != "" || seedTitle != "") {
+		return raw
+	}
+	return request
+}
 
 func withAITelegram(ctx context.Context, c tb.Context) context.Context {
 	if c == nil {
@@ -35,9 +49,11 @@ func (app *BotApp) aiActionTools() []aichat.Tool {
 				"type":     "object",
 				"required": []string{"request"},
 				"properties": map[string]any{
-					"name":    map[string]any{"type": "string", "description": "歌单名称。更新时对应任意可写歌单；新建时不添加前缀"},
-					"request": map[string]any{"type": "string", "description": "用户的主题原话，例如「酷酷的拽拽的 chill 纯音乐」。不要改成单个关键词。或写成「像这首歌 歌名 - 歌手」"},
-					"create":  map[string]any{"type": "boolean", "description": "true 表示新建，false 表示更新已有歌单"},
+					"name":        map[string]any{"type": "string", "description": "歌单名称。更新时对应任意可写歌单；新建时不添加前缀"},
+					"request":     map[string]any{"type": "string", "description": "用户的主题原话，例如「酷酷的拽拽的 chill 纯音乐」。不要改成单个关键词。或写成「像这首歌 歌名 - 歌手」"},
+					"create":      map[string]any{"type": "boolean", "description": "true 表示新建，false 表示更新已有歌单"},
+					"seed_title":  map[string]any{"type": "string", "description": "明确参考某首歌时必须填写参考曲歌名"},
+					"seed_artist": map[string]any{"type": "string", "description": "参考曲艺人，与 seed_title 配套"},
 				},
 			},
 			Run: app.draftAIPlaylistTool,
@@ -95,7 +111,7 @@ func (app *BotApp) draftAIPlaylistTool(ctx context.Context, args map[string]any)
 	if boolArg(args["create"]) {
 		operation = playlistCreate
 	}
-	return app.managePlaylistTool(ctx, map[string]any{"operation": string(operation), "name": stringArg(args, "name"), "request": stringArg(args, "request")})
+	return app.managePlaylistTool(ctx, map[string]any{"operation": string(operation), "name": stringArg(args, "name"), "request": stringArg(args, "request"), "seed_title": stringArg(args, "seed_title"), "seed_artist": stringArg(args, "seed_artist")})
 }
 
 func (app *BotApp) reviewPlaylistTool(ctx context.Context, args map[string]any) (string, error) {

@@ -32,6 +32,7 @@ const (
 	libraryPickAssign        = "assign"
 	libraryPickRecommend     = "recommend"
 	libraryPickTags          = "tags"
+	libraryPickAIPlaylist    = "ai_playlist"
 )
 
 var accompanimentEndpoint = tb.InlineButton{Unique: "acc"}
@@ -52,11 +53,13 @@ type accompanimentState struct {
 }
 
 type accompanimentSelection struct {
-	user    int64
-	file    web.FileEntry
-	inline  bool
-	kind    string
-	expires time.Time
+	user          int64
+	file          web.FileEntry
+	inline        bool
+	kind          string
+	playlistToken string
+	pickerToken   string
+	expires       time.Time
 }
 
 func (app *BotApp) accompanimentEnabled() bool {
@@ -151,6 +154,13 @@ func (app *BotApp) HandleAccompanimentQuery(c tb.Context) error {
 	if kind == libraryPickAccompaniment && (!app.accompanimentEnabled() || app.accompaniment.queue == nil) {
 		return c.Answer(resp)
 	}
+	var playlist pendingAIPlaylistSession
+	if kind == libraryPickAIPlaylist {
+		playlist, query, ok = app.aiPlaylistSeedQuery(c.Sender().ID, query)
+		if !ok {
+			return c.Answer(resp)
+		}
+	}
 	offset, _ := strconv.Atoi(q.Offset)
 	library := app.accompanimentLibrary()
 	if library == nil {
@@ -160,6 +170,13 @@ func (app *BotApp) HandleAccompanimentQuery(c tb.Context) error {
 	files, more := matchLibraryPickFiles(library.Files, kind, query, offset, accompanimentPageSize)
 	for _, file := range files {
 		token := app.newLibrarySelection(c.Sender().ID, file, true, kind)
+		if kind == libraryPickAIPlaylist {
+			app.accompaniment.mu.Lock()
+			selection := app.accompaniment.selections[token]
+			selection.playlistToken, selection.pickerToken = playlist.token, playlist.seedPickerToken
+			app.accompaniment.selections[token] = selection
+			app.accompaniment.mu.Unlock()
+		}
 		content := librarySelectionContent(app, token, kind)
 		title := accompanimentTitle(file)
 		result := &tb.ArticleResult{
@@ -246,6 +263,8 @@ func (app *BotApp) finishLibrarySelection(c tb.Context, token, kind string) erro
 		return app.openLibraryRecommendation(c, selection.file)
 	case libraryPickTags:
 		return app.openMusicTagFromLibrary(c, selection.file)
+	case libraryPickAIPlaylist:
+		return app.openAIPlaylistLibrarySeed(c, selection)
 	default:
 		_, err := app.enqueueAccompanimentSelection(c.Bot(), token, selection)
 		return err

@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nichuanfang/gymdl/internal/gin/controller/web"
-	"go.uber.org/zap"
 	tb "gopkg.in/telebot.v4"
 )
 
@@ -252,7 +250,7 @@ func TestAIPlaylistNewFlowAsksNameBeforeThemeAndKeepsPreviewNonMutating(t *testi
 	}
 }
 
-func TestAIPlaylistSeedButtonKeepsTheNextLineAsASong(t *testing.T) {
+func TestAIPlaylistSeedButtonOpensLibrarySearch(t *testing.T) {
 	app := &BotApp{}
 	message := &tb.Message{ID: 7, Chat: &tb.Chat{ID: 10}}
 	if !app.registerAIPlaylistSession(pendingAIPlaylistSession{
@@ -339,11 +337,11 @@ func TestAIPlaylistSeedButtonKeepsTheNextLineAsASong(t *testing.T) {
 			}
 		}
 	}
-	if strings.Join(seedLabels, ",") != "刷新候选,返回主题,更换歌单,取消" {
+	if strings.Join(seedLabels, ",") != "搜索曲库,返回主题,更换歌单,取消" {
 		t.Fatalf("seed controls = %#v", seedLabels)
 	}
 	card := formatAIPlaylistSession(waiting)
-	if strings.Contains(card, "点下面的主题") || !strings.Contains(card, "点选一首歌曲") {
+	if strings.Contains(card, "点下面的主题") || !strings.Contains(card, "点击「搜索曲库」") {
 		t.Fatalf("seed card = %q", card)
 	}
 	if !strings.Contains(card, "将替换当前 74 首") {
@@ -351,16 +349,12 @@ func TestAIPlaylistSeedButtonKeepsTheNextLineAsASong(t *testing.T) {
 	}
 }
 
-func TestAIPlaylistSeedButtonLoadsLibraryChoicesDirectly(t *testing.T) {
+func TestAIPlaylistSeedButtonUsesInlinePickerWithoutRandomCandidates(t *testing.T) {
 	app := &BotApp{}
-	app.accompaniment.library = &accompanimentLibrarySnapshot{Files: []web.FileEntry{
-		{Name: "周杰伦 - 晴天.flac", Artist: "周杰伦", Album: "叶惠美", Path: "sunny.flac", Size: 1000, Ext: ".flac"},
-		{Name: "周杰伦 - 七里香.flac", Artist: "周杰伦", Album: "七里香", Path: "jasmine.flac", Size: 1000, Ext: ".flac"},
-	}}
 	message := &tb.Message{ID: 8, Chat: &tb.Chat{ID: 10}}
 	if !app.registerAIPlaylistSession(pendingAIPlaylistSession{
 		token: "token", userID: 20, chatID: 10, message: message, creating: true,
-		operation: playlistCreate, newPlaylistName: "夜间驾驶", expiresAt: time.Now().Add(time.Minute),
+		operation: playlistCreate, newPlaylistName: "恋爱了", expiresAt: time.Now().Add(time.Minute),
 	}) {
 		t.Fatal("failed to register session")
 	}
@@ -371,17 +365,17 @@ func TestAIPlaylistSeedButtonLoadsLibraryChoicesDirectly(t *testing.T) {
 	if err := app.HandleAIPlaylistCallback(ctx); err != nil {
 		t.Fatal(err)
 	}
-	waitForAIPlaylistIdle(t, app, "token")
 	session, ok := app.getAIPlaylistSession("token")
-	if !ok || len(session.seedChoices) != 2 || !session.awaitingSeed || session.processing {
-		t.Fatalf("seed choices after button = %#v", session)
+	if !ok || !session.awaitingSeed || session.processing || session.seedPickerToken == "" {
+		t.Fatalf("seed picker after button = %#v", session)
 	}
-	labels := aiPlaylistButtonLabels(aiPlaylistSessionMarkup(session))
-	if labels[0] != "晴天 · 周杰伦 · 叶惠美" || labels[1] != "七里香 · 周杰伦 · 七里香" {
-		t.Fatalf("seed menu = %#v", labels)
+	markup := aiPlaylistSessionMarkup(session)
+	search := markup.InlineKeyboard[0][0]
+	if search.Text != "搜索曲库" || search.InlineQueryChat != aiPlaylistLibraryPrefix || search.Data != "" {
+		t.Fatalf("inline search trigger = %+v", search)
 	}
-	if !strings.Contains(formatAIPlaylistSession(session), "选择歌曲版本") {
-		t.Fatalf("seed card = %q", formatAIPlaylistSession(session))
+	if strings.Contains(formatAIPlaylistSession(session), "选择歌曲版本") || strings.Contains(formatAIPlaylistSession(session), "伴奏") {
+		t.Fatalf("wrong seed card = %q", formatAIPlaylistSession(session))
 	}
 }
 
@@ -972,117 +966,13 @@ type aiPlaylistTextTestContext struct {
 
 func (c *aiPlaylistTextTestContext) Text() string { return c.text }
 
-func TestAIPlaylistSeedTextOffersLibraryChoicesWithoutGenerating(t *testing.T) {
-	logger = zap.NewNop()
-	app := &BotApp{}
-	app.accompaniment.library = &accompanimentLibrarySnapshot{Files: []web.FileEntry{
-		{Name: "周杰伦 - 晴天.flac", Artist: "周杰伦", Album: "叶惠美", Path: "sunny.flac", Size: 1000, Ext: ".flac"},
-		{Name: "周杰伦 - 七里香.flac", Artist: "周杰伦", Album: "七里香", Path: "jasmine.flac", Size: 1000, Ext: ".flac"},
-	}}
-	message := &tb.Message{ID: 42, Chat: &tb.Chat{ID: 10}}
-	token := strings.Repeat("c", 32)
-	if !app.registerAIPlaylistSession(pendingAIPlaylistSession{
-		token: token, userID: 20, chatID: 10, message: message,
-		target:       aiPlaylist{ID: "playlist-1", Name: "[AI] 夜间"},
-		awaitingSeed: true, awaitingInput: true, request: "夜里",
-		expiresAt: time.Now().Add(time.Minute),
-	}) {
-		t.Fatal("failed to register session")
-	}
-	ctx := &aiPlaylistTextTestContext{
-		aiPlaylistInteractionTestContext: aiPlaylistInteractionTestContext{sender: &tb.User{ID: 20}, chat: message.Chat},
-		text:                             "周杰伦",
-	}
-	handled, err := app.handleAIPlaylistText(ctx)
-	if err != nil || !handled {
-		t.Fatalf("handled=%t err=%v", handled, err)
-	}
-	session, ok := app.getAIPlaylistSession(token)
-	if !ok || session.processing || !session.awaitingSeed || session.request != "夜里" {
-		t.Fatalf("seed text started generation: %#v", session)
-	}
-	if session.seedRequest != "像这首歌 周杰伦\n夜里" || len(session.seedChoices) != 2 || session.seedMore {
-		t.Fatalf("seed search = %#v request=%q", session.seedChoices, session.seedRequest)
-	}
-	if session.seedChoices[1].Title != "七里香" || session.seedChoices[1].Artist != "周杰伦" {
-		t.Fatalf("second choice = %#v", session.seedChoices[1])
-	}
-	markup := aiPlaylistSessionMarkup(session)
-	assertTelegramButtons(t, markup)
-	labels := aiPlaylistButtonLabels(markup)
-	if labels[0] != "晴天 · 周杰伦 · 叶惠美" || labels[1] != "七里香 · 周杰伦 · 七里香" || labels[2] != "刷新候选" || labels[3] != "仍按这段文字继续" {
-		t.Fatalf("seed menu = %#v", labels)
-	}
-	if strings.Contains(formatAIPlaylistSession(session), "提取伴奏") || !strings.Contains(formatAIPlaylistSession(session), "选择歌曲版本。") {
-		t.Fatalf("seed card = %q", formatAIPlaylistSession(session))
-	}
-
-	pick := &aiPlaylistInteractionTestContext{
-		args: []string{"seed_pick", token, "1"}, sender: &tb.User{ID: 20},
-		callback: &tb.Callback{Message: message}, chat: message.Chat,
-	}
-	if err := app.HandleAIPlaylistCallback(pick); err != nil {
-		t.Fatal(err)
-	}
-	waitForAIPlaylistIdle(t, app, token)
-	picked, ok := app.getAIPlaylistSession(token)
-	if !ok || picked.request != "像这首歌 七里香 - 周杰伦\n夜里" || len(picked.seedChoices) != 0 {
-		t.Fatalf("picked seed = request %q choices %#v", picked.request, picked.seedChoices)
-	}
-}
-
-func TestAIPlaylistSeedWithoutMatchKeepsTypedRequest(t *testing.T) {
-	logger = zap.NewNop()
-	app := &BotApp{}
-	app.accompaniment.library = &accompanimentLibrarySnapshot{Files: []web.FileEntry{
-		{Name: "周杰伦 - 晴天.flac", Artist: "周杰伦", Album: "叶惠美", Path: "sunny.flac", Size: 1000, Ext: ".flac"},
-	}}
-	message := &tb.Message{ID: 42, Chat: &tb.Chat{ID: 10}}
-	token := strings.Repeat("d", 32)
-	if !app.registerAIPlaylistSession(pendingAIPlaylistSession{
-		token: token, userID: 20, chatID: 10, message: message,
-		target:       aiPlaylist{ID: "playlist-1", Name: "[AI] 夜间"},
-		awaitingSeed: true, awaitingInput: true,
-		expiresAt: time.Now().Add(time.Minute),
-	}) {
-		t.Fatal("failed to register session")
-	}
-	ctx := &aiPlaylistTextTestContext{
-		aiPlaylistInteractionTestContext: aiPlaylistInteractionTestContext{sender: &tb.User{ID: 20}, chat: message.Chat},
-		text:                             "不存在的歌 - 某歌手",
-	}
-	if _, err := app.handleAIPlaylistText(ctx); err != nil {
-		t.Fatal(err)
-	}
-	session, _ := app.getAIPlaylistSession(token)
-	if session.processing || !session.awaitingSeed || len(session.seedChoices) != 0 || !strings.Contains(session.notice, "曲库没有匹配") {
-		t.Fatalf("empty search = %#v", session)
-	}
-	if session.seedRequest != "像这首歌 不存在的歌 - 某歌手" {
-		t.Fatalf("typed request = %q", session.seedRequest)
-	}
-	continueCtx := &aiPlaylistInteractionTestContext{
-		args: []string{"seed_text", token}, sender: &tb.User{ID: 20},
-		callback: &tb.Callback{Message: message}, chat: message.Chat,
-	}
-	if err := app.HandleAIPlaylistCallback(continueCtx); err != nil {
-		t.Fatal(err)
-	}
-	waitForAIPlaylistIdle(t, app, token)
-	continued, _ := app.getAIPlaylistSession(token)
-	if continued.request != session.seedRequest {
-		t.Fatalf("continued request = %q, want %q", continued.request, session.seedRequest)
-	}
-}
-
-func TestAIPlaylistSeedLibraryFailureStillAllowsTypedContinuation(t *testing.T) {
+func TestAIPlaylistSeedTextPrefillsInlineSearchWithoutGenerating(t *testing.T) {
 	app := &BotApp{}
 	message := &tb.Message{ID: 42, Chat: &tb.Chat{ID: 10}}
-	token := strings.Repeat("e", 32)
 	if !app.registerAIPlaylistSession(pendingAIPlaylistSession{
-		token: token, userID: 20, chatID: 10, message: message,
-		target:       aiPlaylist{ID: "playlist-1", Name: "[AI] 夜间"},
-		awaitingSeed: true, awaitingInput: true,
+		token: "token", userID: 20, chatID: 10, message: message,
+		target:       aiPlaylist{ID: "playlist-1", Name: "夜间"},
+		awaitingSeed: true, awaitingInput: true, seedPickerToken: "picker", request: "夜里，不要现场，8首",
 		expiresAt: time.Now().Add(time.Minute),
 	}) {
 		t.Fatal("failed to register session")
@@ -1091,108 +981,55 @@ func TestAIPlaylistSeedLibraryFailureStillAllowsTypedContinuation(t *testing.T) 
 		aiPlaylistInteractionTestContext: aiPlaylistInteractionTestContext{sender: &tb.User{ID: 20}, chat: message.Chat},
 		text:                             "晴天 - 周杰伦",
 	}
-	if _, err := app.handleAIPlaylistText(ctx); err != nil {
-		t.Fatal(err)
+	handled, err := app.handleAIPlaylistText(ctx)
+	if err != nil || !handled {
+		t.Fatalf("handled=%t err=%v", handled, err)
 	}
-	session, _ := app.getAIPlaylistSession(token)
-	if session.processing || session.notice != accompanimentLibraryError || session.seedRequest != "像这首歌 晴天 - 周杰伦" {
-		t.Fatalf("library failure = notice %q request %q processing %t", session.notice, session.seedRequest, session.processing)
+	session, _ := app.getAIPlaylistSession("token")
+	if session.processing || !session.awaitingSeed || session.request != "夜里，不要现场，8首" || session.seedRequest != ctx.text {
+		t.Fatalf("typed search changed generation state: %#v", session)
 	}
-	markup := aiPlaylistSessionMarkup(session)
-	if !slices.Contains(aiPlaylistButtonLabels(markup), "仍按这段文字继续") {
-		t.Fatalf("failure menu = %#v", aiPlaylistButtonLabels(markup))
+	button := aiPlaylistSessionMarkup(session).InlineKeyboard[0][0]
+	if button.Text != "搜索曲库" || button.InlineQueryChat != "歌单 晴天 周杰伦" {
+		t.Fatalf("search prefill = %+v", button)
 	}
-}
-
-func TestAIPlaylistSeedChoiceRejectsStaleOrForeignCallbacks(t *testing.T) {
-	app := &BotApp{}
-	message := &tb.Message{ID: 42, Chat: &tb.Chat{ID: 10}}
-	token := strings.Repeat("f", 32)
-	session := pendingAIPlaylistSession{
-		token: token, userID: 20, chatID: 10, message: message,
-		target:       aiPlaylist{ID: "playlist-1", Name: "[AI] 夜间"},
-		awaitingSeed: true, awaitingInput: true,
-		seedRequest: "像这首歌 晴天 - 周杰伦",
-		seedChoices: []aiPlaylistSeedChoice{{Title: "晴天", Artist: "周杰伦"}},
-		expiresAt:   time.Now().Add(time.Minute),
-	}
-	if !app.registerAIPlaylistSession(session) {
-		t.Fatal("failed to register session")
-	}
-	foreign := &aiPlaylistInteractionTestContext{
-		args: []string{"seed_pick", token, "0"}, sender: &tb.User{ID: 99},
-		callback: &tb.Callback{Message: message}, chat: message.Chat,
-	}
-	if err := app.HandleAIPlaylistCallback(foreign); err != nil {
-		t.Fatal(err)
-	}
-	otherCard := &aiPlaylistInteractionTestContext{
-		args: []string{"seed_pick", token, "0"}, sender: &tb.User{ID: 20},
-		callback: &tb.Callback{Message: &tb.Message{ID: 99, Chat: message.Chat}}, chat: message.Chat,
-	}
-	if err := app.HandleAIPlaylistCallback(otherCard); err != nil {
-		t.Fatal(err)
-	}
-	stale := &aiPlaylistInteractionTestContext{
-		args: []string{"seed_pick", token, "3"}, sender: &tb.User{ID: 20},
-		callback: &tb.Callback{Message: message}, chat: message.Chat,
-	}
-	if err := app.HandleAIPlaylistCallback(stale); err != nil {
-		t.Fatal(err)
-	}
-	current, _ := app.getAIPlaylistSession(token)
-	if current.processing || current.request != "" || len(current.seedChoices) != 1 {
-		t.Fatalf("rejected callbacks changed the session: %#v", current)
-	}
-	themes := &aiPlaylistInteractionTestContext{
-		args: []string{"themes", token}, sender: &tb.User{ID: 20},
-		callback: &tb.Callback{Message: message}, chat: message.Chat,
-	}
-	if err := app.HandleAIPlaylistCallback(themes); err != nil {
-		t.Fatal(err)
-	}
-	cleared, _ := app.getAIPlaylistSession(token)
-	if cleared.awaitingSeed || cleared.seedRequest != "" || len(cleared.seedChoices) != 0 {
-		t.Fatalf("themes did not clear the seed menu: %#v", cleared)
+	if slices.Contains(aiPlaylistButtonLabels(aiPlaylistSessionMarkup(session)), "仍按这段文字继续") {
+		t.Fatal("seed picker must require an actual library selection")
 	}
 }
 
-func TestAccompanimentPickDoesNotUseAIPlaylistSeedChoices(t *testing.T) {
+func TestAIPlaylistSeedPickerRejectsPreviousVisitAndForeignUsers(t *testing.T) {
 	app := &BotApp{}
-	message := &tb.Message{ID: 42, Chat: &tb.Chat{ID: 10, Type: tb.ChatPrivate}}
-	token := strings.Repeat("a", 32)
 	if !app.registerAIPlaylistSession(pendingAIPlaylistSession{
-		token: token, userID: 20, chatID: 10, message: message,
-		target:       aiPlaylist{ID: "playlist-1", Name: "[AI] 夜间"},
-		awaitingSeed: true, seedRequest: "像这首歌 晴天",
-		seedChoices: []aiPlaylistSeedChoice{{Title: "晴天", Artist: "周杰伦"}},
-		expiresAt:   time.Now().Add(time.Minute),
+		token: "token", userID: 10, chatID: 10, target: aiPlaylist{ID: "playlist"},
+		expiresAt: time.Now().Add(time.Minute),
 	}) {
 		t.Fatal("failed to register session")
 	}
-	ctx := &aiPlaylistInteractionTestContext{
-		args: []string{"pick", token}, sender: &tb.User{ID: 20},
-		callback: &tb.Callback{Message: message}, chat: message.Chat,
+	first, _ := app.setAIPlaylistAwaitingSeed("token")
+	if _, query, ok := app.aiPlaylistSeedQuery(10, "晴天"); !ok || query != "晴天" {
+		t.Fatal("current picker was rejected")
 	}
-	if err := app.HandleAccompanimentCallback(ctx); err != nil {
-		t.Fatal(err)
+	if _, _, ok := app.aiPlaylistSeedQuery(11, "晴天"); ok {
+		t.Fatal("foreign user accepted")
 	}
-	session, _ := app.getAIPlaylistSession(token)
-	if session.processing || session.request != "" || len(session.seedChoices) != 1 {
-		t.Fatalf("accompaniment pick touched the playlist session: %#v", session)
+	app.clearAIPlaylistAwaitingSeed("token")
+	if _, _, ok := app.aiPlaylistSeedQuery(10, "晴天"); ok {
+		t.Fatal("closed picker accepted")
 	}
-}
-
-func TestAIPlaylistSeedCallbacksFitTelegramLimit(t *testing.T) {
-	session := pendingAIPlaylistSession{
-		token: strings.Repeat("a", 32), awaitingSeed: true, seedRequest: "像这首歌 晴天",
-		target:   aiPlaylist{ID: "playlist", Name: "[AI] 夜间"},
-		seedMore: true,
+	second, _ := app.setAIPlaylistAwaitingSeed("token")
+	if first.seedPickerToken == second.seedPickerToken {
+		t.Fatal("picker identity was reused")
 	}
-	for index := 0; index < accompanimentCandidateLimit; index++ {
-		session.seedChoices = append(session.seedChoices, aiPlaylistSeedChoice{Title: "晴天", Artist: "周杰伦", Album: "叶惠美"})
+	if _, ok := app.claimAIPlaylistSessionWithPicker("token", "像这首歌 晴天", nil, first.seedPickerToken); ok {
+		t.Fatal("stale claim accepted")
 	}
-	assertTelegramButtons(t, aiPlaylistSessionMarkup(session))
+	if _, ok := app.claimAIPlaylistSessionWithPicker("token", "像这首歌 晴天", nil, second.seedPickerToken); !ok {
+		t.Fatal("current claim rejected")
+	}
+	if _, ok := app.claimAIPlaylistSessionWithPicker("token", "像这首歌 晴天", nil, second.seedPickerToken); ok {
+		t.Fatal("duplicate claim accepted")
+	}
 }
 
 func waitForAIPlaylistIdle(t *testing.T, app *BotApp, token string) {

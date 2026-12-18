@@ -294,6 +294,7 @@ func (app *BotApp) runAITurnLocked(parent context.Context, c tb.Context, msg *tb
 	}
 	ctx := aichat.WithProgress(aichat.WithCollector(parent, collector), progress)
 	ctx = withAITelegram(ctx, c)
+	ctx = withAIPlaylistUserRequest(ctx, text)
 	out, err := engine.Respond(ctx, aichat.TurnInput{UserID: userID, ChatID: chatID, Text: text, PreviousCandidates: previous})
 	if err != nil {
 		return fail(err)

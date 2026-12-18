@@ -7,12 +7,15 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/goccy/go-yaml"
 	"github.com/nichuanfang/gymdl/config"
+	"github.com/nichuanfang/gymdl/internal/aichat"
 	"github.com/nichuanfang/gymdl/internal/musicrag"
 )
 
@@ -44,6 +47,84 @@ func (p playlistPreviewTransport) RoundTrip(r *http.Request) (*http.Response, er
 		return nil, fmt.Errorf("preview blocked a non-read operation")
 	}
 	return p.base.RoundTrip(r)
+}
+
+// Exercise the real conversation model and production playlist tool schemas.
+// Every action is intercepted, so this cannot send messages or write playlists.
+func TestAIPlaylistLiveNaturalLanguageRouting(t *testing.T) {
+	configPath := os.Getenv("GYMDL_PLAYLIST_LIVE_CONFIG")
+	if configPath == "" {
+		t.Skip("explicit live config required")
+	}
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal("read live config failed")
+	}
+	var cfg config.Config
+	if yaml.Unmarshal(data, &cfg) != nil || cfg.AI == nil {
+		t.Fatal("invalid live config")
+	}
+	for _, tc := range []struct {
+		text, operation string
+		count           int
+		terms           []string
+	}{
+		{"创建一张歌单，叫恋爱了，要8首甜甜的中文歌，不要苦情，不要现场版", "create", 8, []string{"甜", "中文", "不要苦情", "不要现场"}},
+		{"先找6首雨夜开车听的粤语老歌，不要陈奕迅，先看看，别创建歌单", "suggest", 6, []string{"粤语", "陈奕迅", "雨夜"}},
+		{"给夜间散步这张歌单补5首温柔的中文歌，保留原来的歌，不要现场版", "append", 5, []string{"温柔", "中文", "不要现场"}},
+		{"创建一张歌单叫夏天的风，像这首歌 晴天 - 周杰伦，6首，不要周杰伦的歌，不要现场版", "create", 6, []string{"不要周杰伦", "不要现场"}},
+	} {
+		t.Run(tc.operation+fmt.Sprint(tc.count), func(t *testing.T) {
+			store, err := aichat.OpenStore(filepath.Join(t.TempDir(), "chat.sqlite3"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			registry := aichat.NewSkillRegistry([]string{"../../skills"}, cfg.AI.EnabledSkills)
+			app := &BotApp{}
+			tools := app.aiTools()
+			calls := 0
+			for i := range tools {
+				name := tools[i].Name
+				tools[i].Run = func(ctx context.Context, args map[string]any) (string, error) {
+					if name != "manage_playlist" {
+						t.Errorf("unexpected action tool: %s", name)
+						return `{"opened":false,"wrote":false}`, nil
+					}
+					calls++
+					if stringArg(args, "operation") != tc.operation {
+						t.Error("incorrect playlist operation")
+					}
+					if strings.Contains(tc.text, "像这首歌") && (stringArg(args, "seed_title") != "晴天" || stringArg(args, "seed_artist") != "周杰伦") {
+						t.Error("reference track was not passed as structured seed identity")
+					}
+					n, err := playlistCount(args)
+					if err != nil || n != tc.count {
+						t.Errorf("explicit count not preserved: got %d want %d", n, tc.count)
+					}
+					request := playlistRequestFromTurn(ctx, stringArg(args, "request"), stringArg(args, "seed_title"))
+					for _, term := range tc.terms {
+						if !strings.Contains(request, term) {
+							t.Errorf("request lost a constraint %q: %q", term, request)
+						}
+					}
+					return `{"opened":true,"wrote":false,"confirm":"预览已打开，用户在卡片确认后才修改"}`, nil
+				}
+			}
+			tools = append(tools, registry.Tool())
+			engine, err := aichat.NewEngine(cfg.AI, store, aichat.HistorySource{}, registry, tools, nil)
+			if err != nil {
+				t.Fatal("engine initialization failed")
+			}
+			_, err = engine.Respond(withAIPlaylistUserRequest(t.Context(), tc.text), aichat.TurnInput{UserID: 1, ChatID: 1, Text: tc.text})
+			if err != nil {
+				t.Fatal("live conversation failed")
+			}
+			if calls != 1 {
+				t.Errorf("playlist calls=%d want 1", calls)
+			}
+		})
+	}
 }
 
 // TestAIPlaylistLivePreview is intentionally opt-in: it spends model tokens,
@@ -129,7 +210,14 @@ func TestAIPlaylistLivePreview(t *testing.T) {
 					t.Logf("RESULT duration=%s expected_evidence_gap=true", time.Since(start).Round(time.Second))
 					return
 				}
-				t.Errorf("preview failed after %s; inspect provider connectivity and library coverage locally", time.Since(start).Round(time.Second))
+				diagnostic := err.Error()
+				for _, secret := range []string{cfg.AI.ApiKey, cfg.AIPlaylist.EmbeddingAPIKey, cfg.AIPlaylist.PineconeAPIKey, cfg.PlaylistOrganizer.NavidromePassword} {
+					if secret != "" {
+						diagnostic = strings.ReplaceAll(diagnostic, secret, "[redacted]")
+					}
+				}
+				diagnostic = regexp.MustCompile(`https?://[^\s"<>]+`).ReplaceAllString(diagnostic, "[endpoint]")
+				t.Errorf("preview failed after %s: %s", time.Since(start).Round(time.Second), diagnostic)
 				return
 			}
 			byID := map[string]aiPlaylistCandidate{}

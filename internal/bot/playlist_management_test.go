@@ -447,6 +447,98 @@ func TestSavingSuggestionsReusesThePreviewWithoutCreating(t *testing.T) {
 	}
 }
 
+func TestSavingSuggestionsWithNewRequirementsDoesNotReuseOldTracks(t *testing.T) {
+	for _, extra := range []map[string]any{{"request": "改成轻快，不要苦情"}, {"count": 1}} {
+		app := &BotApp{}
+		session := pendingAIPlaylistSession{
+			token: "suggestion", userID: 42, chatID: 42, operation: playlistSuggest, request: "雨夜",
+			draft:     &aiPlaylistDraft{Plan: aiPlaylistPlan{Playlist: []aiPlaylistPlanItem{{ID: "a"}, {ID: "b"}}}},
+			expiresAt: time.Now().Add(time.Minute),
+		}
+		if !app.registerAIPlaylistSession(session) {
+			t.Fatal("register suggestion")
+		}
+		args := map[string]any{"operation": "create", "name": "雨夜散步"}
+		for k, v := range extra {
+			args[k] = v
+		}
+		ctx := &aiPlaylistInteractionTestContext{sender: &tb.User{ID: 42}, chat: &tb.Chat{ID: 42, Type: tb.ChatPrivate}}
+		output, err := app.managePlaylistTool(withAITelegram(t.Context(), ctx), args)
+		// No AI is configured: regeneration must fail explicitly instead of
+		// pretending the unchanged tracks satisfy the listener's refinement.
+		if err != nil || !strings.Contains(output, `"opened":false`) || !strings.Contains(output, `"wrote":false`) {
+			t.Fatalf("refinement was silently reused: %s err=%v", output, err)
+		}
+		kept, _ := app.getAIPlaylistSession(session.token)
+		if kept.operation != playlistSuggest || kept.creating || len(kept.draft.Plan.Playlist) != 2 {
+			t.Fatalf("failed regeneration destroyed original preview: %+v", kept)
+		}
+	}
+}
+
+func TestPlaylistCountRefinementPreservesThemeAndHasOneCanonicalQuantity(t *testing.T) {
+	request := "雨夜，粤语，不要现场\n用户指定数量：12 首；不足时少选。\n补充要求：温柔一点"
+	got := playlistRequestWithCount(request, 6)
+	if strings.Contains(got, "12 首") || strings.Count(got, "用户指定数量：") != 1 ||
+		!strings.Contains(got, "雨夜，粤语，不要现场") || !strings.Contains(got, "温柔一点") || !strings.Contains(got, "6 首") {
+		t.Fatalf("quantity refinement = %q", got)
+	}
+	if playlistRequestWithCount(got, 6) != got {
+		t.Fatal("quantity normalization is not idempotent")
+	}
+}
+
+func TestPlaylistCountSupportsAppendAndRejectsReorderOrCheck(t *testing.T) {
+	for _, op := range []playlistOperation{playlistSuggest, playlistCreate, playlistAppend, playlistReplace, playlistReorder, playlistCheck} {
+		app := &BotApp{}
+		ctx := &aiPlaylistInteractionTestContext{sender: &tb.User{ID: 42}, chat: &tb.Chat{ID: 42, Type: tb.ChatPrivate}}
+		output, err := app.managePlaylistTool(withAITelegram(t.Context(), ctx), map[string]any{
+			"operation": string(op), "name": "夜间", "request": "温柔的中文歌", "count": 5,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rejected := strings.Contains(output, "歌曲数量只适用于")
+		if rejected != (op == playlistReorder || op == playlistCheck) {
+			t.Fatalf("operation %s quantity validation = %s", op, output)
+		}
+	}
+}
+
+func TestStructuredPlaylistSeedKeepsSimilarityAndConstraints(t *testing.T) {
+	for _, request := range []string{
+		"以周杰伦的晴天为听感参考，6首，不要周杰伦，不要现场版",
+		"像这首歌 七里香 - 周杰伦\n6首，不要周杰伦，不要现场版",
+	} {
+		got := playlistRequestWithSeed(request, "晴天", "周杰伦")
+		seed, ok := splitPlaylistSeed(got)
+		if !ok || seed.Title != "晴天" || seed.Artist != "周杰伦" ||
+			!strings.Contains(seed.Theme, "不要周杰伦") || !strings.Contains(seed.Theme, "不要现场版") || !strings.Contains(seed.Theme, "6首") {
+			t.Fatalf("structured reference became a plain theme: %+v request=%q", seed, got)
+		}
+		if strings.Contains(got, "七里香") {
+			t.Fatal("old reference survived a new explicit seed")
+		}
+	}
+	if got := playlistRequestWithSeed("", "晴天", "周杰伦"); got != "像这首歌 晴天 - 周杰伦" {
+		t.Fatalf("seed-only request = %q", got)
+	}
+}
+
+func TestPlaylistGenerationKeepsOriginalTurnInsteadOfLossyToolRewrite(t *testing.T) {
+	raw := "创建一张歌单，像晴天一样，6首，不要周杰伦，不要现场版"
+	ctx := withAIPlaylistUserRequest(t.Context(), raw)
+	if got := playlistRequestFromTurn(ctx, "清新流行的歌曲", "晴天"); got != raw {
+		t.Fatalf("listener constraints were discarded: %q", got)
+	}
+	if got := playlistRequestFromTurn(ctx, "", "晴天"); got != raw {
+		t.Fatal("seed-only tool lost listener constraints")
+	}
+	if got := playlistRequestFromTurn(ctx, "", ""); got != "" {
+		t.Fatal("saving a preview invented new generation requirements")
+	}
+}
+
 func TestPlaylistSelectionCanStaySmallAndCanReturnNoMatches(t *testing.T) {
 	f, s, _ := managementFixture(t, nil)
 	candidates := []aiPlaylistCandidate{}

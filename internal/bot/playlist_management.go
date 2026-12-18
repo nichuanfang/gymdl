@@ -107,10 +107,12 @@ func (app *BotApp) playlistManagementTool() aichat.Tool {
 		Name:        "manage_playlist",
 		Description: "用自然语言管理任意歌单：找歌、生成、补歌、检查、排序或明确要求的整张替换。不区分普通歌单和 AI 歌单。完整保留主题、排除项、顺序和用户明说的数量，不要把自然语言主题缩成单个关键词。只生成建议，用户确认后才修改。更新、整理等意图不明确时先询问，不能默认替换。",
 		Parameters: map[string]any{"type": "object", "required": []string{"operation"}, "properties": map[string]any{
-			"operation": map[string]any{"type": "string", "enum": []string{"suggest", "create", "append", "check", "reorder", "replace"}, "description": "找歌用 suggest；新建 create；补歌 append；检查 check；只排序 reorder；用户明确要求重做整张才用 replace"},
-			"name":      map[string]any{"type": "string", "description": "歌单完整名称。可以引用当前预览的这张歌单；新建时按主题取一个简短名称，不添加 [AI]"},
-			"request":   map[string]any{"type": "string", "description": "保留用户的完整要求、限制和排序方式，不要缩成关键词。主题本身足够，不需要强索要种子歌曲"},
-			"count":     map[string]any{"type": "integer", "minimum": 1, "description": "仅在用户明确指定歌曲数量时提供；不足时少选，不凑数。排序不限制曲目数量"},
+			"operation":   map[string]any{"type": "string", "enum": []string{"suggest", "create", "append", "check", "reorder", "replace"}, "description": "找歌用 suggest；新建 create；补歌 append；检查 check；只排序 reorder；用户明确要求重做整张才用 replace"},
+			"name":        map[string]any{"type": "string", "description": "歌单完整名称。可以引用当前预览的这张歌单；新建时按主题取一个简短名称，不添加 [AI]"},
+			"request":     map[string]any{"type": "string", "description": "保留用户的完整要求、限制和排序方式，不要缩成关键词。主题本身足够，不需要强索要种子歌曲"},
+			"count":       map[string]any{"type": "integer", "minimum": 1, "description": "仅在用户明确指定歌曲数量时提供；不足时少选，不凑数。排序不限制曲目数量"},
+			"seed_title":  map[string]any{"type": "string", "description": "用户明确要求像某首歌、以某首歌为参考时必须填写参考曲歌名，例如晴天。没有参考曲时省略。不要只把参考曲改写进 request"},
+			"seed_artist": map[string]any{"type": "string", "description": "参考曲的原唱或艺人，与 seed_title 配套；参考曲艺人不代表只选该艺人的歌"},
 		}},
 		Run: app.managePlaylistTool,
 	}
@@ -142,6 +144,37 @@ func playlistCount(args map[string]any) (int, error) {
 	return int(n), nil
 }
 
+// The canonical request survives preview recovery and carries the same
+// quantity as the session. Replace previous internal markers on refinement.
+func playlistRequestWithCount(request string, count int) string {
+	if count == 0 {
+		return request
+	}
+	lines := strings.Split(request, "\n")
+	kept := lines[:0]
+	for _, line := range lines {
+		if strings.HasPrefix(strings.TrimSpace(line), "用户指定数量：") {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	return strings.TrimSpace(strings.Join(kept, "\n")) + fmt.Sprintf("\n用户指定数量：%d 首；不足时少选。", count)
+}
+
+func playlistRequestWithSeed(request, title, artist string) string {
+	if title == "" {
+		return request
+	}
+	if previous, seeded := splitPlaylistSeed(request); seeded {
+		request = previous.Theme
+	}
+	line := canonicalSeedLine(title, artist)
+	if strings.TrimSpace(request) == "" {
+		return line
+	}
+	return line + "\n" + strings.TrimSpace(request)
+}
+
 func (app *BotApp) managePlaylistTool(ctx context.Context, args map[string]any) (string, error) {
 	c, rejected := aiPrivateChat(ctx)
 	if rejected != nil {
@@ -157,6 +190,16 @@ func (app *BotApp) managePlaylistTool(ctx context.Context, args map[string]any) 
 		return fail(errors.New("请明确要找歌、生成、补歌、检查、排序还是替换"))
 	}
 	request, name := stringArg(args, "request"), stringArg(args, "name")
+	seedTitle, seedArtist := stringArg(args, "seed_title"), stringArg(args, "seed_artist")
+	if op == playlistSuggest || op == playlistCreate || op == playlistAppend || op == playlistReplace {
+		request = playlistRequestFromTurn(ctx, request, seedTitle)
+	}
+	if seedTitle == "" && seedArtist != "" {
+		return fail(errors.New("参考曲需要歌名，不能只提供艺人"))
+	}
+	if strings.ContainsAny(seedTitle+seedArtist, "\r\n") {
+		return fail(errors.New("参考曲歌名和艺人不能包含换行"))
+	}
 	if len([]rune(request)) > aiPlaylistRequestMaxRunes {
 		return fail(errors.New("要求最多 500 个字符"))
 	}
@@ -164,20 +207,8 @@ func (app *BotApp) managePlaylistTool(ctx context.Context, args map[string]any) 
 	if err != nil {
 		return fail(err)
 	}
-	if count > 0 {
-		// Keep the user's explicit quantity in the canonical request as well as
-		// in the session field. Semantic extraction and replay after reconnects
-		// then see the same hard constraint even when the model omits it.
-		marker := fmt.Sprintf("用户指定数量：%d 首；不足时少选。", count)
-		if !strings.Contains(request, marker) {
-			request = strings.TrimSpace(request + "\n" + marker)
-		}
-		if len([]rune(request)) > aiPlaylistRequestMaxRunes {
-			return fail(errors.New("加上指定数量后的要求超过 500 个字符，请精简后重试"))
-		}
-	}
-	if count > 0 && (op == playlistReorder || op == playlistCheck || op == playlistAppend) {
-		return fail(errors.New("歌曲数量只适用于生成新歌单、找歌预览或整张替换"))
+	if count > 0 && (op == playlistReorder || op == playlistCheck) {
+		return fail(errors.New("歌曲数量只适用于生成新歌单、找歌预览、补歌或整张替换"))
 	}
 	previous, active := app.getAIPlaylistSessionByChat(c.Chat().ID)
 	if active {
@@ -193,7 +224,8 @@ func (app *BotApp) managePlaylistTool(ctx context.Context, args map[string]any) 
 				name = previous.review.target.Name
 			}
 		}
-		if op == playlistCreate && previous.operation == playlistSuggest && previous.draft != nil {
+		if op == playlistCreate && previous.operation == playlistSuggest && previous.draft != nil &&
+			seedTitle == "" && (request == "" || request == previous.request) && (count == 0 || count == previous.requestedCount) {
 			if name == "" {
 				name = aiPlaylistDisplayValue(previous.request, 12)
 			}
@@ -210,10 +242,14 @@ func (app *BotApp) managePlaylistTool(ctx context.Context, args map[string]any) 
 		}
 		if request == "" {
 			request = previous.request
-		} else if previous.operation == op {
+		} else if previous.operation == op || (op == playlistCreate && previous.operation == playlistSuggest) {
 			request = mergeAIPlaylistRequest(previous.request, request)
 		}
+		if count == 0 && (previous.operation == op || (op == playlistCreate && previous.operation == playlistSuggest)) {
+			count = previous.requestedCount
+		}
 	}
+	request = playlistRequestWithSeed(request, seedTitle, seedArtist)
 	if request == "" && (op == playlistSuggest || op == playlistCreate || op == playlistReorder) {
 		if count > 0 && op != playlistReorder {
 			request = fmt.Sprintf("按当前曲库资料选择 %d 首风格协调的歌曲。", count)
@@ -221,6 +257,7 @@ func (app *BotApp) managePlaylistTool(ctx context.Context, args map[string]any) 
 			return fail(errors.New("请提供音乐主题或排序要求"))
 		}
 	}
+	request = playlistRequestWithCount(request, count)
 	if len([]rune(request)) > aiPlaylistRequestMaxRunes {
 		return fail(errors.New("合并后的要求最多 500 个字符，请精简后重试"))
 	}

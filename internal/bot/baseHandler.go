@@ -27,7 +27,7 @@ func (app *BotApp) HandleText(c tb.Context) error {
 	if handled, err := app.handleMusicTagText(c); handled {
 		return err
 	}
-	if text == accompanimentSelectionText || text == accompanimentLegacyText || text == assignLibrarySelectionText || text == recommendLibrarySelectionText || text == musicTagSelectionText {
+	if librarySelectionTextKind(text) != "" {
 		if handled, err := app.handleLibrarySelectionMessage(c); handled {
 			return err
 		}
