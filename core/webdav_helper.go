@@ -33,8 +33,7 @@ var (
 )
 
 const (
-	// The client timeout has to cover the whole body transfer, not just the
-	// header wait, so it stays above the response header budget.
+	// Metadata requests retain a total budget; uploads use a progress budget.
 	webDAVClientTimeoutMargin       = 2 * time.Minute
 	defaultWebDAVResponseHeaderWait = 3 * time.Minute
 )
@@ -45,9 +44,8 @@ func webDAVClientTimeout(cfg *config.WebDAVConfig) time.Duration {
 	return webDAVResponseHeaderTimeout(cfg) + webDAVClientTimeoutMargin
 }
 
-// webDAVResponseHeaderTimeout is the time to wait for a response header. A PUT
-// is answered only after the server has consumed the entire body, so this is
-// effectively the upload budget for one attempt.
+// The response header timeout starts after the request body has been sent.
+// The same budget bounds idle upload time, without limiting total duration.
 func webDAVResponseHeaderTimeout(cfg *config.WebDAVConfig) time.Duration {
 	if cfg != nil && cfg.ResponseHeaderTimeoutSeconds > 0 {
 		return time.Duration(cfg.ResponseHeaderTimeoutSeconds) * time.Second
@@ -65,15 +63,16 @@ func InitWebDAV(cfg *config.WebDAVConfig) {
 	}
 
 	client := gowebdav.NewClient(cfg.WebDAVUrl, cfg.WebDAVUser, cfg.WebDAVPass)
-	client.SetTimeout(webDAVClientTimeout(cfg))
-	if base, ok := utils.SharedHTTPClient().Transport.(*http.Transport); ok {
-		transport := base.Clone()
-		// Bound connection setup separately from the body transfer timeout.
-		// The header only arrives once the whole body has been accepted, so a
-		// multi-megabyte FLAC over a slow tunnel needs far more than 15s.
-		transport.ResponseHeaderTimeout = webDAVResponseHeaderTimeout(cfg)
-		client.SetTransport(transport)
+	base, ok := utils.SharedHTTPClient().Transport.(*http.Transport)
+	if !ok {
+		base = http.DefaultTransport.(*http.Transport)
 	}
+	transport := base.Clone()
+	transport.ResponseHeaderTimeout = webDAVResponseHeaderTimeout(cfg)
+	client.SetTransport(&webDAVProgressTransport{
+		base: transport, idle: webDAVResponseHeaderTimeout(cfg),
+		requestTimeout: webDAVClientTimeout(cfg),
+	})
 	if cfg.WebDavHost != "" {
 		client.SetInterceptor(func(method string, rq *http.Request) {
 			rq.Host = cfg.WebDavHost

@@ -8,9 +8,7 @@ import (
 	"github.com/nichuanfang/gymdl/config"
 )
 
-// A PUT is answered only after the server consumed the whole body, so the
-// header wait has to cover a multi-megabyte FLAC over a slow tunnel. The old
-// fixed 15s aborted every large upload and sent the file to the outbox.
+// Keep a generous idle/header budget for uploads over a slow tunnel.
 func TestWebDAVResponseHeaderTimeoutDefaultsAboveAVoiceFileUpload(t *testing.T) {
 	if got := webDAVResponseHeaderTimeout(nil); got < 2*time.Minute {
 		t.Fatalf("default header wait = %v, want at least 2m", got)
@@ -27,8 +25,7 @@ func TestWebDAVResponseHeaderTimeoutHonoursConfig(t *testing.T) {
 	}
 }
 
-// The client budget must stay above the header budget, otherwise the client
-// timeout fires first and the configured header wait never applies.
+// Metadata requests retain a total budget above the response header wait.
 func TestWebDAVClientTimeoutExceedsHeaderBudget(t *testing.T) {
 	for _, cfg := range []*config.WebDAVConfig{
 		nil,
