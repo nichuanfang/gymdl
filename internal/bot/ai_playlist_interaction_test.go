@@ -338,7 +338,7 @@ func TestAIPlaylistSeedButtonKeepsTheNextLineAsASong(t *testing.T) {
 		t.Fatalf("seed controls = %#v", seedLabels)
 	}
 	card := formatAIPlaylistSession(waiting)
-	if strings.Contains(card, "点下面的主题") || !strings.Contains(card, "例如：晴天 - 周杰伦") || strings.Count(card, "晴天") != 1 {
+	if strings.Contains(card, "点下面的主题") || !strings.Contains(card, "例如：晴天 - 周杰伦") || !strings.Contains(card, "搜索曲库并让你选择匹配版本") || strings.Count(card, "晴天") != 1 {
 		t.Fatalf("seed card = %q", card)
 	}
 	if !strings.Contains(card, "将替换当前 74 首") {

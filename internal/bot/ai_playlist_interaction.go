@@ -96,7 +96,7 @@ var aiPlaylistPresets = []aiPlaylistPreset{
 }
 
 func aiPlaylistSeedNotice() string {
-	return "直接发送歌名，或「歌名 - 歌手」。例如：晴天 - 周杰伦"
+	return "发送歌名或「歌名 - 歌手」，我会搜索曲库并让你选择匹配版本。例如：晴天 - 周杰伦"
 }
 
 func aiPlaylistCommandRequest(raw string) (string, error) {
@@ -2754,7 +2754,8 @@ func writeAIPlaylistThemeLead(text *strings.Builder, session pendingAIPlaylistSe
 				text.WriteString("\n结果较多，可补充歌手、专辑或版本。")
 			}
 		} else {
-			text.WriteString("\n\n发送歌名，例如：晴天 - 周杰伦")
+			text.WriteString("\n\n")
+			text.WriteString(aiPlaylistSeedNotice())
 		}
 		return
 	}
