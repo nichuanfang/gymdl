@@ -45,7 +45,7 @@ GYMDL 是基于 Go 的自托管音乐下载与管理工具。通过 Telegram Bot
 | Apple Music | `music.apple.com/.../song/...`、`.../album/...` | 歌曲、专辑、播放列表；使用 gamdl |
 | YouTube Music | `music.youtube.com/watch?v=...` | 使用 yt-dlp |
 | SoundCloud | `soundcloud.com/...`、`snd.sc/...` | 曲目、Set；使用 yt-dlp |
-| Spotify | `open.spotify.com/track/...` | track、album、playlist；使用 spotdl，音源可用性受其匹配结果影响 |
+| Spotify | `open.spotify.com/track/...` | 可识别链接，下载尚未实现；请改用其他已支持平台 |
 
 ### 视频与音频提取
 

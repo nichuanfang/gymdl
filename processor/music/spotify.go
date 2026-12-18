@@ -1,6 +1,7 @@
 package music
 
 import (
+	"errors"
 	"os/exec"
 
 	"github.com/nichuanfang/gymdl/config"
@@ -32,45 +33,39 @@ func (p *SpotifyProcessor) Songs() []*SongInfo {
 	return p.songs
 }
 
+var ErrSpotifyUnsupported = errors.New("Spotify 下载暂未实现，请改发 QQ 音乐、网易云或其他已支持平台的链接")
+
 /* ------------------------ 下载逻辑 ------------------------ */
 func (p *SpotifyProcessor) DownloadMusic(url string, callback func(string)) error {
-	// TODO implement me
-	panic("implement me")
+	return ErrSpotifyUnsupported
 }
 
 func (p *SpotifyProcessor) DownloadCommand(url string) *exec.Cmd {
-	// TODO implement me
-	panic("implement me")
+	return nil
 }
 
 func (p *SpotifyProcessor) BeforeTidy() error {
-	// TODO implement me
-	panic("implement me")
+	return ErrSpotifyUnsupported
 }
 
 func (p *SpotifyProcessor) NeedRemoveDRM() bool {
-	// TODO implement me
-	panic("implement me")
+	return false
 }
 
 func (p *SpotifyProcessor) DRMRemove() error {
-	// TODO implement me
-	panic("implement me")
+	return ErrSpotifyUnsupported
 }
 
 func (p *SpotifyProcessor) TidyMusic() error {
-	// TODO implement me
-	panic("implement me")
+	return ErrSpotifyUnsupported
 }
 
 func (p *SpotifyProcessor) EncryptedExts() []string {
-	// TODO implement me
-	panic("implement me")
+	return nil
 }
 
 func (p *SpotifyProcessor) DecryptedExts() []string {
-	// TODO implement me
-	panic("implement me")
+	return nil
 }
 
 /* ------------------------ 拓展方法 ------------------------ */
