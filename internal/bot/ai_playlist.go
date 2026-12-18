@@ -1463,12 +1463,15 @@ func (s *aiPlaylistService) fetchSongVector(ctx context.Context, id string) ([]f
 	if err != nil {
 		return nil, false, fmt.Errorf("构造歌曲向量地址失败: %w", err)
 	}
-	body, err := json.Marshal(map[string]any{"ids": []string{id}, "namespace": s.config.PineconeNamespace})
+	fetchURL, err := url.Parse(endpoint)
 	if err != nil {
 		return nil, false, err
 	}
-	responseBody, status, err := doPlaylistHTTPRequest(ctx, s.httpClient, http.MethodPost, endpoint, body, map[string]string{
-		"Content-Type":           "application/json",
+	query := fetchURL.Query()
+	query.Set("ids", id)
+	query.Set("namespace", s.config.PineconeNamespace)
+	fetchURL.RawQuery = query.Encode()
+	responseBody, status, err := doPlaylistHTTPRequest(ctx, s.httpClient, http.MethodGet, fetchURL.String(), nil, map[string]string{
 		"Api-Key":                s.config.PineconeAPIKey,
 		"X-Pinecone-Api-Version": "2025-04",
 	}, "", "")

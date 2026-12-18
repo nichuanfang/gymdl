@@ -196,6 +196,7 @@ func TestAIPlaylistLivePreview(t *testing.T) {
 		{request: "睡前读书用，8首纯音乐，不要人声，也不要太激烈，钢琴和轻柔吉他都可以", limit: 8, allowEvidenceGap: true},
 		{request: "今天工作很累，想听点温暖的中文歌，12首，不要失恋和苦情，不要现场，歌手丰富些", language: "中文", limit: 12},
 		{request: "像这首歌 晴天 - 周杰伦\n六首中文歌，轻松一点，不要周杰伦，不要现场版", language: "中文", limit: 6, exclude: "周杰伦"},
+		{request: "像这首歌 黑色毛衣 - 周杰伦\n6首中文歌，不要现场版", language: "中文", limit: 6},
 		{request: "周末做饭时随便听听，别太吵，有点阳光和松弛感就好", limit: 12},
 		{request: "想听八首1990到2000年之间的国语歌，不要现场版，同一歌手最多两首", language: "国语", limit: 8, maxArtist: 2, yearFrom: 1990, yearTo: 2000},
 	}

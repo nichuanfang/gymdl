@@ -1371,12 +1371,8 @@ func TestRecallSimilarUsesTheIndexedVectorAndDropsTheSeed(t *testing.T) {
 			writeChatResponse(t, w, `{"vector_query":"不应调用"}`)
 		case "/vectors/fetch":
 			fetchCalls++
-			var request struct {
-				IDs       []string `json:"ids"`
-				Namespace string   `json:"namespace"`
-			}
-			if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Namespace != "data-music" || !reflect.DeepEqual(request.IDs, []string{"song-seed"}) {
-				t.Errorf("fetch request: %v %#v", err, request)
+			if r.Method != http.MethodGet || r.URL.Query().Get("namespace") != "data-music" || !reflect.DeepEqual(r.URL.Query()["ids"], []string{"song-seed"}) {
+				t.Error("fetch request did not use the Pinecone GET contract")
 			}
 			writeJSON(t, w, map[string]any{"vectors": map[string]any{"song-seed": map[string]any{"values": testVector(0.5)}}})
 		case "/query":
@@ -1766,6 +1762,26 @@ func TestRecallSimilarRejectsAnAmbiguousTitleAndAFailedVectorRead(t *testing.T) 
 	_, _, _, _, err = service.recallSimilar(ctx, playlistSeed{Title: "晴天", Artist: "周杰伦"})
 	if err == nil || !strings.Contains(err.Error(), "读取歌曲向量") {
 		t.Fatalf("fetch error = %v", err)
+	}
+}
+
+func TestSeedVectorFetchUsesPineconeGetContract(t *testing.T) {
+	id, namespace := "song/with + special?chars", "music library + seed"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/vectors/fetch" ||
+			r.URL.Query().Get("ids") != id || r.URL.Query().Get("namespace") != namespace || r.ContentLength > 0 {
+			t.Error("vector fetch violated the Pinecone GET query contract")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		writeJSON(t, w, map[string]any{"vectors": map[string]any{id: map[string]any{"values": testVector(0.5)}}})
+	}))
+	defer server.Close()
+	s := newSeedRecallService(t, server)
+	s.config.PineconeNamespace = namespace
+	vector, found, err := s.fetchSongVector(t.Context(), id)
+	if err != nil || !found || len(vector) != vectorDimensions {
+		t.Fatalf("stored seed vector was not fetched: found=%v dimensions=%d err=%v", found, len(vector), err)
 	}
 }
 
