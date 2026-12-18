@@ -198,6 +198,16 @@ func TestEnginePromptStatesNoHardToolPriority(t *testing.T) {
 	}
 }
 
+func TestEnginePromptKeepsTelegramRepliesCompact(t *testing.T) {
+	engine := &Engine{cfg: &config.AIConfig{}}
+	prompt := engine.systemPrompt(nil)
+	for _, want := range []string{"手机 Telegram", "最多列 3 个要点", "不用 Markdown 表格", "不重复卡片已有的歌名清单"} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("prompt missing mobile reply rule %q: %s", want, prompt)
+		}
+	}
+}
+
 // The agent does download via buttons; claiming otherwise was observed in
 // production and directly contradicts the UI it ships with.
 func TestEnginePromptAllowsDownloadViaButtons(t *testing.T) {

@@ -2,6 +2,7 @@ package aichat
 
 import (
 	"database/sql"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -77,6 +78,16 @@ func TestResetClearsMessagesButKeepsMode(t *testing.T) {
 	if err := store.AppendMessages(1, 1, []Message{{Role: "user", Content: "hi"}}, 40); err != nil {
 		t.Fatal(err)
 	}
+	for _, scope := range [][2]int64{{1, 1}, {2, 1}, {1, 2}} {
+		if scope != [2]int64{1, 1} {
+			if err := store.AppendMessages(scope[0], scope[1], []Message{{Role: "user", Content: "keep"}}, 40); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := store.SaveCandidates(scope[0], scope[1], []Candidate{{Token: fmt.Sprintf("%d-%d", scope[0], scope[1]), Name: "Song"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := store.Reset(1, 1); err != nil {
 		t.Fatal(err)
 	}
@@ -87,6 +98,18 @@ func TestResetClearsMessagesButKeepsMode(t *testing.T) {
 	enabled, found, err := store.ModeState(1, 1)
 	if err != nil || !found || !enabled {
 		t.Fatalf("reset must keep AI mode, got (%v,%v,%v)", enabled, found, err)
+	}
+	if candidates, err := store.Candidates(1, 1); err != nil || len(candidates) != 0 {
+		t.Fatalf("reset left stale candidates: %v, %v", candidates, err)
+	}
+	for _, scope := range [][2]int64{{2, 1}, {1, 2}} {
+		history, err := store.History(scope[0], scope[1], 10)
+		if err != nil || len(history) != 1 || history[0].Content != "keep" {
+			t.Fatalf("reset affected another scope %v: %v, %v", scope, history, err)
+		}
+		if candidates, err := store.Candidates(scope[0], scope[1]); err != nil || len(candidates) != 1 {
+			t.Fatalf("reset affected another scope's candidates %v: %v, %v", scope, candidates, err)
+		}
 	}
 }
 

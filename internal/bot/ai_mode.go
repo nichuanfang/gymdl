@@ -129,24 +129,21 @@ func (app *BotApp) aiEntryCard(c tb.Context) (string, *tb.ReplyMarkup) {
 	button := func(label string, args ...string) tb.Btn {
 		return markup.Data(label, aiEntryCallback, args...)
 	}
-	var rows []tb.Row
-	var row tb.Row
-	for index, example := range aiEntryExamples {
-		row = append(row, button(example.Label, "ask", strconv.Itoa(index)))
-		if len(row) == 2 {
-			rows = append(rows, row)
-			row = nil
-		}
+	rows := []tb.Row{
+		markup.Row(button("推荐通勤听的歌", "ask", "0"), button("看看我的曲库", "ask", "1")),
+		markup.Row(button("AI 歌单", "playlist", "menu"), button("整理一个歌单", "ask", "2")),
+		markup.Row(button("切换模式", "mode", "picker")),
 	}
-	if len(row) > 0 {
-		rows = append(rows, row)
-	}
-	rows = append(rows, markup.Row(button("切换模式", "mode", "picker")))
 	markup.Inline(rows...)
 	var text strings.Builder
-	text.WriteString("🤖 <b>AI 助手</b>\n")
-	text.WriteString(aichat.ModeSummary(enabled, app.cfg.AI.DefaultMode))
-	text.WriteString("\n\n/clear 清空对话。\n点一个例子就能开始：")
+	text.WriteString("🤖 <b>AI 助手</b>\n──────────────────\n")
+	if enabled {
+		text.WriteString("直接说想听什么，也可以查曲库、做歌单。")
+	} else {
+		text.WriteString("在 /ai 后说想听什么，或选择下面的入口。")
+	}
+	text.WriteString("\n\n当前：" + aichat.ModeLabel(enabled) + "\n发链接仍会下载 · /clear 清空对话")
+
 	return text.String(), markup
 }
 
@@ -159,6 +156,12 @@ func (app *BotApp) HandleAIEntryCallback(c tb.Context) error {
 		return c.Respond(&tb.CallbackResponse{Text: "无效操作", ShowAlert: true})
 	}
 	switch args[0] {
+	case "playlist":
+		if args[1] != "menu" {
+			return c.Respond(&tb.CallbackResponse{Text: "无效操作"})
+		}
+		_ = c.Respond()
+		return app.startAIPlaylist(c)
 	case "mode":
 		if args[1] == "picker" {
 			if err := c.Respond(); err != nil {

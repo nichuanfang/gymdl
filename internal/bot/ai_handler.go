@@ -394,17 +394,18 @@ func candidateSongCardWithMore(items []aichat.Candidate, index int, allowBatch, 
 	if strings.TrimSpace(item.Title) != "" {
 		title = item.Title
 	}
-	fmt.Fprintf(&text, "🎵 <b>%s</b>", discoveryListenTitle(title, item.URL))
+	text.WriteString("🎵 <b>AI 找歌</b>")
 	if len(items) > 1 {
 		fmt.Fprintf(&text, " · %d/%d", index+1, len(items))
 	}
-	text.WriteByte('\n')
+	text.WriteString("\n──────────────────\n")
+	text.WriteString(discoveryListenTitle(aiPlaylistDisplayValue(title, 48), item.URL) + "\n")
 	var identity []string
 	if artist := strings.TrimSpace(item.Artist); artist != "" {
-		identity = append(identity, utils.EscapeHTML(utils.TruncateString(artist, 32)))
+		identity = append(identity, utils.EscapeHTML(aiPlaylistDisplayValue(artist, 24)))
 	}
 	if album := strings.TrimSpace(item.Album); album != "" {
-		identity = append(identity, utils.EscapeHTML(utils.TruncateString(album, 32)))
+		identity = append(identity, utils.EscapeHTML(aiPlaylistDisplayValue(album, 24)))
 	}
 	if len(identity) > 0 {
 		text.WriteString(strings.Join(identity, " · "))
@@ -428,7 +429,7 @@ func candidateSongCardWithMore(items []aichat.Candidate, index int, allowBatch, 
 		text.WriteByte('\n')
 	}
 	if note := strings.TrimSpace(item.Note); note != "" {
-		fmt.Fprintf(&text, "<i>%s</i>\n", utils.EscapeHTML(note))
+		fmt.Fprintf(&text, "\n%s\n", utils.EscapeHTML(aiPlaylistDisplayValue(note, 60)))
 	}
 	markup := &tb.ReplyMarkup{}
 	downloadable := 0
@@ -466,16 +467,23 @@ func candidateSongCardWithMore(items []aichat.Candidate, index int, allowBatch, 
 	if len(pager) > 0 {
 		rows = append(rows, pager)
 	}
-	var secondary tb.Row
-	if batchActions && len(items) > 1 && downloadable > 1 {
-		secondary = append(secondary, markup.Data(fmt.Sprintf("下载待入库的 %d 首", downloadable), aiCandidateCallbackUnique, "batch", batchID, "0"))
-	}
-	if batchActions && !refreshOnPrimary {
-		secondary = append(secondary, markup.Data("换一批", aiCandidateCallbackUnique, "more", batchID))
-	}
-	if len(secondary) > 0 {
+	if more && batchActions {
+		rows = nil
+		if !item.Owned {
+			rows = append(rows, markup.Row(markup.Data("下载这首", aiCandidateCallbackUnique, "download", item.Token)))
+		}
+		if downloadable > 1 {
+			rows = append(rows, markup.Row(markup.Data(fmt.Sprintf("下载这批 %d 首", downloadable), aiCandidateCallbackUnique, "batch", batchID, "0")))
+		}
+		rows = append(rows, markup.Row(markup.Data("返回歌曲", aiCandidateCallbackUnique, "back_actions", batchID, strconv.Itoa(index))))
+	} else if batchActions && !refreshOnPrimary {
+		secondary := tb.Row{markup.Data("换一批", aiCandidateCallbackUnique, "more", batchID)}
+		if downloadable > 1 {
+			secondary = append(secondary, markup.Data("更多", aiCandidateCallbackUnique, "more_actions", batchID, strconv.Itoa(index)))
+		}
 		rows = append(rows, secondary)
 	}
+
 	if len(rows) > 0 {
 		markup.Inline(rows...)
 	}

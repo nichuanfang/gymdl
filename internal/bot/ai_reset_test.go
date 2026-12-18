@@ -173,7 +173,17 @@ func TestAIChatContinuesWithIdlePlaylistAndAfterClear(t *testing.T) {
 		t.Fatalf("idle playlist menu intercepted chat: %v; Telegram: %v", prompts, telegram)
 	}
 	for i, command := range []string{"/clear", "/new"} {
+		before := len(telegram)
 		message(3+i, command)
+		replies := telegram[before:]
+		if len(replies) == 0 || replies[len(replies)-1] != "✅ 上下文已清空" {
+			t.Fatalf("%s reply = %v", command, replies)
+		}
+		for _, reply := range replies {
+			if strings.Contains(reply, "上下文已清空") && reply != "✅ 上下文已清空" || strings.Contains(reply, "正在清空") {
+				t.Fatalf("%s emitted extra reset text: %q", command, reply)
+			}
+		}
 	}
 	if app.hasAIPlaylistSessionForChat(chatID) {
 		t.Fatal("clear left the playlist menu open")
@@ -184,7 +194,7 @@ func TestAIChatContinuesWithIdlePlaylistAndAfterClear(t *testing.T) {
 		t.Fatalf("chat history or routing survived clear: %v", prompts)
 	}
 	output := strings.Join(telegram, "\n")
-	for _, want := range []string{"已退出歌单操作", "AI 歌单会话已过期", "可以继续聊天"} {
+	for _, want := range []string{"✅ 上下文已清空", "AI 歌单会话已过期", "可以继续聊天"} {
 		if !strings.Contains(output, want) {
 			t.Errorf("Telegram output missing %q: %s", want, output)
 		}
