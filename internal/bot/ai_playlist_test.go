@@ -272,6 +272,72 @@ func TestAIPlaylistEndToEndUsesLiveCandidatesAndVerifiesWrite(t *testing.T) {
 	}
 }
 
+func TestAIPlaylistLexicalRecallAddsExactCatalogMatch(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/chat/completions":
+			writeChatResponse(t, w, `{"vector_query":"温暖的中文民谣，适合雨夜独处，节奏舒缓","genre":"民谣","mood":"温暖","language":"国语","prefer_instrumental":false}`)
+		case "/v1/embeddings":
+			writeJSON(t, w, map[string]any{"data": []any{map[string]any{"index": 0, "embedding": testVector(1)}}})
+		case "/query":
+			writeJSON(t, w, map[string]any{"matches": []any{
+				map[string]any{"score": 0.81, "metadata": map[string]any{"id": "semantic-song", "title": "Soft Night", "artist": "A", "genre": "Pop", "mood": "warm", "language": "国语"}},
+			}})
+		case "/api/StartActionAndWait":
+			writeJSON(t, w, map[string]any{"logEntry": map[string]any{"exitCode": 0, "stdout": "[]"}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	service := newSeedRecallService(t, server)
+	if err := service.stateTable.store.Enqueue(t.Context(), musicrag.Song{MusicID: "folk-exact", Title: "雨夜", Artist: "民谣歌手", Genre: "民谣", Mood: "温暖", Language: "国语", Description: "安静吉他", Status: musicrag.StatusReady}); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.stateTable.store.Mark(t.Context(), musicrag.Song{MusicID: "folk-exact", Genre: "民谣", Mood: "温暖", Language: "国语", Description: "安静吉他", Status: musicrag.StatusReady}); err != nil {
+		t.Fatal(err)
+	}
+	candidates, semantic, err := service.retrieveCandidates(t.Context(), "温暖的中文民谣，雨夜")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, candidate := range candidates {
+		if candidate.ID == "folk-exact" && candidate.Provenance == "lexical_catalog" {
+			found = true
+		}
+	}
+	if !found || !strings.Contains(semantic.Genre, "民谣") {
+		t.Fatalf("exact catalog match missing: semantic=%#v candidates=%#v", semantic, candidates)
+	}
+}
+
+func TestAIPlaylistWebEnrichmentIsUsedWithoutInventingCandidates(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chat/completions" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var request struct {
+			Messages []struct {
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil || len(request.Messages) != 2 {
+			t.Errorf("chat request: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		writeChatResponse(t, w, `{"vector_query":"雨夜舒缓爵士，柔和萨克斯和低速节奏","mood":"舒缓","genre":"爵士","prefer_instrumental":false}`)
+	}))
+	defer server.Close()
+	service := newSeedRecallService(t, server)
+	semantic, err := service.extractSemanticQuery(t.Context(), "雨夜爵士")
+	if err != nil || semantic.Genre != "爵士" || semantic.Mood != "舒缓" {
+		t.Fatalf("semantic query = %#v err=%v", semantic, err)
+	}
+}
+
 func TestDeleteStaleVectorsBatchesSortedMetadataIDs(t *testing.T) {
 	var batches [][]string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -644,7 +710,7 @@ func TestAIPlaylistResumeAfterVerificationFailureDoesNotDuplicateTracks(t *testi
 	}
 }
 
-func TestAIPlaylistPlannerFailureDoesNotFillCandidates(t *testing.T) {
+func TestAIPlaylistPlannerFailureUsesDeterministicFallback(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "planner unavailable", http.StatusServiceUnavailable)
 	}))
@@ -673,8 +739,8 @@ func TestAIPlaylistPlannerFailureDoesNotFillCandidates(t *testing.T) {
 		{ID: "song3", Genre: "jazz", Language: "instrumental", VectorScore: 0.97},
 		{ID: "song4", Genre: "rock", Language: "English", VectorScore: 0.96},
 	}, aiPlaylistCandidate{}, true)
-	if err == nil || usedFallback || len(plan.Playlist) != 0 {
-		t.Fatalf("planner failure must return an error without a filled playlist: plan=%#v fallback=%v err=%v", plan, usedFallback, err)
+	if err != nil || !usedFallback || len(plan.Playlist) != 3 || len(plan.Playlist) > service.config.PlaylistSize {
+		t.Fatalf("planner failure should return a bounded deterministic playlist: plan=%#v fallback=%v err=%v", plan, usedFallback, err)
 	}
 }
 
@@ -890,6 +956,28 @@ func TestPlaylistDiversityCapsARepeatedArtist(t *testing.T) {
 	}
 	if focusedSame < 4 {
 		t.Fatalf("a named artist should stay together: %#v", focused)
+	}
+}
+
+func TestPlaylistFusionDoesNotLetOneExpandedScoreScaleDominate(t *testing.T) {
+	fused := fusePlaylistCandidates([][]aiPlaylistCandidate{
+		{{ID: "only-main", VectorScore: 0.99}, {ID: "shared", VectorScore: 0.10}},
+		{{ID: "shared", VectorScore: 0.41}, {ID: "only-extra", VectorScore: 0.40}},
+	})
+	if len(fused) != 3 || fused[0].ID != "shared" || fused[0].FusionScore == 0 {
+		t.Fatalf("normalized query fusion = %#v", fused)
+	}
+}
+
+func TestLexicalCandidatesComplementWithoutCrowdingSemanticRecall(t *testing.T) {
+	ids := []string{"semantic-1", "semantic-2", "semantic-3", "semantic-4"}
+	primary := make([]aiPlaylistCandidate, 0, len(ids))
+	for _, id := range ids {
+		primary = append(primary, aiPlaylistCandidate{ID: id, Title: id, Artist: "A", VectorScore: 0.9})
+	}
+	merged := mergePlaylistCandidates(primary, []aiPlaylistCandidate{{ID: "exact-artist", Title: "Exact", Artist: "A", Provenance: "lexical_catalog"}}, 5)
+	if len(merged) != 5 || merged[4].ID != "exact-artist" || merged[4].VectorScore != 0 {
+		t.Fatalf("lexical complement = %#v", merged)
 	}
 }
 

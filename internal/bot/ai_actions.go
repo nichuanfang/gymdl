@@ -30,7 +30,7 @@ func (app *BotApp) aiActionTools() []aichat.Tool {
 		app.playlistManagementTool(),
 		{
 			Name:        "draft_ai_playlist",
-			Description: "按主题从已预热曲库里语义检索并打开 AI 歌单预览。心情、场景、曲风或纯音乐就够了，不要先搜索关键词，也不要看下载登记。create=true 时准备新建。确认前不会创建歌单，也不会写入曲目。",
+			Description: "按主题从已预热曲库里做语义加词面召回并打开 AI 歌单预览。完整保留用户的主题、排除项和数量；心情、场景、曲风或纯音乐就够了，不要先搜索关键词，也不要看下载登记。create=true 时准备新建。确认前不会创建歌单，也不会写入曲目。",
 			Parameters: map[string]any{
 				"type":     "object",
 				"required": []string{"request"},

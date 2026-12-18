@@ -66,7 +66,9 @@ func (s *aiPlaylistService) overlayCandidateEvidence(ctx context.Context, items 
 		items[i].Manual = row.Manual
 		items[i].Genre, items[i].Mood, items[i].Language = effective.Genre, effective.Mood, effective.Language
 		items[i].Description = effective.Description
-		items[i].Provenance = "legacy_unverified"
+		if items[i].Provenance != "lexical_catalog" {
+			items[i].Provenance = "legacy_unverified"
+		}
 		if len(items[i].Verified) > 0 {
 			items[i].Provenance = "evidence_overlay"
 		}
