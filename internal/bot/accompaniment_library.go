@@ -22,6 +22,7 @@ import (
 
 const (
 	accompanimentIndexTimeout = 3 * time.Minute
+	accompanimentScanTimeout  = 10 * time.Minute
 	accompanimentRefreshEvery = 15 * time.Minute
 	accompanimentLibraryError = "读取曲库失败，请检查曲库连接后重新发送 /accompaniment。"
 )
@@ -29,8 +30,9 @@ const (
 // Published snapshots are immutable. Failed refreshes leave the previous
 // snapshot available, including after a restart.
 type accompanimentLibrarySnapshot struct {
-	Files  []web.FileEntry   `json:"files"`
-	Covers map[string]string `json:"covers"`
+	Files       []web.FileEntry   `json:"files"`
+	Covers      map[string]string `json:"covers"`
+	RefreshedAt time.Time         `json:"refreshed_at,omitempty"`
 }
 
 func (app *BotApp) accompanimentLibrarySource() string {
@@ -102,7 +104,7 @@ func (app *BotApp) refreshAccompanimentLibrary(force bool) <-chan singleflight.R
 		if parent == nil {
 			parent = context.Background()
 		}
-		ctx, cancel := context.WithTimeout(parent, accompanimentIndexTimeout)
+		ctx, cancel := context.WithTimeout(parent, accompanimentScanTimeout)
 		defer cancel()
 		return app.loadAccompanimentLibrary(ctx, previous)
 	})
@@ -110,7 +112,7 @@ func (app *BotApp) refreshAccompanimentLibrary(force bool) <-chan singleflight.R
 
 func (app *BotApp) loadAccompanimentLibrary(ctx context.Context, previous *accompanimentLibrarySnapshot) (*accompanimentLibrarySnapshot, error) {
 	started := time.Now()
-	scanCtx, cancelScan := context.WithTimeout(ctx, accompanimentIndexTimeout-35*time.Second)
+	scanCtx, cancelScan := context.WithTimeout(ctx, accompanimentScanTimeout-35*time.Second)
 	files, incomplete, err := web.ListAllLibraryAudio(scanCtx, app.cfg)
 	scanErr := scanCtx.Err()
 	cancelScan()
@@ -132,7 +134,7 @@ func (app *BotApp) loadAccompanimentLibrary(ctx context.Context, previous *accom
 		}
 		return files[i].Path < files[j].Path
 	})
-	snapshot := &accompanimentLibrarySnapshot{Files: files}
+	snapshot := &accompanimentLibrarySnapshot{Files: files, RefreshedAt: time.Now()}
 	cfg := app.cfg.PlaylistOrganizer
 	if cfg != nil && cfg.NavidromeURL != "" && cfg.NavidromeUsername != "" && cfg.NavidromePassword != "" {
 		lookupCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -277,7 +279,7 @@ func (app *BotApp) runAccompanimentLibrary(ctx context.Context) {
 			if result.Err == nil {
 				app.warmAccompanimentThumbnails(ctx, result.Val.(*accompanimentLibrarySnapshot))
 			} else {
-				delay = time.Minute
+				delay = time.Since(started) + time.Minute
 			}
 		}
 		timer := time.NewTimer(max(time.Second, delay-time.Since(started)))

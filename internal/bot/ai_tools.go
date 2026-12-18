@@ -169,7 +169,7 @@ func (app *BotApp) aiTools() []aichat.Tool {
 		},
 		{
 			Name:        "library_stats",
-			Description: "统计已预热曲库的音频数量。tracks 才是曲库规模。download_registry_tracks 只是下载登记，不能叫作曲库，也不能用来判断某个主题有没有歌。按主题组歌单不要调用这个工具。",
+			Description: "统计缓存曲库快照的音频数量。必须明确告诉用户这是缓存数量，可能落后于最新入库或删除，不能称为实时曲库总数。tracks 才是曲库规模，download_registry_tracks 只是下载登记。按主题组歌单不要调用这个工具。",
 			Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
 			Run: func(ctx context.Context, _ map[string]any) (string, error) {
 				ready, tracks := app.warmedLibraryCount(ctx)
@@ -182,7 +182,11 @@ func (app *BotApp) aiTools() []aichat.Tool {
 				if !ready {
 					return fmt.Sprintf(`{"library_ready":false,"download_registry_tracks":%d,"note":"曲库还在预热。下载登记不是曲库规模，也不能用来判断主题歌单。"}`, registry), nil
 				}
-				return fmt.Sprintf(`{"library_ready":true,"tracks":%d,"download_registry_tracks":%d,"note":"tracks 是已预热曲库的音频数量。download_registry_tracks 只是下载登记，不是曲库规模，也不能用来判断主题歌单。"}`, tracks, registry), nil
+				updated := "unknown"
+				if snapshot := app.accompanimentLibrary(); snapshot != nil && !snapshot.RefreshedAt.IsZero() {
+					updated = snapshot.RefreshedAt.UTC().Format(time.RFC3339)
+				}
+				return fmt.Sprintf(`{"library_ready":true,"tracks":%d,"snapshot_updated_at":%q,"real_time":false,"download_registry_tracks":%d,"note":"这是缓存曲库快照的数量，可能落后于最新入库或删除；必须向用户明确说明不是实时数量。download_registry_tracks 只是下载登记。"}`, tracks, updated, registry), nil
 			},
 		},
 		app.libraryProfileTool(),
