@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nichuanfang/gymdl/config"
+	"github.com/nichuanfang/gymdl/internal/aichat"
 	"github.com/nichuanfang/gymdl/internal/playlistcatalog"
 	tb "gopkg.in/telebot.v4"
 )
@@ -536,6 +537,30 @@ func TestPlaylistGenerationKeepsOriginalTurnInsteadOfLossyToolRewrite(t *testing
 	}
 	if got := playlistRequestFromTurn(ctx, "", ""); got != "" {
 		t.Fatal("saving a preview invented new generation requirements")
+	}
+}
+
+func TestAIPlaylistChatStatusUsesActualGenerationStateAndCount(t *testing.T) {
+	app := &BotApp{}
+	collector := aichat.NewCollector()
+	collector.AddFollowUp(aichat.FollowUp{Kind: "playlist_preview_status", Token: "session"})
+	session := pendingAIPlaylistSession{token: "session", chatID: 42, userID: 42, processing: true, requestedCount: 6, expiresAt: time.Now().Add(time.Minute)}
+	if !app.registerAIPlaylistSession(session) {
+		t.Fatal("register session")
+	}
+	status, ok := app.aiPlaylistTurnStatus(collector)
+	if !ok || !strings.Contains(status, "正在生成") || strings.Contains(status, "6 首") {
+		t.Fatalf("pending status invented results: %q", status)
+	}
+	session.processing = false
+	session.draft = &aiPlaylistDraft{Plan: aiPlaylistPlan{Playlist: []aiPlaylistPlanItem{{ID: "a"}, {ID: "b"}}}}
+	app.updateAIPlaylistSession(session)
+	status, ok = app.aiPlaylistTurnStatus(collector)
+	if !ok || !strings.Contains(status, "共 2 首") || strings.Contains(status, "6 首") {
+		t.Fatalf("completed status ignored actual count: %q", status)
+	}
+	if text, markup := app.aiFollowUpCard(collector); text != "" || markup != nil {
+		t.Fatal("status marker created an unrelated action card")
 	}
 }
 

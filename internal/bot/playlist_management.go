@@ -330,7 +330,30 @@ func (app *BotApp) managePlaylistTool(ctx context.Context, args map[string]any) 
 	} else {
 		go app.generateAIPlaylistPreview(session.token)
 	}
-	return toolJSON(map[string]any{"opened": true, "wrote": false, "operation": op, "name": name, "confirm": "确认之前不会创建歌单或修改曲目"}), nil
+	if collector := aichat.CollectorFrom(ctx); collector != nil {
+		collector.AddFollowUp(aichat.FollowUp{Kind: "playlist_preview_status", Token: session.token})
+	}
+	return toolJSON(map[string]any{"opened": true, "processing": true, "wrote": false, "operation": op, "name": name, "requested_count": count, "confirm": "正在生成，实际数量和约束验证结果以完成后的卡片为准。确认之前不会创建歌单或修改曲目"}), nil
+}
+
+func (app *BotApp) aiPlaylistTurnStatus(collector *aichat.Collector) (string, bool) {
+	for _, item := range collector.FollowUps() {
+		if item.Kind != "playlist_preview_status" {
+			continue
+		}
+		session, ok := app.getAIPlaylistSession(item.Token)
+		if !ok {
+			return "歌单操作状态已更新，请查看最新歌单卡片。", true
+		}
+		if session.processing {
+			return "正在生成歌单预览，实际曲目、数量和检查结果以完成后的卡片为准。确认前不会修改歌单。", true
+		}
+		if session.draft != nil {
+			return fmt.Sprintf("歌单预览已就绪，共 %d 首。请在卡片查看曲目并确认，确认前不会修改歌单。", len(session.draft.Plan.Playlist)), true
+		}
+		return "请查看歌单卡片中的处理结果；需要调整要求时可在卡片继续。确认前不会修改歌单。", true
+	}
+	return "", false
 }
 
 func (s *aiPlaylistService) previewManagedPlaylist(ctx context.Context, session pendingAIPlaylistSession) (aiPlaylistDraft, error) {

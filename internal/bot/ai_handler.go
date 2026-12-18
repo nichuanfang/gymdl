@@ -302,6 +302,9 @@ func (app *BotApp) runAITurnLocked(parent context.Context, c tb.Context, msg *tb
 	if parent.Err() != nil {
 		return fail(parent.Err())
 	}
+	if status, ok := app.aiPlaylistTurnStatus(collector); ok {
+		out.Reply, out.KeepReply = status, true
+	}
 	cardText, cardMarkup := candidateSongCard(out.Candidates, 0, true)
 	if cardMarkup == nil || out.KeepReply {
 		reply := aichat.Render(out, app.cfg.AI.DefaultMode, true)
