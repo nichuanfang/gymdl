@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/nichuanfang/gymdl/internal/playlistcatalog"
@@ -441,12 +442,25 @@ func (s *playlistOrganizerService) applyPlaylistReview(ctx context.Context, targ
 	// replay a positional delete against a potentially different track list.
 	verifyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), playlistAssignmentTimeout)
 	defer cancel()
-	verified, err := s.readPlaylistReviewSnapshot(verifyCtx, target)
-	if err == nil && !verified.readOnly() && slices.Equal(verified.trackIDs(), change.expected) {
-		return verified, playlistReviewApplied, nil
+	var verified playlistReviewSnapshot
+	var verifyErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		verified, verifyErr = s.readPlaylistReviewSnapshot(verifyCtx, target)
+		if verifyErr == nil && !verified.readOnly() && slices.Equal(verified.trackIDs(), change.expected) {
+			return verified, playlistReviewApplied, nil
+		}
+		if attempt == 0 {
+			select {
+			case <-time.After(500 * time.Millisecond):
+			case <-verifyCtx.Done():
+			}
+		}
 	}
 	if writeErr != nil {
 		return playlistReviewSnapshot{}, playlistReviewUnverified, writeErr
+	}
+	if verifyErr != nil {
+		return playlistReviewSnapshot{}, playlistReviewUnverified, verifyErr
 	}
 	return playlistReviewSnapshot{}, playlistReviewUnverified, errors.New("Navidrome 曲目与预期更新结果不一致，或暂时无法核对")
 }

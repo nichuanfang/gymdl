@@ -766,7 +766,7 @@ func TestPreparePlaylistCandidatesKeepsInstrumentalWhenEnough(t *testing.T) {
 }
 
 func TestAIPlaylistPlanDropsUnknownAndDuplicateIDs(t *testing.T) {
-	content := `{"playlist":[{"id":"not-in-candidates"},{"id":"song1"},{"id":"song1"},{"id":"song2"}],"intro":"简介"}`
+	content := "模型说明：以下是结果\n```json\n" + `{"playlist":[{"id":"not-in-candidates"},{"id":"song1"},{"id":"song1"},{"id":"song2"}],"intro":"简介"}` + "\n```"
 	var plan aiPlaylistPlan
 	if err := unmarshalAIJSON(content, &plan); err != nil {
 		t.Fatal(err)

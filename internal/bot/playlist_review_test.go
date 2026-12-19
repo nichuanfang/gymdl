@@ -21,12 +21,14 @@ import (
 
 func TestPlaylistReviewApply(t *testing.T) {
 	for _, tc := range []struct {
-		name               string
-		change, hole, lost bool
-		want               playlistReviewApplyStatus
+		name                   string
+		change, hole, lost     bool
+		transientVerifyFailure bool
+		want                   playlistReviewApplyStatus
 	}{
 		{name: "atomic edit", want: playlistReviewApplied},
 		{name: "lost response", lost: true, want: playlistReviewApplied},
+		{name: "transient verify failure", transientVerifyFailure: true, want: playlistReviewApplied},
 		{name: "external edit", change: true, want: playlistReviewChanged},
 		{name: "position gap", hole: true, want: playlistReviewChanged},
 	} {
@@ -35,6 +37,7 @@ func TestPlaylistReviewApply(t *testing.T) {
 			var mu sync.Mutex
 			tracks := []string{"keep", "outlier", "another", "outlier"}
 			writes := 0
+			verifyReads := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				mu.Lock()
 				defer mu.Unlock()
@@ -44,6 +47,11 @@ func TestPlaylistReviewApply(t *testing.T) {
 				case "/api/playlist/playlist":
 					writeJSON(t, w, map[string]any{"id": target.ID, "name": target.Name, "songCount": len(tracks)})
 				case "/api/playlist/playlist/tracks":
+					if tc.transientVerifyFailure && writes > 0 && verifyReads == 0 {
+						verifyReads++
+						http.Error(w, "temporary failure", http.StatusServiceUnavailable)
+						return
+					}
 					rows := make([]map[string]string, 0, len(tracks))
 					for i, id := range tracks {
 						position := i + 1

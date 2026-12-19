@@ -24,7 +24,7 @@ const (
 	accompanimentIndexTimeout = 3 * time.Minute
 	accompanimentScanTimeout  = 10 * time.Minute
 	accompanimentRefreshEvery = 15 * time.Minute
-	accompanimentLibraryError = "读取曲库失败，请检查曲库连接后重新发送 /accompaniment。"
+	accompanimentLibraryError = "曲库读取暂时失败，后台会继续重试；稍后重新发送 /accompaniment。"
 )
 
 // Published snapshots are immutable. Failed refreshes leave the previous

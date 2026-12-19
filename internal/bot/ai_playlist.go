@@ -2353,10 +2353,48 @@ func unmarshalAIJSON(value string, target any) error {
 	value = strings.TrimPrefix(value, "```")
 	value = strings.TrimSuffix(value, "```")
 	value = strings.TrimSpace(value)
-	if err := json.Unmarshal([]byte(value), target); err != nil {
-		return err
+	if err := json.Unmarshal([]byte(value), target); err == nil {
+		return nil
 	}
-	return nil
+	// Models sometimes add a short explanation before or after the JSON even
+	// when the prompt asks for a JSON-only response. Recover the first complete
+	// object or array without accepting a second, unrelated JSON value.
+	start := strings.IndexAny(value, "{[")
+	if start < 0 {
+		return json.Unmarshal([]byte(value), target)
+	}
+	depth := 0
+	var quote byte
+	escaped := false
+	for i := start; i < len(value); i++ {
+		ch := value[i]
+		if quote != 0 {
+			if escaped {
+				escaped = false
+			} else if ch == '\\' {
+				escaped = true
+			} else if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '"':
+			quote = ch
+		case '{', '[':
+			depth++
+		case '}', ']':
+			depth--
+			if depth == 0 {
+				candidate := value[start : i+1]
+				if err := json.Unmarshal([]byte(candidate), target); err == nil {
+					return nil
+				}
+				return json.Unmarshal([]byte(value), target)
+			}
+		}
+	}
+	return json.Unmarshal([]byte(value), target)
 }
 
 func uniquePlaylistCandidates(candidates []aiPlaylistCandidate) []aiPlaylistCandidate {
