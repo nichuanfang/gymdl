@@ -60,6 +60,14 @@ type pendingAIPlaylistSession struct {
 	request          string
 	initialRequest   string
 	excludedIDs      []string
+	selectionMode    bool
+	selectionIndex   int
+	selectionBatch   uint64
+	selectedIDs      []string
+	selectedItems    []aiPlaylistPlanItem
+	selectedSongs    []aiPlaylistCandidate
+	skippedIDs       []string
+	selectionReview  bool
 	draft            *aiPlaylistDraft
 	previewDetails   bool
 	previewPage      int
@@ -350,6 +358,79 @@ func (app *BotApp) HandleAIPlaylistCallback(c tb.Context) error {
 		}
 		_ = c.Respond(&tb.CallbackResponse{Text: "请发送歌单名称"})
 		return c.Edit(formatAIPlaylistSession(updated), aiPlaylistSessionMarkup(updated))
+	case "select_add", "select_skip":
+		if len(args) != 4 || !session.selectionMode || session.draft == nil {
+			return c.Respond(&tb.CallbackResponse{Text: "当前选歌已结束或已过期", ShowAlert: true})
+		}
+		batch, batchErr := strconv.ParseUint(args[2], 10, 64)
+		index, err := strconv.Atoi(args[3])
+		if batchErr != nil || err != nil {
+			return c.Respond(&tb.CallbackResponse{Text: "这首歌已过期，请看当前卡片", ShowAlert: true})
+		}
+		updated, exhausted, ok := app.applyAIPlaylistSelection(token, action, index, batch)
+		if !ok {
+			return c.Respond(&tb.CallbackResponse{Text: "这首歌已处理或按钮已过期", ShowAlert: true})
+		}
+		if err := c.Respond(&tb.CallbackResponse{Text: map[string]string{"select_add": "已加入本次选择", "select_skip": "已跳过"}[action]}); err != nil {
+			return err
+		}
+		if exhausted {
+			return app.beginAIPlaylistGeneration(c, updated, updated.request, updated.excludedIDs)
+		}
+		return c.Edit(formatAIPlaylistSession(updated), aiPlaylistSessionMarkup(updated))
+	case "selection_review":
+		if len(args) != 2 || !session.selectionMode {
+			return c.Respond(&tb.CallbackResponse{Text: "当前没有进行中的选歌", ShowAlert: true})
+		}
+		updated, ok := app.setAIPlaylistSelectionReview(token, true)
+		if !ok {
+			return c.Respond(&tb.CallbackResponse{Text: "选歌已结束或已过期", ShowAlert: true})
+		}
+		_ = c.Respond()
+		return c.Edit(formatAIPlaylistSession(updated), aiPlaylistSessionMarkup(updated))
+	case "selection_back":
+		updated, ok := app.setAIPlaylistSelectionReview(token, false)
+		if !ok {
+			return c.Respond(&tb.CallbackResponse{Text: "选歌已结束或已过期", ShowAlert: true})
+		}
+		_ = c.Respond()
+		return c.Edit(formatAIPlaylistSession(updated), aiPlaylistSessionMarkup(updated))
+	case "selection_remove":
+		if len(args) != 4 || !session.selectionMode || !session.selectionReview {
+			return c.Respond(&tb.CallbackResponse{Text: "当前不能移除这首歌", ShowAlert: true})
+		}
+		index, err := strconv.Atoi(args[2])
+		count, countErr := strconv.Atoi(args[3])
+		if err != nil || countErr != nil || count != len(session.selectedIDs) {
+			return c.Respond(&tb.CallbackResponse{Text: "移除操作已过期", ShowAlert: true})
+		}
+		updated, ok := app.removeAIPlaylistSelection(token, index)
+		if !ok {
+			return c.Respond(&tb.CallbackResponse{Text: "这首歌已移除或按钮已过期", ShowAlert: true})
+		}
+		_ = c.Respond(&tb.CallbackResponse{Text: "已从本次选择移除"})
+		return c.Edit(formatAIPlaylistSession(updated), aiPlaylistSessionMarkup(updated))
+	case "selection_finish":
+		if len(args) != 2 || !session.selectionMode {
+			return c.Respond(&tb.CallbackResponse{Text: "当前没有进行中的选歌", ShowAlert: true})
+		}
+		updated, ok := app.finishAIPlaylistSelection(token)
+		if !ok {
+			return c.Respond(&tb.CallbackResponse{Text: "至少加入一首歌后才能完成选歌", ShowAlert: true})
+		}
+		if updated.operation == playlistSuggest {
+			named, nameOK := app.beginAIPlaylistNameInput(token)
+			if !nameOK {
+				return c.Respond(&tb.CallbackResponse{Text: "选歌已完成，请点保存为歌单继续", ShowAlert: true})
+			}
+			_ = c.Respond(&tb.CallbackResponse{Text: "已选好歌曲，请发送歌单名称"})
+			return c.Edit(formatAIPlaylistSession(named), aiPlaylistSessionMarkup(named))
+		}
+		if updated.operation == playlistReplace {
+			_ = c.Respond(&tb.CallbackResponse{Text: "已选好歌曲，请确认替换"})
+			return c.Edit(formatAIPlaylistSession(updated), aiPlaylistSessionMarkup(updated))
+		}
+		return app.beginAIPlaylistCommit(c, updated)
 	case "details":
 		if len(args) != 2 {
 			return c.Respond(&tb.CallbackResponse{Text: "曲目详情操作无效", ShowAlert: true})
@@ -847,6 +928,12 @@ func (app *BotApp) generateAIPlaylistPreview(token string) {
 	session.awaitingSeed = false
 	session.processing = false
 	session.notice = ""
+	if session.operation == playlistSuggest || session.operation == playlistCreate || session.operation == playlistAppend || session.operation == playlistReplace {
+		session.selectionMode = true
+		session.selectionReview = false
+		session.selectionIndex = 0
+		session.selectionBatch++
+	}
 	session.expiresAt = time.Now().Add(aiPlaylistSessionTTL)
 	app.updateAIPlaylistSession(session)
 	app.presentAIPlaylistSession(session)
@@ -1917,6 +2004,17 @@ func (app *BotApp) claimAIPlaylistSessionWithPicker(token, request string, exclu
 	session.awaitingSeed = false
 	session.confirmingDelete = false
 	clearAIPlaylistSeedSearch(&session)
+	// A draft-less generation starts a fresh selection round. Automatic next
+	// batches keep the existing draft and therefore retain the in-progress picks.
+	if session.draft == nil {
+		session.selectionMode = false
+		session.selectionIndex = 0
+		session.selectionReview = false
+		session.selectedIDs = nil
+		session.selectedItems = nil
+		session.selectedSongs = nil
+		session.skippedIDs = nil
+	}
 	session.request = request
 	session.excludedIDs = append([]string(nil), excluded...)
 	session.notice = ""
@@ -2193,6 +2291,10 @@ func cloneAIPlaylistSession(session pendingAIPlaylistSession) pendingAIPlaylistS
 		session.createIntents[index].SongIDs = append([]string(nil), session.createIntents[index].SongIDs...)
 	}
 	session.excludedIDs = append([]string(nil), session.excludedIDs...)
+	session.selectedIDs = append([]string(nil), session.selectedIDs...)
+	session.selectedItems = append([]aiPlaylistPlanItem(nil), session.selectedItems...)
+	session.selectedSongs = append([]aiPlaylistCandidate(nil), session.selectedSongs...)
+	session.skippedIDs = append([]string(nil), session.skippedIDs...)
 	plans := session.resumePlans
 	session.resumePlans = make(map[string]aiPlaylistResumePlan, len(plans))
 	for id, plan := range plans {
@@ -2482,6 +2584,9 @@ func formatAIPlaylistSession(session pendingAIPlaylistSession) string {
 		return text.String()
 	}
 	if session.draft != nil {
+		if aiPlaylistSelectionEnabled(session) {
+			return formatAIPlaylistSelection(session)
+		}
 		return formatAIPlaylistDraft(session)
 	}
 	if aiPlaylistOperationMenu(session) {
@@ -2731,6 +2836,9 @@ func aiPlaylistSessionMarkup(session pendingAIPlaylistSession) *tb.ReplyMarkup {
 		return markup
 	}
 	if session.draft != nil {
+		if aiPlaylistSelectionEnabled(session) {
+			return aiPlaylistSelectionMarkup(markup, session)
+		}
 		return playlistPreviewMarkup(session)
 	}
 
