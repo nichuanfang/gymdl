@@ -161,7 +161,7 @@ func musicQualityLine(song *music.SongInfo) string {
 	if len(details) == 0 {
 		return ""
 	}
-	return "<i>🎧 音质：" + strings.Join(details, " · ") + "</i>"
+	return "<b>🎧 音质：" + strings.Join(details, " · ") + "</b>"
 }
 
 func reviewSessionAudio(s *Session, p music.Processor) error {

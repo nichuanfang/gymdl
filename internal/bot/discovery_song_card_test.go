@@ -433,7 +433,11 @@ func TestFavoriteBatchKeepsOneSilentMessageAcrossRestart(t *testing.T) {
 	}
 	app.refreshSongCards(ctx)
 	done := take("editMessageText", "已入库")
-	if !strings.Contains(string(done.data["text"]), "FLAC") || !strings.Contains(string(done.data["text"]), "900 kbps") || labels(done)["查看详情"] {
+	var doneText string
+	if err := json.Unmarshal(done.data["text"], &doneText); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(doneText, "<b>🎧 音质：FLAC · 900 kbps</b>") || labels(done)["查看详情"] {
 		t.Fatalf("completed card should show quality inline without a details button: %s", done.data["text"])
 	}
 	if err := app.sendDiscoveryIngested(job); err != nil {

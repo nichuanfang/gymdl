@@ -1715,7 +1715,7 @@ func TestViewIngestedSongSendsTheActionCard(t *testing.T) {
 		ID: "cb", Sender: &tb.User{ID: 1}, Message: &tb.Message{ID: 7, Chat: chat, Text: "原推荐卡片"},
 		Data: "\f" + discoveryCallbackUnique + "|view|" + id,
 	}})
-	if sent == nil || !strings.Contains(sent["text"], "遗珠入库成功") || strings.Contains(sent["text"], "原推荐卡片") {
+	if sent == nil || !strings.Contains(sent["text"], "遗珠入库成功") || !strings.Contains(sent["text"], "<b>🎧 音质：FLAC · 890 kbps</b>") || strings.Contains(sent["text"], "原推荐卡片") {
 		t.Fatalf("view sent %#v", sent)
 	}
 	var markup tb.ReplyMarkup

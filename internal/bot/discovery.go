@@ -136,7 +136,7 @@ func (app *BotApp) deliverIngestedSong(job discovery.Job) error {
 		audioInfo = append(audioInfo, fmt.Sprintf("%.1f MB", float64(song.MusicSize)/(1024*1024)))
 	}
 	if len(audioInfo) > 0 {
-		text += "\n<i>🎧 音质：" + strings.Join(audioInfo, " · ") + "</i>"
+		text += "\n<b>🎧 音质：" + strings.Join(audioInfo, " · ") + "</b>"
 	}
 	message, err := app.bot.Send(tb.ChatID(job.Chat), text, tb.ModeHTML, markup)
 	if err != nil {
