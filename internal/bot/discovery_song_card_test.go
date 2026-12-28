@@ -437,8 +437,8 @@ func TestFavoriteBatchKeepsOneSilentMessageAcrossRestart(t *testing.T) {
 	if err := json.Unmarshal(done.data["text"], &doneText); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(doneText, "<b>🎧 音质：FLAC · 900 kbps</b>") || labels(done)["查看详情"] {
-		t.Fatalf("completed card should show quality inline without a details button: %s", done.data["text"])
+	if !strings.Contains(doneText, "音质：FLAC · 900 kbps") || strings.Contains(doneText, "🎧 音质：") || strings.Contains(doneText, "<b>音质：") || labels(done)["查看详情"] {
+		t.Fatalf("completed favorite card should show plain quality inline without an icon or details button: %s", done.data["text"])
 	}
 	if err := app.sendDiscoveryIngested(job); err != nil {
 		t.Fatal(err)

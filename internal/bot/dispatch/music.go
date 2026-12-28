@@ -73,95 +73,53 @@ func (s *Session) HandleMusic(p music.Processor) error {
 }
 
 func (s *Session) sendMusicFeedback(p music.Processor) {
-	bot := s.Bot
-	msg := s.Msg
-
 	songs := nonNilMusicSongs(p.Songs())
-	count := len(songs)
-
-	if count == 0 {
-		_, _ = bot.Edit(msg, "⚠️ 没有检测到有效歌曲", tb.ModeHTML)
+	if len(songs) == 0 {
+		_, _ = s.Bot.Edit(s.Msg, "⚠️ 没有检测到有效歌曲", tb.ModeHTML)
 		return
 	}
-
-	// 🎵 单曲反馈
-	if count == 1 {
-		song := songs[0]
-		storageLabel := tidyStorageLabel(song.Tidy)
-
-		successMsg := fmt.Sprintf(
-			"🎉 <b>入库成功！</b>\n\n"+
-				"🎵 <b>歌曲:</b> %s\n"+
-				"🎤 <b>艺术家:</b> %s\n"+
-				"💿 <b>专辑:</b> %s\n"+
-				"%s\n"+
-				"☁️ <b>入库状态:</b> %s",
-			utils.EscapeHTML(utils.TruncateString(song.SongName, 80)),
-			utils.EscapeHTML(utils.TruncateString(song.SongArtists, 80)),
-			utils.EscapeHTML(utils.TruncateString(song.SongAlbum, 80)),
-			musicQualityLine(song),
-			utils.EscapeHTML(storageLabel),
-		)
-
-		var sourceURL string
-		if musicdedupe.IsSingleTrackLink(p.Name(), s.Link) {
-			sourceURL = s.Link
-		}
-		s.editMusicSuccess(successMsg, songs, sourceURL)
-		return
+	var sourceURL string
+	if len(songs) == 1 && musicdedupe.IsSingleTrackLink(p.Name(), s.Link) {
+		sourceURL = s.Link
 	}
+	s.editMusicSuccess(formatMusicFeedback(songs), songs, sourceURL)
+}
 
-	// 🎶 多曲反馈
-	var listBuilder strings.Builder
-	for i, s := range songs {
-		listBuilder.WriteString(fmt.Sprintf(
-			"🎵 《%s》\n🎤 艺术家：%s\n💿 专辑：%s\n%s",
-			utils.EscapeHTML(utils.TruncateString(s.SongName, 60)),
-			utils.EscapeHTML(utils.TruncateString(s.SongArtists, 40)),
-			utils.EscapeHTML(utils.TruncateString(s.SongAlbum, 40)),
-			musicQualityLine(s),
-		))
-
-		// 如果不是最后一首，添加长横线分隔
-		if i < count-1 {
-			listBuilder.WriteString("\n──────────────────\n")
-		} else {
-			listBuilder.WriteString("\n")
-		}
+func formatMusicFeedback(songs []*music.SongInfo) string {
+	songs = nonNilMusicSongs(songs)
+	if len(songs) == 0 {
+		return "⚠️ 没有检测到有效歌曲"
 	}
-
-	successMsg := fmt.Sprintf(
-		"🎉 <b>入库成功！</b>\n\n"+
-			"已成功添加 <b>%d</b> 首歌曲至曲库：\n"+
-			"──────────────────\n"+
-			"%s──────────────────\n"+
-			"☁️ <b>入库状态:</b> %s\n",
-		count,
-		listBuilder.String(),
-		utils.EscapeHTML(tidyStorageLabel(songs[0].Tidy)),
-	)
-
-	s.editMusicSuccess(successMsg, songs, "")
+	blocks := []string{"🎉 <b>入库成功！</b>"}
+	if len(songs) > 1 {
+		blocks = append(blocks, fmt.Sprintf("已成功添加 <b>%d</b> 首歌曲至曲库：", len(songs)))
+	}
+	for _, song := range songs {
+		title := strings.TrimSpace(song.SongName)
+		if title == "" {
+			title = "未命名"
+		}
+		lines := []string{"歌曲: " + utils.EscapeHTML(utils.TruncateString(title, 80))}
+		if artist := strings.TrimSpace(song.SongArtists); artist != "" {
+			lines = append(lines, "艺人: "+utils.EscapeHTML(utils.TruncateString(artist, 80)))
+		}
+		if album := strings.TrimSpace(song.SongAlbum); album != "" {
+			lines = append(lines, "专辑: "+utils.EscapeHTML(utils.TruncateString(album, 80)))
+		}
+		if quality := musicQualityLine(song); quality != "" {
+			lines = append(lines, quality)
+		}
+		blocks = append(blocks, strings.Join(lines, "\n"))
+	}
+	blocks = append(blocks, "入库状态: "+utils.EscapeHTML(tidyStorageLabel(songs[0].Tidy)))
+	return strings.Join(blocks, "\n\n")
 }
 
 func musicQualityLine(song *music.SongInfo) string {
 	if song == nil {
 		return ""
 	}
-	var details []string
-	if extension := strings.TrimSpace(song.FileExt); extension != "" {
-		details = append(details, utils.EscapeHTML(strings.ToUpper(extension)))
-	}
-	if song.Bitrate != "" && song.Bitrate != "0" {
-		details = append(details, utils.EscapeHTML(song.Bitrate)+" kbps")
-	}
-	if song.MusicSize > 0 {
-		details = append(details, fmt.Sprintf("%.1f MB", float64(song.MusicSize)/(1024*1024)))
-	}
-	if len(details) == 0 {
-		return ""
-	}
-	return "<b>🎧 音质：" + strings.Join(details, " · ") + "</b>"
+	return utils.AudioQualityLine(song.FileExt, song.Bitrate, song.MusicSize)
 }
 
 func reviewSessionAudio(s *Session, p music.Processor) error {

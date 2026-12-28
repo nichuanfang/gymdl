@@ -114,7 +114,7 @@ func formatAudioCheckDuplicate(session audioCheckSession, finding audioCheckFind
 		guidance = "很可能是同一录音的不同文件；试听确认后再决定是否移入回收站。"
 	}
 	var text strings.Builder
-	fmt.Fprintf(&text, "🎧 <b>曲库体检 · %s</b>\n──────────────\n<b>%s</b>\n指纹匹配度 %.0f%%\n<i>%s</i>", description,
+	fmt.Fprintf(&text, "🎧 <b>曲库体检 · %s</b>\n──────────────────\n<b>%s</b>\n指纹匹配度 %.0f%%\n%s", description,
 		musicSourceLabel(title), 100*finding.duplicate.Similarity, guidance)
 	first, second := finding, other
 	if diff := audioCheckDuplicateDifference(first, second); diff != "" {
@@ -123,7 +123,7 @@ func formatAudioCheckDuplicate(session audioCheckSession, finding audioCheckFind
 	for i, recording := range []audioCheckFinding{finding, other} {
 		fmt.Fprintf(&text, "\n\n<b>%c</b> · %s", 'A'+i, musicSourceLabel(recording.file.Path))
 		if details := audioCheckAudioInfo(recording); details != "" {
-			fmt.Fprintf(&text, "\n<i>%s</i>", details)
+			fmt.Fprintf(&text, "\n%s", details)
 		}
 	}
 	if session.confirmTrash != "" {

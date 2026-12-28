@@ -122,21 +122,15 @@ func (app *BotApp) deliverIngestedSong(job discovery.Job) error {
 	if job.Track.TasteRecommended {
 		heading = "推荐歌曲入库成功！"
 	}
-	text := fmt.Sprintf("🎉 <b>%s</b>\n\n🎵 <b>%s</b>\n🎤 %s\n💿 %s", heading,
-		musicSourceLabel(song.SongName), musicSourceLabel(song.SongArtists), musicSourceLabel(song.SongAlbum),
-	)
-	var audioInfo []string
-	if extension := strings.TrimSpace(song.FileExt); extension != "" {
-		audioInfo = append(audioInfo, utils.EscapeHTML(strings.ToUpper(extension)))
+	text := fmt.Sprintf("🎉 <b>%s</b>\n\n歌曲: %s", heading, musicSourceLabel(song.SongName))
+	if artist := strings.TrimSpace(song.SongArtists); artist != "" {
+		text += "\n艺人: " + musicSourceLabel(artist)
 	}
-	if song.Bitrate != "" && song.Bitrate != "0" {
-		audioInfo = append(audioInfo, utils.EscapeHTML(song.Bitrate)+" kbps")
+	if album := strings.TrimSpace(song.SongAlbum); album != "" {
+		text += "\n专辑: " + musicSourceLabel(album)
 	}
-	if song.MusicSize > 0 {
-		audioInfo = append(audioInfo, fmt.Sprintf("%.1f MB", float64(song.MusicSize)/(1024*1024)))
-	}
-	if len(audioInfo) > 0 {
-		text += "\n<b>🎧 音质：" + strings.Join(audioInfo, " · ") + "</b>"
+	if line := utils.AudioQualityLine(song.FileExt, song.Bitrate, song.MusicSize); line != "" {
+		text += "\n" + line
 	}
 	message, err := app.bot.Send(tb.ChatID(job.Chat), text, tb.ModeHTML, markup)
 	if err != nil {
@@ -1322,7 +1316,7 @@ func (app *BotApp) renderFavoriteCard(ctx context.Context, user int64, platformS
 	}
 	text.WriteString("──────────────────\n")
 	if !app.discovery.Enabled {
-		text.WriteString("<i>自动同步未启用</i>\n")
+		text.WriteString("自动同步未启用\n")
 	}
 	byPlatform := map[string]discovery.Binding{}
 	for _, binding := range bindings {
@@ -1351,7 +1345,7 @@ func (app *BotApp) renderFavoriteCard(ctx context.Context, user int64, platformS
 			details = append(details, "同步 "+time.Unix(binding.LastSync, 0).Local().Format("01-02 15:04"))
 		}
 		if len(details) > 0 {
-			fmt.Fprintf(&block, "\n<i>%s</i>", strings.Join(details, " · "))
+			fmt.Fprintf(&block, "\n%s", strings.Join(details, " · "))
 		}
 		if reason := favoritePlatformError(platform, binding.Error); reason != "" {
 			summary, next := favoriteErrorParts(reason)

@@ -48,7 +48,7 @@ func InitBotNotifier(bot *tb.Bot, chatID string, app *BotApp) {
 	})
 }
 
-// SendMusicMessage sends an ingestion notification and attaches actions that
+// SendMusicMessage sends an HTML ingestion notification and attaches actions that
 // operate on the exact stored file when its location is known.
 func SendMusicMessage(msg string, song *music.SongInfo) {
 	if instance == nil {
@@ -56,13 +56,17 @@ func SendMusicMessage(msg string, song *music.SongInfo) {
 		return
 	}
 	notifier, ok := instance.(*botNotifier)
-	if !ok || notifier.App == nil {
+	if !ok {
 		instance.Send(msg)
 		return
 	}
-	token, markup := notifier.App.musicActionMarkup(song, "")
+	var token string
+	var markup *tb.ReplyMarkup
+	if notifier.App != nil {
+		token, markup = notifier.App.musicActionMarkup(song, "")
+	}
 	go func() {
-		options := []interface{}{tb.ModeMarkdown}
+		options := []interface{}{tb.ModeHTML}
 		if markup != nil {
 			options = append(options, markup)
 		}
@@ -71,7 +75,9 @@ func SendMusicMessage(msg string, song *music.SongInfo) {
 			log.Printf("[Telegram] 发送音乐入库通知失败: %v", err)
 			return
 		}
-		notifier.App.setMusicActionMessages([]string{token}, message, markup, 0, notifier.ChatID)
+		if notifier.App != nil {
+			notifier.App.setMusicActionMessages([]string{token}, message, markup, 0, notifier.ChatID)
+		}
 	}()
 }
 

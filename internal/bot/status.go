@@ -90,7 +90,7 @@ func (app *BotApp) presentServiceStatus(c tb.Context) error {
 			}
 		}
 	}
-	return answerOnCard(c, formatServiceStatus(status), markup, false)
+	return answerOnCard(c, formatServiceStatus(status), markup, true)
 }
 
 func (app *BotApp) HandleServiceStatusCallback(c tb.Context) error {
@@ -304,7 +304,7 @@ func formatFailedTask(item *task.Task) string {
 
 func formatServiceStatus(status serviceStatus) string {
 	var text strings.Builder
-	text.WriteString("📡 服务状态\n──────────────────\n")
+	text.WriteString("📡 <b>服务状态</b>\n──────────────────\n")
 	if len(status.Active) == 0 && status.DiscoveryRunning == 0 && status.DiscoveryQueued == 0 {
 		text.WriteString("下载：空闲\n")
 	} else {
@@ -317,7 +317,7 @@ func formatServiceStatus(status serviceStatus) string {
 		}
 		for _, line := range shown {
 			text.WriteString("· ")
-			text.WriteString(strings.TrimSpace(line))
+			text.WriteString(utils.EscapeHTML(strings.TrimSpace(line)))
 			text.WriteString("\n")
 		}
 		if extra > 0 {
@@ -391,7 +391,7 @@ func formatServiceStatus(status serviceStatus) string {
 		text.WriteString("失败：最近没有失败记录\n")
 	} else if status.LastFailure != "" {
 		text.WriteString("失败：")
-		text.WriteString(status.LastFailure)
+		text.WriteString(utils.EscapeHTML(status.LastFailure))
 		text.WriteString("\n")
 		if status.DiscoveryFailed > 0 {
 			fmt.Fprintf(&text, "收藏失败：%d 个，发送 /favorites 查看\n", status.DiscoveryFailed)
@@ -413,7 +413,7 @@ func formatServiceStatus(status serviceStatus) string {
 		if status.AIEnabled {
 			text.WriteString("\nAI：已启用")
 			if status.AIModel != "" {
-				fmt.Fprintf(&text, "（%s）", utils.TruncateString(status.AIModel, 64))
+				fmt.Fprintf(&text, "（%s）", utils.EscapeHTML(utils.TruncateString(status.AIModel, 64)))
 			}
 		} else {
 			text.WriteString("\nAI：未启用")

@@ -785,7 +785,7 @@ func formatAudioCheckCard(session audioCheckSession) (string, *tb.ReplyMarkup) {
 	button := func(text, action string) tb.Btn { return markup.Data(text, audioCheckCallback, action, session.token) }
 	var rows []tb.Row
 	var text strings.Builder
-	text.WriteString("🎧 <b>曲库体检</b>\n──────────────")
+	text.WriteString("🎧 <b>曲库体检</b>\n──────────────────")
 	if hasFinding {
 		if finding.duplicate != nil {
 			return formatAudioCheckDuplicate(session, finding, markup, button)
@@ -817,7 +817,7 @@ func formatAudioCheckCard(session audioCheckSession) (string, *tb.ReplyMarkup) {
 			fmt.Fprintf(&text, "\n⚠️ 低码率 · %s %d kbps", utils.EscapeHTML(strings.ToUpper(finding.Codec)), finding.Bitrate)
 		}
 		if details := audioCheckAudioInfo(finding); details != "" {
-			fmt.Fprintf(&text, "\n\n<i>%s</i>", details)
+			fmt.Fprintf(&text, "\n\n%s", details)
 		}
 		if session.confirmTrash == "source" {
 			text.WriteString("\n\n将这首歌加入 Navidrome 回收站歌单？")
@@ -951,9 +951,9 @@ func audioCheckAudioInfo(finding audioCheckFinding) string {
 }
 
 func formatAudioCheckProgressCard(session audioCheckSession) (string, *tb.ReplyMarkup) {
-	text := "🎧 <b>曲库体检</b>\n──────────────\n正在检查曲库…"
+	text := "🎧 <b>曲库体检</b>\n──────────────────\n正在检查曲库…"
 	if session.report.total > 0 {
-		text = fmt.Sprintf("🎧 <b>曲库体检</b>\n──────────────\n正在检查 · 已检查 %d/%d 首", session.report.checked, session.report.total)
+		text = fmt.Sprintf("🎧 <b>曲库体检</b>\n──────────────────\n正在检查 · 已检查 %d/%d 首", session.report.checked, session.report.total)
 	}
 	if session.notice != "" {
 		text += "\n" + utils.EscapeHTML(session.notice)

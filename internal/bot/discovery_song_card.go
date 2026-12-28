@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -255,16 +254,7 @@ func (app *BotApp) managedSongCardText(ctx context.Context, card discovery.Card)
 		if track.CardAction == discovery.Completed && track.IngestID != "" {
 			job, err := app.discovery.Store.Job(ctx, track.IngestID)
 			if err == nil && job.User == card.User && job.Chat == card.Chat && job.File != nil {
-				var audioInfo strings.Builder
-				audioInfo.WriteString(utils.EscapeHTML(strings.ToUpper(job.File.Extension)))
-				if job.File.Bitrate != "" && job.File.Bitrate != "0" {
-					audioInfo.WriteString(" · " + utils.EscapeHTML(job.File.Bitrate) + " kbps")
-				}
-				if job.File.Size > 0 {
-					audioInfo.WriteString(fmt.Sprintf(" · %.1f MB", float64(job.File.Size)/(1024*1024)))
-				}
-				if audioInfo.Len() > 0 {
-					audioLine := "<b>🎧 音质：" + audioInfo.String() + "</b>"
+				if audioLine := utils.AudioQualityLine(job.File.Extension, job.File.Bitrate, job.File.Size); audioLine != "" {
 					if strings.Contains(text, "\n\n✅ 已入库") {
 						text = strings.Replace(text, "\n\n✅ 已入库", "\n"+audioLine+"\n\n✅ 已入库", 1)
 					} else {
